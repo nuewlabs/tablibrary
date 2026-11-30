@@ -1,0 +1,512 @@
+// SPDX-FileCopyrightText: 2026 NuewLabs, Inc.
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { DEFAULT_PORT } from "./config.js";
+
+export const DEFAULT_TITLE = "TabLibrary";
+export const STORAGE_PORT_KEY = "tabLibraryPort";
+export const MAX_OPEN_TABS = 50;
+// Matches the dashboard's site icon limit: about 16 KB of image bytes.
+export const MAX_SITE_ICON_CHARS = 22_000;
+export const MAX_ICON_REQUEST_URLS = 500;
+const FAVICON_SIZE = 32;
+// A page the browser has never visited, used to recognize its generic icon.
+const UNKNOWN_SITE_URL = "https://tablibrary.invalid/";
+const ICON_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "image/x-icon",
+  "image/vnd.microsoft.icon",
+  "image/svg+xml",
+]);
+
+export function parsePort(value) {
+  const num = Number(value);
+  return Number.isInteger(num) && num >= 1 && num <= 65535 ? num : null;
+}
+
+export async function getConfiguredPort() {
+  try {
+    const stored = await chrome.storage?.local?.get(STORAGE_PORT_KEY);
+    return parsePort(stored?.[STORAGE_PORT_KEY]) ?? DEFAULT_PORT;
+  } catch {
+    return DEFAULT_PORT;
+  }
+}
+
+export async function setConfiguredPort(port) {
+  if (port === null || port === undefined || port === "") {
+    await chrome.storage?.local?.remove?.(STORAGE_PORT_KEY);
+    return DEFAULT_PORT;
+  }
+  const parsed = parsePort(port);
+  if (!parsed) throw new Error("Port must be an integer between 1 and 65535.");
+  if (parsed === DEFAULT_PORT) {
+    await chrome.storage?.local?.remove?.(STORAGE_PORT_KEY);
+  } else {
+    await chrome.storage?.local?.set?.({ [STORAGE_PORT_KEY]: parsed });
+  }
+  return parsed;
+}
+
+export function isAllowedSender(senderUrl, port) {
+  let origin;
+  try {
+    origin = new URL(senderUrl);
+  } catch {
+    return false;
+  }
+  const allowedOrigin = [`http://localhost:${port}`, `http://127.0.0.1:${port}`]
+    .includes(origin.origin);
+  if (!allowedOrigin) return false;
+  return (
+    ["/", "/index.html"].includes(origin.pathname) ||
+    /^\/history\/?$/.test(origin.pathname) ||
+    /^\/ws\/[^/]+(?:\/(?:pinned|review|duplicates|organize|category\/[^/]+|plans\/[^/]+)?)?\/?$/.test(
+      origin.pathname,
+    )
+  );
+}
+
+export function workspaceFromUrl(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    const match = parsed.pathname.match(/^\/ws\/([^/]+)(?:\/|$)/);
+    if (match) return decodeURIComponent(match[1]);
+    return parsed.searchParams.get("workspace") || null;
+  } catch {
+    return null;
+  }
+}
+
+export function libraryUrl(port, params = {}, workspace = null) {
+  const basePath = workspace
+    ? `/ws/${encodeURIComponent(workspace)}`
+    : "/";
+  const url = new URL(`http://localhost:${port}${basePath}`);
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && String(value) !== "") {
+      url.searchParams.set(key, String(value));
+    }
+  }
+  return url.toString();
+}
+
+function isLibraryTab(tabUrl, port) {
+  try {
+    const parsed = new URL(tabUrl);
+    return [`http://localhost:${port}`, `http://127.0.0.1:${port}`].includes(
+      parsed.origin,
+    );
+  } catch {
+    return false;
+  }
+}
+
+export async function focusOrOpenLibrary(port, params = {}) {
+  const tabs = await chrome.tabs.query({});
+  const currentWin = await chrome.windows?.getLastFocused?.().catch(() => null);
+  const matching = tabs.filter((tab) =>
+    isLibraryTab(tab.url || tab.pendingUrl, port)
+  );
+  const existing = matching.find((tab) =>
+    currentWin && tab.windowId === currentWin.id
+  ) || matching[0];
+
+  const hasParams = Object.values(params).some(
+    (v) => v !== undefined && v !== null && String(v) !== "",
+  );
+
+  if (existing) {
+    let targetUrl;
+    if (hasParams) {
+      const merged = { ...params };
+      const existingWs = workspaceFromUrl(existing.url || existing.pendingUrl);
+      const targetWs = merged.workspace || existingWs || null;
+      delete merged.workspace;
+      targetUrl = libraryUrl(port, merged, targetWs);
+    }
+    const updateProps = targetUrl
+      ? { url: targetUrl, active: true }
+      : { active: true };
+    const updated = await chrome.tabs.update(existing.id, updateProps);
+    if (existing.windowId !== undefined && chrome.windows?.update) {
+      await chrome.windows.update(existing.windowId, { focused: true });
+    }
+    return updated || existing;
+  }
+
+  const targetWs = params.workspace || null;
+  const cleanParams = { ...params };
+  delete cleanParams.workspace;
+  return await chrome.tabs.create({
+    url: libraryUrl(port, cleanParams, targetWs),
+  });
+}
+
+export async function saveCurrentTab(port) {
+  const [active] = await chrome.tabs.query({
+    active: true,
+    currentWindow: true,
+  });
+  const rawUrl = active?.url || active?.pendingUrl || "";
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error("The active tab does not have a saveable URL.");
+  }
+  if (!["http:", "https:"].includes(parsed.protocol)) {
+    throw new Error("Only HTTP(S) pages can be saved from the active tab.");
+  }
+  return await focusOrOpenLibrary(port, {
+    add: "1",
+    url: rawUrl,
+    title: active?.title || "",
+  });
+}
+
+export function iconHost(rawUrl) {
+  try {
+    const url = new URL(rawUrl);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    return url.hostname.toLowerCase().replace(/^www\./, "") || null;
+  } catch {
+    return null;
+  }
+}
+
+function faviconUrl(pageUrl) {
+  const url = new URL(chrome.runtime.getURL("/_favicon/"));
+  url.searchParams.set("pageUrl", pageUrl);
+  url.searchParams.set("size", String(FAVICON_SIZE));
+  return url.toString();
+}
+
+async function toDataUri(response) {
+  const type = (response.headers.get("content-type") || "image/png")
+    .split(";")[0]
+    .trim()
+    .toLowerCase();
+  if (!ICON_TYPES.has(type)) return null;
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (!bytes.length) return null;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return `data:${type};base64,${btoa(binary)}`;
+}
+
+/** Reads a site's icon from the browser's own favicon cache; never the network. */
+async function cachedIcon(pageUrl) {
+  try {
+    const response = await fetch(faviconUrl(pageUrl));
+    if (!response.ok) return null;
+    return await toDataUri(response);
+  } catch (error) {
+    console.warn(`Could not read the cached icon for ${pageUrl}:`, error);
+    return null;
+  }
+}
+
+/** One cached icon per hostname, skipping the browser's generic globe. */
+export async function collectSiteIcons(tabs) {
+  const pageByHost = new Map();
+  for (const tab of tabs) {
+    const url = tab.url ?? tab.pendingUrl;
+    const host = iconHost(url);
+    if (host && !pageByHost.has(host)) pageByHost.set(host, url);
+  }
+  if (!pageByHost.size) return {};
+  const generic = await cachedIcon(UNKNOWN_SITE_URL);
+  const icons = {};
+  await Promise.all(
+    [...pageByHost].map(async ([host, pageUrl]) => {
+      const icon = await cachedIcon(pageUrl);
+      if (icon && icon !== generic && icon.length <= MAX_SITE_ICON_CHARS) {
+        icons[host] = icon;
+      }
+    }),
+  );
+  return icons;
+}
+
+/** The http(s) URLs of every open tab, for the dashboard's open-now dots. */
+export async function openTabUrls() {
+  const tabs = await chrome.tabs.query({});
+  const urls = new Set();
+  for (const tab of tabs) {
+    const url = tab.url ?? tab.pendingUrl;
+    if (iconHost(url)) urls.add(url);
+  }
+  return [...urls];
+}
+
+export async function collectTabs({ withIcons = false } = {}) {
+  const [tabs, groups] = await Promise.all([
+    chrome.tabs.query({}),
+    chrome.tabGroups.query({}),
+  ]);
+  return {
+    schemaVersion: 1,
+    exportedAt: new Date().toISOString(),
+    groups,
+    ...(withIcons ? { siteIcons: await collectSiteIcons(tabs) } : {}),
+    tabs: tabs.map((tab) => ({
+      id: tab.id,
+      windowId: tab.windowId,
+      index: tab.index,
+      title: tab.title ?? null,
+      url: tab.url ?? tab.pendingUrl ?? null,
+      groupId: tab.groupId,
+      pinned: tab.pinned,
+      incognito: tab.incognito,
+      category: null,
+      tags: [],
+    })),
+  };
+}
+
+export async function exportTabsToJson() {
+  try {
+    await chrome.action.setBadgeText({ text: "" });
+    await chrome.action.setTitle({ title: DEFAULT_TITLE });
+
+    const output = await collectTabs();
+
+    await chrome.downloads.download({
+      url: "data:application/json;charset=utf-8," +
+        encodeURIComponent(JSON.stringify(output, null, 2)),
+      filename: "chrome-tabs.json",
+      saveAs: true,
+    });
+    return { ok: true, count: output.tabs.length };
+  } catch (error) {
+    console.error("Could not export Chrome tabs:", error);
+    await chrome.action.setBadgeText({ text: "ERR" });
+    await chrome.action.setTitle({
+      title: "Export failed; inspect the extension's service worker console",
+    });
+    throw error;
+  }
+}
+
+export async function openTabSet(message) {
+  if (!Array.isArray(message?.urls)) {
+    return { ok: false, error: "Expected a list of URLs to open." };
+  }
+  if (message.urls.length > MAX_OPEN_TABS) {
+    return {
+      ok: false,
+      error: `Cannot open more than ${MAX_OPEN_TABS} pages at once.`,
+    };
+  }
+  const seen = new Set();
+  const urls = [];
+  for (const raw of message.urls) {
+    if (typeof raw !== "string") continue;
+    try {
+      const parsed = new URL(raw.trim());
+      if (!["http:", "https:"].includes(parsed.protocol)) continue;
+      const normalized = parsed.toString();
+      if (!seen.has(normalized)) {
+        seen.add(normalized);
+        urls.push(normalized);
+      }
+    } catch {
+      // Skip unparseable URL
+    }
+  }
+  if (!urls.length) {
+    return { ok: false, error: "No openable HTTP(S) pages to open." };
+  }
+
+  let windowId;
+  let tabIds = [];
+  if (message.newWindow !== false && chrome.windows?.create) {
+    const win = await chrome.windows.create({ url: urls, focused: true });
+    windowId = win?.id;
+    if (Array.isArray(win?.tabs) && win.tabs.length) {
+      tabIds = win.tabs.map((t) => t.id).filter((id) => id !== undefined);
+    } else if (windowId !== undefined && chrome.tabs?.query) {
+      const winTabs = await chrome.tabs.query({ windowId });
+      tabIds = winTabs.map((t) => t.id).filter((id) => id !== undefined);
+    }
+    if (windowId !== undefined) {
+      for (let i = tabIds.length; i < urls.length; i++) {
+        const tab = await chrome.tabs.create({
+          windowId,
+          url: urls[i],
+          active: false,
+        });
+        if (tab?.id !== undefined) tabIds.push(tab.id);
+      }
+    }
+  } else {
+    for (let i = 0; i < urls.length; i++) {
+      const tab = await chrome.tabs.create({
+        url: urls[i],
+        active: i === 0,
+      });
+      if (tab?.id !== undefined) tabIds.push(tab.id);
+      if (windowId === undefined && tab?.windowId !== undefined) {
+        windowId = tab.windowId;
+      }
+    }
+  }
+
+  let groupId = null;
+  let grouped = false;
+  let warning = null;
+  if (message.group !== false && tabIds.length && chrome.tabs?.group) {
+    try {
+      const groupOptions = windowId !== undefined
+        ? { tabIds, createProperties: { windowId } }
+        : { tabIds };
+      groupId = await chrome.tabs.group(groupOptions);
+      if (
+        typeof message.title === "string" && message.title.trim() &&
+        chrome.tabGroups?.update
+      ) {
+        await chrome.tabGroups.update(groupId, {
+          title: message.title.trim().slice(0, 80),
+        });
+      }
+      grouped = true;
+    } catch (error) {
+      console.warn("Could not group opened tabs:", error);
+      groupId = null;
+      grouped = false;
+      warning = error?.message || "Tab grouping failed.";
+    }
+  }
+
+  return {
+    ok: true,
+    opened: urls.length,
+    groupId,
+    grouped,
+    ...(warning ? { warning } : {}),
+  };
+}
+
+chrome.runtime.onMessageExternal.addListener(
+  (message, sender, sendResponse) => {
+    (async () => {
+      const port = await getConfiguredPort();
+      if (!isAllowedSender(sender?.url, port)) {
+        console.warn("Rejected an external TabLibrary request.");
+        return {
+          ok: false,
+          error: `Only the local TabLibrary on port ${port} is permitted.`,
+        };
+      }
+      if (message?.type === "TAB_LIBRARY_SNAPSHOT") {
+        try {
+          return { ok: true, snapshot: await collectTabs({ withIcons: true }) };
+        } catch (error) {
+          console.error("Could not collect Chrome tabs:", error);
+          return {
+            ok: false,
+            error: "Unable to read Chrome tabs. Check the extension console.",
+          };
+        }
+      }
+      if (message?.type === "TAB_LIBRARY_SITE_ICONS") {
+        const pageUrls = Array.isArray(message.pageUrls)
+          ? message.pageUrls
+            .filter((url) => typeof url === "string" && iconHost(url))
+            .slice(0, MAX_ICON_REQUEST_URLS)
+          : [];
+        return {
+          ok: true,
+          siteIcons: await collectSiteIcons(pageUrls.map((url) => ({ url }))),
+        };
+      }
+      if (message?.type === "TAB_LIBRARY_OPEN_URLS") {
+        try {
+          return { ok: true, urls: await openTabUrls() };
+        } catch (error) {
+          console.error("Could not list open tabs:", error);
+          return {
+            ok: false,
+            error: "Unable to read open tabs. Check the extension console.",
+          };
+        }
+      }
+      if (message?.type === "TAB_LIBRARY_OPEN_SET") {
+        try {
+          return await openTabSet(message);
+        } catch (error) {
+          console.error("Could not open pages in Chrome:", error);
+          return {
+            ok: false,
+            error: "Unable to open pages in Chrome. Check the extension console.",
+          };
+        }
+      }
+      return { ok: false, error: "Unsupported request." };
+    })().then(
+      sendResponse,
+      (error) =>
+        sendResponse({
+          ok: false,
+          error: error?.message || "Unexpected extension error.",
+        }),
+    );
+    return true;
+  },
+);
+
+chrome.runtime.onMessage?.addListener((message, _sender, sendResponse) => {
+  if (!message?.type?.startsWith("POPUP_")) return false;
+  (async () => {
+    const port = await getConfiguredPort();
+    switch (message.type) {
+      case "POPUP_OPEN_LIBRARY":
+        await focusOrOpenLibrary(port);
+        return { ok: true, port };
+      case "POPUP_IMPORT_OPEN":
+        await focusOrOpenLibrary(port, {
+          import: "chrome",
+          ext: chrome.runtime.id,
+        });
+        return { ok: true, port };
+      case "POPUP_SAVE_CURRENT":
+        await saveCurrentTab(port);
+        return { ok: true, port };
+      case "POPUP_EXPORT_JSON":
+        return await exportTabsToJson();
+      case "POPUP_GET_PORT":
+        return { ok: true, port, defaultPort: DEFAULT_PORT };
+      case "POPUP_SET_PORT":
+        return {
+          ok: true,
+          port: await setConfiguredPort(message.port),
+          defaultPort: DEFAULT_PORT,
+        };
+      default:
+        return { ok: false, error: "Unknown command." };
+    }
+  })().then(
+    sendResponse,
+    (error) => sendResponse({ ok: false, error: error.message }),
+  );
+  return true;
+});
+
+chrome.commands?.onCommand?.addListener(async (command) => {
+  try {
+    const port = await getConfiguredPort();
+    if (command === "open-library") {
+      await focusOrOpenLibrary(port);
+    } else if (command === "save-current-tab") {
+      await saveCurrentTab(port);
+    }
+  } catch (error) {
+    console.error(`Command ${command} failed:`, error);
+  }
+});

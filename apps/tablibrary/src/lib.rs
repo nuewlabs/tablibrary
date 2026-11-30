@@ -1,0 +1,13 @@
+// SPDX-FileCopyrightText: 2026 NuewLabs, Inc.
+// SPDX-License-Identifier: AGPL-3.0-only
+
+pub mod browsers;
+pub mod extension;
+pub mod mcp;
+pub mod model;
+pub mod organizer;
+pub mod paths;
+pub mod query;
+pub mod server;
+pub mod service;
+pub mod storage;

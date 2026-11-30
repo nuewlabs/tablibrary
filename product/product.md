@@ -1,0 +1,208 @@
+# TabLibrary — Product Overview
+
+## 1. Overview & Problem Statement
+
+Browser sessions accumulate dozens or hundreds of open tabs across windows and
+tab groups—mixing active tasks, reference documentation, runbooks, and research.
+Leaving tabs open consumes browser memory and hides information inside volatile
+window state, while existing alternatives fail to solve the underlying workflow:
+
+- **Native browser bookmark and tab managers:** Every browser implements its
+  own siloed, inconsistent model for bookmarks, tab groups, workspaces, and
+  session sync. Moving between browsers or profiles fragments saved links,
+  locks organization into vendor-specific trees, and still lacks fast
+  cross-cutting search, structured tagging, deduplication, and version safety.
+- **General-purpose cloud workspaces and note-taking databases:** These tools
+  treat links as isolated records rather than live browser sessions—forcing
+  tedious one-by-one clipping with no awareness of multi-window tab groups or
+  duplicates, adding network and UI latency that discourages frequent retrieval,
+  and requiring sensitive internal or personal URLs to be uploaded to
+  third-party cloud services.
+
+**TabLibrary** is private browsing memory for people and their AI agents. It
+turns sprawling browser sessions into a curated, searchable, versioned SQLite
+library that runs entirely on the user's machine. People reach it through the
+dashboard and the browser extension; AI agents reach it through a local MCP
+server. Positioning, licensing, and the platform trajectory are set in
+[and.261127.browsing-memory-positioning.md](./decisions/and.261127.browsing-memory-positioning.md).
+
+## 2. Product Principles
+
+- **Privacy-first & local-only:** Tab titles and URLs frequently contain private
+  links, internal hostnames, and query parameters. All data stays on `127.0.0.1`
+  in a local SQLite database with owner-only (`0600`) file permissions. No cloud
+  service, telemetry, remote fonts, or external favicon requests are used.
+- **Zero external runtime dependencies:** Compiles to a standalone Rust
+  executable (`tablibrary`) embedding SQLite and static web assets, with a
+  vanilla HTML/CSS/JS frontend and Manifest V3 Chrome extension—no package
+  manager install or external runtime/database server required.
+- **Portable, open JSON schema:** Every export and snapshot uses Schema v1 JSON
+  (`schemaVersion: 1`, `groups`, `tabs`), ensuring full portability between the
+  browser extension, seed files, CLI tools, and the web dashboard.
+- **Non-destructive, versioned curation:** Removing or reorganizing entries in
+  the library never closes live Chrome tabs, and every save snapshots the prior
+  state into a 100-entry `history` table with optimistic conflict detection.
+
+## 3. Anchor Features
+
+TabLibrary is anchored around five capabilities designed specifically for
+capturing, organizing, and retrieving browser sessions:
+
+1. **Bulk Session Offload & Deduplication:** Captures dozens or hundreds of open
+   tabs across windows and tab groups in a single pass rather than one-by-one
+   clipping. Preserves group context and pinned state, detects already-saved
+   URLs and duplicates, and supports non-destructive triage (`Needs Review`,
+   `Duplicates`) without closing live tabs.
+2. **Browser-Agnostic Unified Library:** Decouples saved links from any single
+   browser's proprietary bookmark tree, tab-group model, or session store. All
+   captures normalize into an open Schema v1 JSON contract and a single SQLite
+   library, preventing fragmentation across browsers and profiles.
+3. **Instant, Keyboard-First Retrieval:** Designed as a low-latency local
+   launcher rather than a heavy document workspace. Auto-focused search,
+   title-ranked full-text filtering across titles, domains, tags, categories,
+   and URLs, `tag:` autocomplete with `AND`/`OR` logic, quick-filter chips
+   (`Pinned`, `Needs Review`, `Duplicates`), and full keyboard navigation
+   (`↑`/`↓`, `Enter`, `Esc`) remove the retrieval friction that causes tab
+   hoarding.
+4. **Private Local Boundaries for Sensitive Context:** Open tabs routinely
+   expose internal hostnames, runbooks, ticket titles, query strings, and local
+   (`localhost`, `file:`, `chrome:`) URLs unsuitable for third-party cloud sync.
+   Binding strictly to `127.0.0.1` with owner-only (`0600`) storage and zero
+   outbound requests makes the library safe for both work and personal browsing.
+5. **Queryable, Versioned Data Ownership:** Stores data in standard normalized
+   SQLite tables (`workspaces`, `pages`, `page_tags`, `tab_groups`, `meta`,
+   `history`) with automatic 100-version snapshots (`--history` / `--restore`),
+   optimistic conflict detection, and lossless JSON import/export—working
+   offline and remaining directly queryable by CLI tools and local scripts with
+   zero vendor lock-in.
+
+## 4. Architecture & Repository Structure
+
+```text
+.
+├── apps/
+│   ├── browser-extension/     # Chromium MV3 companion extension
+│   └── tablibrary/            # Standalone Rust server/CLI, SQLite store, & web UI
+├── product/
+│   ├── decisions/             # Architecture & design records (and.YYMMDD.slug.md)
+│   └── product.md             # Product specification and roadmap
+└── README.md                  # Product overview, install, and contributing
+```
+
+### `apps/browser-extension`
+A lightweight Manifest V3 companion extension (Chrome, Edge, Brave, Arc, Vivaldi)
+embedded in and staged by `tablibrary extension install`:
+- **Companion popup (`Alt+Shift+L`) & commands:** **Open TabLibrary**,
+  **Save this page…** (`?add=1`), **Save open pages…** (with automatic
+  `?import=chrome&ext=<id>` handshake), and offline **Export open pages as
+  JSON…** (`chrome-tabs.json`). Saving a page that is already in the library
+  updates it instead of adding a copy, plus customizable port settings and `open-library` /
+  `save-current-tab` commands.
+- **Two-way loopback bridge (zero `host_permissions`):** Answers
+  `TAB_LIBRARY_SNAPSHOT` and `TAB_LIBRARY_OPEN_SET` (opening saved categories or
+  workspaces into a new Chrome window/tab group) strictly from the local Tab
+  Library dashboard on its configured loopback port (default `8765`).
+
+### `apps/tablibrary`
+A standalone Rust background service, CLI, and local web dashboard:
+- **Always-on local runtime & Live/Dev isolation:** Runs as a macOS `launchd`
+  user agent on `127.0.0.1:8765` backed by OS-standard paths
+  (`~/Library/Application Support/TabLibrary/`, WAL mode, `0600` permissions,
+  rotated + pre-migration backups), while `--dev` runs isolated on
+  `127.0.0.1:8766` serving disk assets. Exposes `GET /api/health`, a web app
+  manifest (`manifest.webmanifest`) for per-profile PWA installation, and
+  `http://localhost:8765/ws/<handle>?q=<query>` deep links for macOS launchers.
+- **Single-tier Workspaces:** Organize curated pages into distinct workspaces
+  (e.g., *Personal*, *Client A*, *Client B*) inspired by Chrome Profiles and
+  Edge Workspaces. Each workspace has a switcher entry, editable URL handle
+  (`/ws/<handle>`), optional color, and archive/delete lifecycle, while Chrome profiles
+  remember their own active workspace in isolated browser `localStorage`.
+- **Search & quick filtering:** Instant search across titles, domains, tags,
+  categories, and URLs; `tag:` filter syntax with autocomplete and `AND`/`OR`
+  clauses; category cards; **Pinned**, **Needs Review**, and **Duplicates**
+  quick filters; and a cross-workspace search hint with an **All workspaces**
+  view so saved pages are never lost across contexts.
+- **Scannable page rows:** locally cached site icons, page-type badges, clean
+  titles with identifier tokens, an open-in-browser dot, duplicate and stale
+  badges, steady tag colors, saved age, domain groups inside cards, and a
+  compact layout let a person find a page at a glance
+  ([and.261126.scannable-page-rows.md](./decisions/and.261126.scannable-page-rows.md)).
+- **Library curation & AI-assisted organization:** Keyboard navigation (`/` search,
+  `↑`/`↓` select, `Enter` open, `Esc` clear), inline add/edit/remove, move
+  across categories and workspaces, rename or merge categories, live Chrome tab
+  import into a chosen workspace, single-workspace or full-library JSON export,
+  and **Organize workspace with AI…** (deterministic canonical exact-URL
+  deduplication, query-stripped prompt generation for external or local LLMs,
+  functional type grouping and platform domain clustering with search-engine
+  exception, validated Patch Plan diff review, and one-click **Undo**).
+- **Local MCP Server (`tablibrary mcp`):** `stdio` Model Context Protocol
+  server allowing Antigravity, Claude Desktop, Gemini CLI, and Cursor to list
+  workspaces, search pages with stripped query params, and submit staged
+  organization plans (`stage_organization_plan` → dashboard review banner) or
+  snapshot-protected direct writes (`--allow-writes`).
+- **Storage, snapshots & conflict safety:** Normalized SQLite tables
+  (`workspaces`, `pages`, `page_tags`, `tab_groups`, `meta`, `history`), automatic
+  migration for pre-workspace databases into `"Default"`, **Snapshots &
+  history…** UI and `/api/history` API (labeled checkpoints, restore, JSON
+  export, and deletion), revision triggers that detect external SQLite edits,
+  and `backup` / `history` / `restore` / `migrate-db` CLI commands.
+
+## 5. Data Model & First Run
+
+Databases and JSON tab exports contain personal browsing data. `.gitignore`
+excludes them, and none ship with the repository.
+
+On startup, `apps/tablibrary` initializes the library:
+- **Existing database:** opens it directly.
+- **New database:** starts an empty library (`groups: []`, `tabs: []`). Users
+  populate it with **Save open pages…**, **Import JSON file…**, **Add a
+  page…**, or the CLI (`tablibrary seed <path>` or `tablibrary import
+  <path>`).
+
+## 6. Privacy & Security Posture
+
+- Server binds exclusively to `127.0.0.1`.
+- Requests enforce `Host` and `Origin` loopback checks and require a per-session
+  `X-Library-Token` header for `PUT /api/library`.
+- Strict `Content-Security-Policy`, `Cache-Control: no-store`,
+  `Referrer-Policy: no-referrer`, and `X-Content-Type-Options: nosniff` headers.
+- URL scheme allowlist restricts stored URLs to `http:`, `https:`, `chrome:`,
+  `about:`, and `file:`, and only `http:` / `https:` links are directly opened
+  in the browser UI.
+- The app reads browser profile names and the email each profile is signed in
+  with from the browsers' own `Local State` files, and keeps them in
+  `config.json` so links open in the right profile. They never leave the
+  machine.
+- The extension has no host permissions and no content scripts; it reads tab
+  titles, URLs, tab groups, and cached site icons only.
+- MCP tools strip URL query strings and fragments by default; a client can
+  request full URLs.
+- The public promises live in [PRIVACY.md](../PRIVACY.md); a feature that
+  sends data off the machine updates that policy before it ships.
+
+## 7. Licensing
+
+- Code is `AGPL-3.0-only`, copyright NuewLabs, Inc.; commercial licenses
+  cover closed distribution of combined works. See
+  [LICENSING.md](../LICENSING.md).
+- Contributions come in under the individual or entity CLA, which license
+  them to NuewLabs, Inc. only.
+- The TabLibrary and NuewLabs names and the icon are protected by trademark
+  law; see [TRADEMARKS.md](../TRADEMARKS.md).
+- Every dependency license is on the `cargo deny` allow list, and each release
+  ships `THIRD-PARTY-NOTICES.md`.
+
+## 8. Future Directions
+
+- **Direct LLM provider integrations (Phase 2):** Optional direct API & local
+  CLI/Ollama connectors plugging into the existing `schemaVersion: 1` Patch Plan
+  contract on top of Phase 1's copy/paste workflow.
+- **Multi-browser & multi-profile support:** Track source profiles cleanly,
+  support multiple named libraries, and extend capture exporters to additional
+  browsers using the same open Schema v1 JSON format.
+- **Deployment & packaging:** a signed Mac app with Chrome Web Store and Edge
+  Add-ons listings, then Windows and Linux, then Firefox and Safari
+  extensions—see
+  [and.261127.release-distribution.md](./decisions/and.261127.release-distribution.md)
+  and
+  [and.261127.browsing-memory-positioning.md](./decisions/and.261127.browsing-memory-positioning.md).

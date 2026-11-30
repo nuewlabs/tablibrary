@@ -1,0 +1,99 @@
+# Privacy Policy
+
+**Effective:** 2026-11-27\
+**Last updated:** 2026-11-27
+
+This policy covers the TabLibrary app and the TabLibrary browser extension.
+They are made by NuewLabs, Inc., a Texas corporation ("NuewLabs"),
+`contact@nuewlabs.com`.
+
+## What the app and extension send NuewLabs
+
+Nothing. TabLibrary has no accounts, analytics, telemetry, advertising, or
+crash reporting. NuewLabs will update this policy before shipping any feature
+that sends data.
+
+## What stays on your computer
+
+- The pages you save: titles, URLs, tags, categories, and workspaces.
+- Snapshots of your library, site icons, and settings.
+- The names of your browser profiles and the email address each profile is
+  signed in with. The app reads them from your browsers' own files so it can
+  open links in the right profile.
+- Location: `~/Library/Application Support/TabLibrary/`, readable only by your
+  macOS user. Logs: `~/Library/Logs/TabLibrary/`. Backups you make of your
+  Mac, such as Time Machine, include these folders.
+
+The app's server listens only on `127.0.0.1`, so other computers cannot reach
+it.
+
+## What the extension does
+
+The extension has no host permissions and no content scripts, so it cannot
+read the contents of web pages. It reads tab titles, URLs, tab groups, and
+site icons, and sends them only to the TabLibrary dashboard on your own
+computer:
+- **When you choose Save open pages or Save this page:** the titles, URLs,
+  and tab groups of your open tabs, or of the current tab.
+- **While the dashboard is open:** the URLs of open tabs, to mark saved pages
+  that are open now, and site icons read from the browser's own icon cache.
+- **When you open a saved set:** the dashboard asks the extension to open
+  those pages as tabs.
+
+Incognito tabs are included only if you allow the extension in incognito.
+The extension stores only its port setting in browser storage.
+
+| Permission | Why |
+| :--- | :--- |
+| `tabs` | Read the titles and URLs of open tabs, and open saved pages. |
+| `tabGroups` | Keep tab groups when saving, and group pages when opening a set. |
+| `downloads` | Save a JSON export of your open tabs when you ask for one. |
+| `storage` | Remember the port setting. |
+| `favicon` | Read site icons from the browser's local icon cache. |
+
+Use of information received from Chrome APIs adheres to the Chrome Web Store
+User Data Policy, including the Limited Use requirements.
+
+## AI apps you connect
+
+When you connect an AI app over MCP, it reads your library through the
+local server. By default, TabLibrary removes query strings and fragments from
+the URLs it shares. A connected AI app can request full URLs, including query
+strings, which can contain private tokens. What the AI app does with that
+data is governed by its provider's privacy policy.
+
+## When you contact NuewLabs
+
+When you email `contact@nuewlabs.com`, open a GitHub issue, or report a
+security issue, NuewLabs receives what you send, such as your name, email
+address, and message. NuewLabs uses it only to respond and to fix problems,
+based on its legitimate interest in supporting TabLibrary. Emails are kept for
+as long as needed to handle your request and no longer than 24 months. GitHub
+issues are public and governed by GitHub's terms.
+
+Ask `contact@nuewlabs.com` to see, correct, or delete what NuewLabs holds
+about you, or to object to its use. If you are in the European Economic Area
+or the United Kingdom, you may also complain to your data protection
+authority.
+
+## Other services
+
+Google handles installs from the Chrome Web Store, Microsoft handles installs
+from Edge Add-ons, and GitHub serves release downloads. Their own privacy
+policies apply.
+
+## Selling and children
+
+NuewLabs does not sell or share personal information. TabLibrary is not
+directed to children under 13.
+
+## Deleting your data
+
+Uninstall TabLibrary and delete `~/Library/Application Support/TabLibrary/`
+and `~/Library/Logs/TabLibrary/`. Removing the extension deletes its port
+setting.
+
+## Changes
+
+NuewLabs announces material changes in the release notes and publishes them
+in this file with a new date. The full history is in the repository.

@@ -1,0 +1,29 @@
+# Third-Party Notices
+
+TabLibrary by NuewLabs includes the third-party software listed below. Each
+component is used under the license shown. TabLibrary itself is licensed
+under AGPL-3.0-only; see LICENSE.
+
+SQLite, bundled through `libsqlite3-sys`, is in the public domain. The Rust
+standard library is licensed under MIT or Apache-2.0; both texts appear below.
+
+## Licenses
+
+{{#each overview}}
+- {{{name}}} ({{count}})
+{{/each}}
+
+{{#each licenses}}
+## {{{name}}}
+
+Used by:
+
+{{#each used_by}}
+- {{crate.name}} {{crate.version}}
+{{/each}}
+
+~~~~text
+{{{text}}}
+~~~~
+
+{{/each}}

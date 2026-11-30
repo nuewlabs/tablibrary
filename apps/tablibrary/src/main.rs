@@ -1,0 +1,407 @@
+// SPDX-FileCopyrightText: 2026 NuewLabs, Inc.
+// SPDX-License-Identifier: AGPL-3.0-only
+
+use clap::{Parser, Subcommand, ValueEnum};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use tablibrary::extension::{BrowserTarget, extension_command};
+use tablibrary::mcp::{McpServer, render_mcp_config_snippet, run_stdio_loop};
+use tablibrary::model::{DEFAULT_CATEGORY, LibraryError, load_seed_library, read_json_library};
+use tablibrary::paths::{
+    AppPaths, DEFAULT_BACKUP_RETENTION, DEFAULT_DEV_PORT, DEFAULT_LIVE_PORT,
+    default_repo_db_candidate, find_repo_seed_candidates,
+};
+use tablibrary::server::{ServerConfig, probe_health, start_server, wait_for_shutdown_signal};
+use tablibrary::service::{migrate_db, open_browser, service_command};
+use tablibrary::storage::Library;
+
+#[derive(Parser)]
+#[command(
+    name = "tablibrary",
+    version,
+    about = "Local-first personal tab and bookmark library"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Option<Commands>,
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// Run the local HTTP server (default if no subcommand is given)
+    Serve {
+        #[arg(long)]
+        db: Option<PathBuf>,
+        #[arg(long)]
+        port: Option<u16>,
+        #[arg(long)]
+        seed: Option<PathBuf>,
+        #[arg(long)]
+        import: Option<PathBuf>,
+        #[arg(long)]
+        dev: bool,
+    },
+    /// Manage the macOS launchd background service
+    Service {
+        #[arg(value_enum)]
+        action: ServiceAction,
+        #[arg(long)]
+        port: Option<u16>,
+    },
+    /// Open TabLibrary in your browser
+    Open {
+        #[arg(long)]
+        workspace: Option<String>,
+        #[arg(long)]
+        query: Option<String>,
+        #[arg(long)]
+        port: Option<u16>,
+    },
+    /// Create a rotated snapshot backup of the database
+    Backup {
+        #[arg(long)]
+        db: Option<PathBuf>,
+        #[arg(long)]
+        retain: Option<usize>,
+        #[arg(long)]
+        dev: bool,
+    },
+    /// List saved library history entries
+    History {
+        #[arg(long)]
+        db: Option<PathBuf>,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+        #[arg(long)]
+        dev: bool,
+    },
+    /// Restore a saved history entry by ID
+    Restore {
+        id: i64,
+        #[arg(long)]
+        db: Option<PathBuf>,
+        #[arg(long)]
+        dev: bool,
+    },
+    /// Seed a new database from a JSON export (no-op if already initialized)
+    Seed {
+        path: PathBuf,
+        #[arg(long)]
+        db: Option<PathBuf>,
+        #[arg(long)]
+        dev: bool,
+    },
+    /// Replace the library with a JSON export (previous contents kept in history)
+    Import {
+        path: PathBuf,
+        #[arg(long)]
+        db: Option<PathBuf>,
+        #[arg(long)]
+        dev: bool,
+    },
+    /// Stage, update, or open browser installation for the companion extension
+    Extension {
+        #[arg(value_enum)]
+        action: ExtensionAction,
+        #[arg(long, value_enum, default_value_t = BrowserCliTarget::Chrome)]
+        browser: BrowserCliTarget,
+        #[arg(long)]
+        port: Option<u16>,
+    },
+    /// Copy/migrate an existing database (e.g. a repo-root tablibrary.db) to the OS data directory
+    MigrateDb {
+        #[arg(long)]
+        from: Option<PathBuf>,
+        #[arg(long)]
+        to: Option<PathBuf>,
+        #[arg(long)]
+        force: bool,
+    },
+    /// Run a local stdio MCP server for AI assistants (Antigravity, Claude Desktop, Gemini CLI)
+    Mcp {
+        #[arg(long)]
+        db: Option<PathBuf>,
+        #[arg(long)]
+        port: Option<u16>,
+        #[arg(long)]
+        dev: bool,
+        #[arg(long)]
+        allow_writes: bool,
+        #[arg(long)]
+        print_config: bool,
+    },
+}
+
+#[derive(Copy, Clone, ValueEnum)]
+enum ServiceAction {
+    Install,
+    Uninstall,
+    Start,
+    Stop,
+    Restart,
+    Status,
+    Logs,
+}
+
+impl ServiceAction {
+    fn as_str(self) -> &'static str {
+        match self {
+            ServiceAction::Install => "install",
+            ServiceAction::Uninstall => "uninstall",
+            ServiceAction::Start => "start",
+            ServiceAction::Stop => "stop",
+            ServiceAction::Restart => "restart",
+            ServiceAction::Status => "status",
+            ServiceAction::Logs => "logs",
+        }
+    }
+}
+
+#[derive(Copy, Clone, ValueEnum)]
+enum ExtensionAction {
+    Install,
+    Update,
+    Path,
+}
+
+impl ExtensionAction {
+    fn as_str(self) -> &'static str {
+        match self {
+            ExtensionAction::Install => "install",
+            ExtensionAction::Update => "update",
+            ExtensionAction::Path => "path",
+        }
+    }
+}
+
+#[derive(Copy, Clone, ValueEnum)]
+enum BrowserCliTarget {
+    Chrome,
+    Edge,
+    Brave,
+    Arc,
+}
+
+impl From<BrowserCliTarget> for BrowserTarget {
+    fn from(value: BrowserCliTarget) -> Self {
+        match value {
+            BrowserCliTarget::Chrome => BrowserTarget::Chrome,
+            BrowserCliTarget::Edge => BrowserTarget::Edge,
+            BrowserCliTarget::Brave => BrowserTarget::Brave,
+            BrowserCliTarget::Arc => BrowserTarget::Arc,
+        }
+    }
+}
+
+fn open_library(
+    paths: &AppPaths,
+    seed_path: Option<&PathBuf>,
+    import_path: Option<&PathBuf>,
+) -> Result<Library, LibraryError> {
+    let imported = match import_path {
+        Some(p) => Some(read_json_library(p, Some(DEFAULT_CATEGORY))?),
+        None => None,
+    };
+    let cwd = std::env::current_dir()?;
+    let seed_owned = seed_path.cloned();
+    let library =
+        Library::open_with_seed(&paths.db_path, imported, Some(&paths.backups_dir), || {
+            if let Some(ref p) = seed_owned {
+                let data = read_json_library(p, Some(DEFAULT_CATEGORY))?;
+                println!("Seeded the new database from {}", p.display());
+                return Ok(Some(data));
+            }
+            let candidates = find_repo_seed_candidates(&cwd);
+            if let Some((found, data)) = load_seed_library(&candidates, DEFAULT_CATEGORY)? {
+                println!("Seeded the new database from {}", found.display());
+                return Ok(Some(data));
+            }
+            Ok(None)
+        })?;
+    if let Some(p) = import_path {
+        println!("Imported {}", p.display());
+    }
+    Ok(library)
+}
+
+fn run() -> Result<(), LibraryError> {
+    let cli = Cli::parse();
+    let command = cli.command.unwrap_or(Commands::Serve {
+        db: None,
+        port: None,
+        seed: None,
+        import: None,
+        dev: false,
+    });
+
+    match command {
+        Commands::Serve {
+            db,
+            port,
+            seed,
+            import,
+            dev,
+        } => {
+            let paths = AppPaths::resolve(dev, db)?;
+            let config = paths.load_config();
+            let chosen_port = port.unwrap_or_else(|| {
+                if dev {
+                    DEFAULT_DEV_PORT
+                } else {
+                    config.port.unwrap_or(DEFAULT_LIVE_PORT)
+                }
+            });
+            if chosen_port != 0 && probe_health(chosen_port).is_some() {
+                return Err(LibraryError::Other(format!(
+                    "TabLibrary is already running on http://127.0.0.1:{chosen_port}."
+                )));
+            }
+            let library = open_library(&paths, seed.as_ref(), import.as_ref())?;
+            let db_display = library.path().display().to_string();
+            let handle = start_server(
+                Arc::new(Mutex::new(library)),
+                ServerConfig {
+                    port: chosen_port,
+                    dev_assets_dir: paths.dev_assets_dir.clone(),
+                    runtime_path: Some(paths.runtime_path.clone()),
+                    config_path: Some(paths.config_path.clone()),
+                },
+            )?;
+            let actual_port = handle.port();
+            println!(
+                "TabLibrary{}: http://localhost:{actual_port}",
+                if dev { " (dev)" } else { "" }
+            );
+            println!("Database: {db_display}");
+
+            wait_for_shutdown_signal();
+            handle.shutdown();
+            handle.join();
+            Ok(())
+        }
+        Commands::Service { action, port } => {
+            let paths = AppPaths::resolve(false, None)?;
+            let config = paths.load_config();
+            let chosen_port = port.unwrap_or(config.port.unwrap_or(DEFAULT_LIVE_PORT));
+            service_command(action.as_str(), &paths, chosen_port)
+        }
+        Commands::Open {
+            workspace,
+            query,
+            port,
+        } => {
+            let paths = AppPaths::resolve(false, None)?;
+            let config = paths.load_config();
+            let chosen_port = port.unwrap_or(config.port.unwrap_or(DEFAULT_LIVE_PORT));
+            open_browser(chosen_port, workspace.as_deref(), query.as_deref())
+        }
+        Commands::Backup { db, retain, dev } => {
+            let paths = AppPaths::resolve(dev, db)?;
+            let config = paths.load_config();
+            let retention =
+                retain.unwrap_or(config.backup_retention.unwrap_or(DEFAULT_BACKUP_RETENTION));
+            let library = open_library(&paths, None, None)?;
+            let dest = library.create_rotated_backup(&paths.backups_dir, retention)?;
+            println!("Backup saved: {}", dest.display());
+            Ok(())
+        }
+        Commands::History { db, limit, dev } => {
+            let paths = AppPaths::resolve(dev, db)?;
+            let library = open_library(&paths, None, None)?;
+            for entry in library.history(limit)? {
+                if let Some(ref label) = entry.label {
+                    println!(
+                        "id={} rev={} savedAt={} pages={} label={:?}",
+                        entry.id, entry.revision, entry.saved_at, entry.pages, label
+                    );
+                } else {
+                    println!(
+                        "id={} rev={} savedAt={} pages={}",
+                        entry.id, entry.revision, entry.saved_at, entry.pages
+                    );
+                }
+            }
+            Ok(())
+        }
+        Commands::Restore { id, db, dev } => {
+            let paths = AppPaths::resolve(dev, db)?;
+            let mut library = open_library(&paths, None, None)?;
+            let state = library.restore(id)?;
+            let count = state
+                .data
+                .get("tabs")
+                .and_then(|t| t.as_array())
+                .map(|a| a.len())
+                .unwrap_or(0);
+            println!("Restored entry {id}: {count} pages.");
+            Ok(())
+        }
+        Commands::Seed { path, db, dev } => {
+            let paths = AppPaths::resolve(dev, db)?;
+            let _library = open_library(&paths, Some(&path), None)?;
+            Ok(())
+        }
+        Commands::Import { path, db, dev } => {
+            let paths = AppPaths::resolve(dev, db)?;
+            let _library = open_library(&paths, None, Some(&path))?;
+            Ok(())
+        }
+        Commands::Extension {
+            action,
+            browser,
+            port,
+        } => {
+            let paths = AppPaths::resolve(false, None)?;
+            let config = paths.load_config();
+            let chosen_port = port.unwrap_or(config.port.unwrap_or(DEFAULT_LIVE_PORT));
+            extension_command(action.as_str(), &paths, browser.into(), chosen_port)
+        }
+        Commands::MigrateDb { from, to, force } => {
+            let paths = AppPaths::resolve(false, None)?;
+            let cwd = std::env::current_dir()?;
+            let source = from
+                .or_else(|| default_repo_db_candidate(&cwd))
+                .ok_or_else(|| {
+                    LibraryError::Other(
+                        "No source database found. Pass --from PATH explicitly.".into(),
+                    )
+                })?;
+            let target = to.unwrap_or(paths.db_path);
+            migrate_db(&source, &target, force)?;
+            println!("Migrated {} -> {}", source.display(), target.display());
+            Ok(())
+        }
+        Commands::Mcp {
+            db,
+            port,
+            dev,
+            allow_writes,
+            print_config,
+        } => {
+            if print_config {
+                let exe = std::env::current_exe()?;
+                println!("{}", render_mcp_config_snippet(&exe, allow_writes));
+                return Ok(());
+            }
+            let paths = AppPaths::resolve(dev, db)?;
+            let config = paths.load_config();
+            let chosen_port = port.unwrap_or_else(|| {
+                if dev {
+                    DEFAULT_DEV_PORT
+                } else {
+                    config.port.unwrap_or(DEFAULT_LIVE_PORT)
+                }
+            });
+            let library = open_library(&paths, None, None)?;
+            let mut mcp = McpServer::new(library, chosen_port, allow_writes);
+            run_stdio_loop(&mut mcp)
+        }
+    }
+}
+
+fn main() {
+    if let Err(err) = run() {
+        eprintln!("Cannot run TabLibrary: {err}");
+        std::process::exit(1);
+    }
+}

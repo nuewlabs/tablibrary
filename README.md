@@ -1,0 +1,82 @@
+# TabLibrary
+
+**TabLibrary by NuewLabs** — private browsing memory for you and your AI
+agents.
+
+TabLibrary runs quietly on your machine and keeps every page you save, across
+browsers and profiles, in a SQLite library you own. Find any page in a
+keystroke, or let your AI agents search and organize it over MCP. Nothing
+leaves your computer.
+
+## Why TabLibrary
+
+- **Memory your AI agents can use.** Claude, Cursor, Gemini CLI, and other
+  agents connect through a local MCP server to search your library, summarize a
+  workspace, and propose a cleanup. Every change waits for your review. No MCP
+  app? Organize with any LLM by copy and paste.
+- **Clear out hundreds of tabs at once.** Save every window and tab group in
+  one pass. Duplicates and already-saved pages are caught, and nothing closes
+  your live tabs.
+- **Find a page in seconds.** Start typing to search titles, sites, tags, and
+  categories. Narrow results with `#tag`, `site:`, `cat:`, and `is:dupe`.
+  Site icons and clean titles make lists quick to scan.
+- **One library across browsers and profiles.** Chrome, Edge, Brave, Arc, and
+  Vivaldi share one library. Separate workspaces keep Personal and each client
+  apart, and links open in the profile you are using.
+- **Private by design.** Runs on `127.0.0.1` only. No account, cloud, or
+  telemetry, and no outbound requests. The database file is readable only by
+  you.
+- **Your data stays open.** Plain SQLite you can query with `sqlite3`, Schema v1
+  JSON export and import, and automatic snapshots with undo.
+
+## Get Started
+
+Requires macOS, a [Rust toolchain](https://rustup.rs) (1.88+), and a Chromium
+browser. A signed Mac app and a Chrome Web Store extension are planned; see
+[Release Distribution & Install Paths](product/decisions/and.261127.release-distribution.md).
+
+```sh
+git clone https://github.com/nuewlabs/tablibrary.git
+cd tablibrary
+cargo install --path apps/tablibrary --locked
+
+tablibrary service install                     # start at login on 127.0.0.1:8765
+tablibrary extension install --browser chrome  # or edge | brave | arc
+tablibrary open
+```
+
+`extension install` opens the browser's extensions page and copies the
+extension folder path. Turn on **Developer mode**, click **Load unpacked**, and
+paste the path. Then click the toolbar icon (`Alt+Shift+L`) and choose
+**Save open pages…**.
+
+To connect an AI agent, run `tablibrary mcp --print-config` and add the
+printed entry to your MCP client's config. The
+[User Guide](apps/tablibrary/USER_GUIDE.md) covers each client.
+
+Your library lives in `~/Library/Application Support/TabLibrary/`.
+Uninstalling the service with `tablibrary service uninstall` keeps it.
+
+## Documentation
+
+- [User Guide](apps/tablibrary/USER_GUIDE.md): AI organization, MCP setup,
+  and snapshots.
+- [TabLibrary app](apps/tablibrary/README.md): CLI, search operators,
+  workspaces, REST API, and storage.
+- [Browser extension](apps/browser-extension/README.md): popup, permissions,
+  and privacy.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, checks, and rules. Report
+security issues privately as described in [SECURITY.md](SECURITY.md).
+
+## Privacy
+
+TabLibrary collects nothing and sends nothing. See [PRIVACY.md](PRIVACY.md).
+
+## License
+
+Open source under the [GNU AGPL v3.0](LICENSE), with commercial licenses
+available. See [LICENSING.md](LICENSING.md) for what each license allows and
+[TRADEMARKS.md](TRADEMARKS.md) for use of the name.

@@ -1,0 +1,61 @@
+# Local SQLite databases, backups, and sidecar files (contains private tab URLs/titles)
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+*.db.bak*
+*.sqlite
+*.sqlite-journal
+*.sqlite-shm
+*.sqlite-wal
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-shm
+*.sqlite3-wal
+backups/
+runtime.json
+
+# Exported tab & workspace snapshots (contains private tab URLs/titles)
+chrome-tabs*.json
+*-tabs.json
+tablibrary-*.json
+seed/*.json
+
+# Browser extension packaging & private signing keys
+*.pem
+*.crx
+*.xpi
+
+# Rust / Deno / local dev artifacts
+target/
+**/*.rs.bk
+*.profraw
+*.profdata
+coverage/
+.dev/
+
+# Environment & logs
+.env
+.env.local
+.env.*.local
+*.log
+
+# OS files
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+Thumbs.db
+
+# Editors / IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Ephemeral working sprints
+.github/sprint/
+
+# Release artifacts
+dist/

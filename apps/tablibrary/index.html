@@ -1,0 +1,648 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: 2026 NuewLabs, Inc. -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="x-dns-prefetch-control" content="off">
+    <title>TabLibrary</title>
+    <link rel="icon" type="image/svg+xml" href="/icon.svg">
+    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="stylesheet" href="/styles.css">
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand-wrap">
+        <div class="brand">
+          <span class="mark" aria-hidden="true">tl</span>
+          <span class="name">TabLibrary</span>
+        </div>
+      </div>
+      <div id="search-wrap" class="search-wrap">
+        <div id="search-box" class="search">
+          <button id="lib-filter" class="lib-filter" type="button"
+            aria-haspopup="listbox" aria-expanded="false"
+            aria-label="Filter by library">
+            <span class="lib-label">Library</span>
+            <svg class="lib-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="m3 4.5 3 3 3-3" /></svg>
+          </button>
+          <div class="search-main">
+            <svg class="search-icon" viewBox="0 0 20 20" aria-hidden="true">
+              <circle cx="8.5" cy="8.5" r="5.5" />
+              <path d="m13 13 4 4" />
+            </svg>
+            <div id="search-field" class="search-field">
+              <input id="q" type="search" placeholder="Search pages…"
+                autocomplete="off" spellcheck="false" aria-label="Search pages"
+                aria-controls="results">
+            </div>
+          </div>
+          <button id="clear-search" class="clear-search" type="button" hidden
+            data-tip="Clear search filters (Esc)"
+            aria-label="Clear search filters">×</button>
+          <kbd id="search-kbd">⌘/</kbd>
+        </div>
+        <div id="suggest" class="suggest" aria-label="Quick filters"
+          hidden></div>
+      </div>
+    </header>
+    <main id="main">
+      <div id="error-banner" class="banner" role="alert"
+        hidden><span id="error-message"></span><button id="reload-library" type="button">Reload</button><button id="dismiss-error" type="button" aria-label="Dismiss">×</button></div>
+      <div id="staged-plan-banner" class="info-banner" role="status"
+        hidden><span id="staged-plan-message"></span><button id="review-staged-plan" type="button" class="link-btn">Review plan</button><button id="dismiss-staged-plan" type="button" class="link-btn" data-mutation>Dismiss</button></div>
+      <div class="status-bar">
+        <div id="lib-chips" class="lib-chips"></div>
+        <p id="status" class="status" role="status">Loading…</p>
+        <div id="view-controls" class="view-controls" hidden>
+          <button id="order-menu-btn" type="button" class="act view-order-btn"
+            aria-haspopup="menu" aria-expanded="false"
+            data-tip="Ordering" aria-label="Ordering"></button>
+        </div>
+        <span id="status-actions" class="status-actions" hidden></span>
+        <button id="status-menu-btn" class="ctx-btn status-menu-btn" type="button"
+          aria-haspopup="menu" aria-expanded="false"
+          title="Actions for displayed pages"
+          aria-label="Actions for displayed pages" hidden>⋯</button>
+      </div>
+      <div id="cross-workspace" class="cross-workspace" hidden></div>
+      <ul id="results" role="listbox" aria-label="Pages"></ul>
+    </main>
+
+    <input id="json-file" type="file" accept=".json,application/json" hidden>
+    <datalist id="category-options"></datalist>
+
+    <dialog id="editor">
+      <form id="editor-form">
+        <div
+          class="dialog-heading"><h2 id="editor-title">Add a page</h2><button type="button" class="dialog-close" data-close="editor" aria-label="Close">×</button></div>
+        <p id="editor-sub" class="dialog-sub">Save a page into a library &amp; category.</p>
+        <label>Title<input id="page-title" maxlength="4096" required></label>
+        <label>URL<input id="page-url" type="text" required
+            placeholder="https://example.com"></label>
+        <label id="page-workspace-wrap" hidden>Library<select
+            id="page-workspace"></select></label>
+        <div id="page-category-combobox" class="cat-combobox">
+          <label for="page-category" class="cat-combobox-label">
+            <span>Category</span>
+            <span id="page-category-hint" class="field-inline-hint"></span>
+          </label>
+          <div id="page-category-wrap" class="cat-input-wrap">
+            <span id="page-category-dot" class="dot" aria-hidden="true"></span>
+            <input
+              id="page-category"
+              type="text"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded="false"
+              aria-controls="page-category-listbox"
+              aria-activedescendant=""
+              autocomplete="off"
+              maxlength="160"
+              required
+              placeholder="Search or create a category…"
+            >
+            <div class="cat-input-actions">
+              <button
+                type="button"
+                id="page-category-clear"
+                class="cat-input-btn"
+                title="Clear filter"
+                aria-label="Clear category input"
+                hidden
+              >×</button>
+              <button
+                type="button"
+                id="page-category-toggle"
+                class="cat-input-btn"
+                title="Browse categories"
+                aria-label="Toggle category list"
+              >▾</button>
+            </div>
+          </div>
+          <div id="page-category-popover" class="cat-popover" hidden>
+            <div id="page-category-summary" class="cat-filter-summary" hidden></div>
+            <div id="page-category-listbox" class="cat-listbox" role="listbox"></div>
+            <div class="cat-popover-footer">
+              <span>↑↓ navigate · ↵ select · Esc close</span>
+              <span id="page-category-footer-lib"></span>
+            </div>
+          </div>
+        </div>
+        <label>Tags<input id="page-tags"
+            placeholder="documentation, infrastructure"></label>
+        <p id="editor-error" class="form-error" role="alert"></p>
+        <div class="dialog-actions dialog-actions-split">
+          <button type="button" id="page-remove-btn" class="button danger-subtle" data-mutation hidden>Remove</button>
+          <div class="dialog-actions-right">
+            <button type="button" class="button" data-close="editor">Cancel</button><button type="submit" id="editor-save" class="button primary" data-mutation>Save</button>
+          </div>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="delete-dialog">
+      <form id="delete-form">
+        <div
+          class="dialog-heading"><h2>Remove this page?</h2><button type="button" class="dialog-close" data-close="delete-dialog" aria-label="Close">×</button></div>
+        <p id="delete-title" class="dialog-sub"></p>
+        <p
+          class="field-note">This removes the saved entry only, not the browser tab or other copies.</p>
+        <p id="delete-error" class="form-error" role="alert"></p>
+        <div
+          class="dialog-actions"><button type="button" class="button" data-close="delete-dialog">Keep</button><button type="submit" class="button danger">Remove</button></div>
+      </form>
+    </dialog>
+
+    <dialog id="rename-dialog">
+      <form id="rename-form">
+        <div
+          class="dialog-heading"><h2 id="rename-dialog-title">Edit category</h2><button type="button" class="dialog-close" data-close="rename-dialog" aria-label="Close">×</button></div>
+        <p id="rename-dialog-sub" class="dialog-sub"></p>
+        <label>Category name<input id="category-name" list="category-options"
+            maxlength="160" required></label>
+        <label>Library<select id="category-workspace"></select></label>
+        <div id="category-new-ws-wrap" class="dialog-subfields" hidden>
+          <label>New library name<input id="category-new-ws-name" maxlength="80"
+              placeholder="e.g. Research, Side Projects"></label>
+          <p id="category-new-ws-handle-note" class="field-note"></p>
+        </div>
+        <p id="rename-note"
+          class="field-note">Rename this category or move all its pages to another library. Using an existing category name merges the two.</p>
+        <p id="rename-error" class="form-error" role="alert"></p>
+        <div class="dialog-actions dialog-actions-split">
+          <div class="dialog-actions-left">
+            <button id="category-delete-btn" type="button" class="button danger-subtle" data-mutation>Delete category</button>
+          </div>
+          <div class="dialog-actions-right">
+            <button type="button" class="button" data-close="rename-dialog">Cancel</button>
+            <button id="rename-save" type="submit" class="button primary" data-mutation>Save</button>
+          </div>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="delete-category-dialog">
+      <form id="delete-category-form">
+        <div class="dialog-heading">
+          <h2 id="delete-cat-title">Delete category</h2>
+          <button type="button" class="dialog-close" data-close="delete-category-dialog" aria-label="Close">×</button>
+        </div>
+        <p id="delete-cat-desc" class="dialog-sub"></p>
+        <p class="field-note">A snapshot is saved automatically before deleting so you can undo anytime.</p>
+        <p id="delete-cat-error" class="form-error" role="alert"></p>
+        <div class="dialog-actions">
+          <button type="button" class="button" data-close="delete-category-dialog">Cancel</button>
+          <button id="delete-cat-submit" type="submit" class="button danger" data-mutation>Delete pages</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="reorder-categories-dialog">
+      <form id="reorder-categories-form">
+        <div class="dialog-heading">
+          <h2 id="reorder-cats-title">Order categories</h2>
+          <button type="button" class="dialog-close" data-close="reorder-categories-dialog" aria-label="Close">×</button>
+        </div>
+        <p id="reorder-cats-sub" class="dialog-sub"></p>
+        <div class="reorder-cats-tools">
+          <button id="reorder-cats-az" type="button" class="link-btn">Sort A–Z</button>
+          <button id="reorder-cats-count" type="button" class="link-btn">Most pages first</button>
+          <button id="reorder-cats-reset" type="button" class="link-btn">Reset to A–Z</button>
+        </div>
+        <ul id="reorder-cats-list" class="reorder-cats-list" aria-label="Category order"></ul>
+        <p class="field-note">Drag categories or use the arrow buttons to set their display order in this library.</p>
+        <p id="reorder-cats-error" class="form-error" role="alert"></p>
+        <div class="dialog-actions">
+          <button type="button" class="button" data-close="reorder-categories-dialog">Cancel</button>
+          <button id="reorder-cats-save" type="submit" class="button primary" data-mutation>Save order</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="connect-dialog">
+      <form id="connect-form">
+        <div
+          class="dialog-heading"><h2>Connect browser extension</h2><button type="button" class="dialog-close" data-close="connect-dialog" aria-label="Close">×</button></div>
+        <ol class="steps">
+          <li>Install the <strong>TabLibrary</strong> extension via <code>tablibrary extension install</code> (or load <code>apps/browser-extension/extension/</code> in <code>chrome://extensions</code>).</li>
+          <li>Click the <strong>TabLibrary</strong> extension icon in this browser profile and choose <strong>Save open pages…</strong> to connect automatically.</li>
+          <li>Or paste the extension ID from <code>chrome://extensions</code> below.</li>
+        </ol>
+        <label>Extension ID<input id="extension-id" pattern="[a-p]{32}"
+            maxlength="32" required placeholder="32 lowercase letters"
+            autocomplete="off"></label>
+        <p
+          class="field-note">Only this local dashboard can talk to the extension. Incognito windows need the extension allowed there.</p>
+        <p id="connect-error" class="form-error" role="alert"></p>
+        <div
+          class="dialog-actions"><button type="button" class="button" data-close="connect-dialog">Cancel</button><button type="submit" class="button primary">Connect and choose tabs</button></div>
+      </form>
+    </dialog>
+
+    <dialog id="open-set-dialog">
+      <form id="open-set-form">
+        <div
+          class="dialog-heading"><h2 id="open-set-title">Open pages in browser</h2><button type="button" class="dialog-close" data-close="open-set-dialog" aria-label="Close">×</button></div>
+        <p id="open-set-desc" class="dialog-sub"></p>
+        <div id="open-set-target-wrap" class="field-group" hidden>
+          <div class="field-label-row">
+            <label class="field-label" for="open-set-target">Open in</label>
+            <button id="open-set-manage-profiles" type="button" class="link-btn">Manage profiles…</button>
+          </div>
+          <select id="open-set-target"></select>
+        </div>
+        <p id="open-set-target-note" class="field-note" hidden></p>
+        <label class="checkbox-label"><input id="open-set-group"
+            type="checkbox" checked><span id="open-set-group-label">Group tabs in a new window</span></label>
+        <p id="open-set-note" class="field-note" hidden></p>
+        <p id="open-set-error" class="form-error" role="alert"></p>
+        <div
+          class="dialog-actions"><button type="button" class="button" data-close="open-set-dialog">Cancel</button><button type="submit" class="button primary">Open pages</button></div>
+      </form>
+    </dialog>
+
+    <dialog id="import-dialog" class="wide">
+      <form id="import-form">
+        <div
+          class="dialog-heading"><h2 id="import-title">Choose pages to import</h2><button type="button" class="dialog-close" data-close="import-dialog" aria-label="Close">×</button></div>
+        <p id="import-description" class="dialog-sub"></p>
+        <label id="import-workspace-wrap" hidden>Target library<select
+            id="import-workspace"></select></label>
+        <label>Category for uncategorized pages<input id="import-category"
+            list="category-options" value="Inbox" maxlength="160"
+            required></label>
+        <div
+          class="import-tools"><button id="select-new" type="button" class="link-btn">New only</button><button id="select-all" type="button" class="link-btn">All</button><button id="select-none" type="button" class="link-btn">None</button><span id="selection-count"></span></div>
+        <div id="import-list" class="import-list"></div>
+        <p id="import-error" class="form-error" role="alert"></p>
+        <div
+          class="dialog-actions"><button type="button" class="button" data-close="import-dialog">Cancel</button><button id="confirm-import" type="submit" class="button primary">Import selected</button></div>
+      </form>
+    </dialog>
+
+    <dialog id="workspace-dialog">
+      <form id="workspace-form">
+        <div
+          class="dialog-heading"><h2 id="workspace-dialog-title">New Library</h2><button type="button" class="dialog-close" data-close="workspace-dialog" aria-label="Close">×</button></div>
+        <label>Name<input id="ws-name" maxlength="80" required
+            placeholder="e.g. Personal, Acme Corp"></label>
+        <label>Handle (URL)
+          <span class="handle-input-wrap">
+            <span class="handle-prefix">/ws/</span>
+            <input id="ws-handle" maxlength="64" required
+              pattern="[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?"
+              autocomplete="off" spellcheck="false"
+              placeholder="e.g. personal, acme, test-ws-1">
+          </span>
+        </label>
+        <div class="handle-preview-row">
+          <code id="ws-url-preview" class="handle-url"></code>
+          <button id="ws-copy-url" type="button" class="link-btn">Copy URL</button>
+        </div>
+        <fieldset class="color-fieldset">
+          <legend>Color</legend>
+          <div id="ws-colors" class="color-swatches"></div>
+        </fieldset>
+        <div id="ws-open-target-wrap" class="field-group" hidden>
+          <div class="field-label-row">
+            <label class="field-label" for="ws-open-target">Default browser / profile</label>
+            <button id="ws-manage-profiles" type="button" class="link-btn">Manage profiles…</button>
+          </div>
+          <select id="ws-open-target"></select>
+        </div>
+        <p id="ws-open-target-note" class="field-note" hidden></p>
+        <p id="workspace-error" class="form-error" role="alert"></p>
+        <div class="dialog-actions dialog-actions-split">
+          <div id="ws-manage" class="dialog-actions-left" hidden>
+            <button id="ws-archive-btn" type="button" class="button" data-mutation>Archive</button>
+            <button id="ws-delete-btn" type="button" class="button danger-subtle">Delete</button>
+          </div>
+          <div class="dialog-actions-right">
+            <button type="button" class="button" data-close="workspace-dialog">Cancel</button>
+            <button type="submit" class="button primary">Save</button>
+          </div>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="delete-workspace-dialog">
+      <form id="delete-workspace-form">
+        <div class="dialog-heading">
+          <h2 id="delete-ws-title">Delete library</h2>
+          <button type="button" class="dialog-close" data-close="delete-workspace-dialog" aria-label="Close">×</button>
+        </div>
+        <p id="delete-ws-desc" class="dialog-sub"></p>
+        <div id="delete-ws-reassign-wrap" class="org-field" hidden>
+          <label class="field-label" for="delete-ws-reassign">Move existing pages to</label>
+          <select id="delete-ws-reassign"></select>
+        </div>
+        <label class="delete-confirm-label" for="delete-ws-confirm">
+          <span>To confirm, type <code id="delete-ws-expected"></code> below</span>
+          <input id="delete-ws-confirm" autocomplete="off" spellcheck="false" required>
+        </label>
+        <p id="delete-ws-snapshot-note" class="field-note">A snapshot is saved automatically before deleting so you can restore from Snapshots &amp; history.</p>
+        <p id="delete-ws-error" class="form-error" role="alert"></p>
+        <div class="dialog-actions">
+          <button type="button" class="button" data-close="delete-workspace-dialog">Cancel</button>
+          <button id="delete-ws-submit" type="submit" class="button danger" data-mutation disabled>Delete this library</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="merge-workspaces-dialog">
+      <form id="merge-workspaces-form">
+        <div class="dialog-heading">
+          <h2>Merge libraries</h2>
+          <button type="button" class="dialog-close" data-close="merge-workspaces-dialog" aria-label="Close">×</button>
+        </div>
+        <p class="dialog-sub">Combine pages from two or more libraries into one. Categories and tags are preserved, and a snapshot is saved automatically.</p>
+        <div class="merge-ws-section">
+          <div class="merge-ws-header">
+            <span class="field-label">Libraries to merge</span>
+            <span id="merge-ws-count" class="merge-ws-count"></span>
+          </div>
+          <div id="merge-ws-list" class="merge-ws-list" role="group" aria-label="Libraries to merge"></div>
+        </div>
+        <label>Resulting library<select id="merge-ws-target"></select></label>
+        <div id="merge-ws-new-wrap" class="dialog-subfields" hidden>
+          <label>New library name<input id="merge-ws-new-name" maxlength="80"
+              placeholder="e.g. Engineering, Combined"></label>
+          <label>Handle (URL)
+            <span class="handle-input-wrap">
+              <span class="handle-prefix">/ws/</span>
+              <input id="merge-ws-new-handle" maxlength="64"
+                pattern="[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?"
+                autocomplete="off" spellcheck="false"
+                placeholder="e.g. engineering">
+            </span>
+          </label>
+          <code id="merge-ws-url-preview" class="handle-url"></code>
+          <fieldset class="color-fieldset">
+            <legend>Color</legend>
+            <div id="merge-ws-colors" class="color-swatches"></div>
+          </fieldset>
+        </div>
+        <p id="merge-ws-summary" class="field-note"></p>
+        <p id="merge-ws-error" class="form-error" role="alert"></p>
+        <div class="dialog-actions">
+          <button type="button" class="button" data-close="merge-workspaces-dialog">Cancel</button>
+          <button id="merge-ws-submit" type="submit" class="button primary" data-mutation disabled>Merge libraries</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="organize-dialog" class="wide">
+      <form id="organize-form">
+        <div class="dialog-heading">
+          <div class="dialog-heading-text">
+            <h2 id="org-dialog-title">Organize library with AI</h2>
+            <p id="org-dialog-sub" class="dialog-sub"></p>
+          </div>
+          <button type="button" class="dialog-close" data-close="organize-dialog" aria-label="Close">×</button>
+        </div>
+
+        <div id="org-steps" class="step-pills" role="tablist" aria-label="Organization steps">
+          <button type="button" class="step-pill" role="tab" data-step="1" aria-selected="true"><span class="step-num">1</span><span>Configure</span></button>
+          <button type="button" class="step-pill" role="tab" data-step="2" aria-selected="false"><span class="step-num">2</span><span>Run in AI</span></button>
+          <button type="button" class="step-pill" role="tab" data-step="3" aria-selected="false"><span class="step-num">3</span><span>Review &amp; Apply</span></button>
+        </div>
+
+        <section id="org-step-1" class="org-step">
+          <div id="org-exact-callout" class="org-callout" hidden>
+            <div class="org-callout-text">
+              <strong id="org-exact-count"></strong>
+              <span class="field-note">Pre-detected deterministically up front and excluded from the AI prompt.</span>
+            </div>
+            <button id="org-jump-exact" type="button" class="link-btn">Review exact duplicates now →</button>
+          </div>
+
+          <div class="org-section-label">Choose a goal</div>
+          <div id="org-presets" class="preset-grid"></div>
+
+          <div class="org-options-card">
+            <div class="org-section-label">Options</div>
+            <div class="org-options">
+              <label class="checkbox-label"><input id="org-prefer-existing" type="checkbox">Prefer existing categories</label>
+              <label class="checkbox-label"><input id="org-concise-tags" type="checkbox">Concise lowercase tags (1–3)</label>
+              <label class="checkbox-label"><input id="org-semantic-dupes" type="checkbox">Spot AI semantic duplicates</label>
+              <label class="checkbox-label"><input id="org-flag-junk" type="checkbox" checked>Flag login, redirect &amp; error pages</label>
+              <label class="checkbox-label"><input id="org-strip-query" type="checkbox" checked>Strip URL query params &amp; hashes</label>
+              <label class="checkbox-label"><input id="org-group-searches" type="checkbox">Group web searches under &ldquo;Saved Searches&rdquo;</label>
+            </div>
+          </div>
+
+          <div class="org-controls-row">
+            <div class="org-field">
+              <label class="field-label" for="org-granularity">Category granularity</label>
+              <select id="org-granularity">
+                <option value="auto">Auto (natural fit)</option>
+                <option value="compact">Compact (4–7 categories)</option>
+                <option value="detailed">Detailed (8–14 categories)</option>
+              </select>
+            </div>
+            <div id="org-batch-wrap" class="org-field" hidden>
+              <label class="field-label" for="org-batch-select">Batch to organize</label>
+              <select id="org-batch-select"></select>
+            </div>
+          </div>
+
+          <label>Optional focus note (1 line)
+            <input id="org-custom-note" maxlength="200" placeholder="e.g. Group Kubernetes and Terraform links under Infrastructure">
+          </label>
+
+          <details class="org-details">
+            <summary><span id="org-sample-summary">Privacy check · Preview sanitized page sent to AI</span><svg class="details-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="m3 4.5 3 3 3-3" /></svg></summary>
+            <pre id="org-sample-preview" class="code-box"></pre>
+          </details>
+
+          <div class="dialog-actions dialog-actions-split">
+            <div class="dialog-actions-right">
+              <button type="button" class="button" data-close="organize-dialog">Cancel</button>
+              <button id="org-to-step2" type="button" class="button primary">Continue to AI prompt →</button>
+            </div>
+          </div>
+        </section>
+
+        <section id="org-step-2" class="org-step" hidden>
+          <div class="org-step-card">
+            <p id="org-payload-summary" class="dialog-sub"></p>
+            <div class="org-prompt-actions">
+              <button id="org-copy-prompt" type="button" class="button primary">Copy AI Prompt</button>
+              <button id="org-download-prompt" type="button" class="button">Download .txt</button>
+            </div>
+          </div>
+
+          <details class="org-details">
+            <summary><span>Preview generated prompt</span><svg class="details-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="m3 4.5 3 3 3-3" /></svg></summary>
+            <pre id="org-prompt-preview" class="code-box"></pre>
+          </details>
+
+          <div class="org-reply-head">
+            <span>Paste JSON response from ChatGPT, Claude, Gemini, or local LLM</span>
+            <button id="org-paste-reply" type="button" class="link-btn">Paste from clipboard</button>
+          </div>
+          <textarea id="org-reply" rows="7" spellcheck="false" placeholder='Paste the AI JSON reply here (markdown fences like ```json are automatically stripped)…'></textarea>
+
+          <div id="org-validate-box" class="org-validate-box" hidden>
+            <span id="org-validate-status"></span>
+            <button id="org-copy-fix" type="button" class="link-btn" hidden>Copy fix prompt</button>
+          </div>
+
+          <div class="dialog-actions dialog-actions-split">
+            <button id="org-back-to-1" type="button" class="button">← Back</button>
+            <div class="dialog-actions-right">
+              <button id="org-to-step3" type="button" class="button primary" disabled>Review changes →</button>
+            </div>
+          </div>
+        </section>
+
+        <section id="org-step-3" class="org-step" hidden>
+          <p id="org-review-summary" class="dialog-sub"></p>
+
+          <div id="org-removals-section" class="diff-section" hidden>
+            <div class="diff-head">
+              <strong>Proposed duplicate removals</strong>
+              <span class="diff-tools">
+                <button id="org-rem-all" type="button" class="link-btn">All</button>
+                <button id="org-rem-none" type="button" class="link-btn">None</button>
+              </span>
+            </div>
+            <div id="org-removals-list" class="diff-list"></div>
+          </div>
+
+          <div id="org-updates-section" class="diff-section" hidden>
+            <div class="diff-head">
+              <strong>Category &amp; tag updates</strong>
+              <span class="diff-tools">
+                <button id="org-upd-all" type="button" class="link-btn">All</button>
+                <button id="org-upd-none" type="button" class="link-btn">None</button>
+              </span>
+            </div>
+            <div id="org-updates-list" class="diff-list"></div>
+          </div>
+
+          <p id="org-empty-diff" class="field-note" hidden>No changes proposed for these pages.</p>
+          <p class="field-note">A labeled snapshot is saved automatically before applying so you can undo anytime.</p>
+          <p id="org-error" class="form-error" role="alert"></p>
+
+          <div class="dialog-actions dialog-actions-split">
+            <button id="org-back-to-2" type="button" class="button">← Back</button>
+            <div class="dialog-actions-right">
+              <button type="button" class="button" data-close="organize-dialog">Cancel</button>
+              <button id="org-apply" type="submit" class="button primary" data-mutation>Apply selected changes</button>
+            </div>
+          </div>
+        </section>
+      </form>
+    </dialog>
+
+    <dialog id="history-dialog" class="wide">
+      <div class="dialog-panel">
+        <div class="dialog-heading">
+          <h2>Snapshots &amp; history</h2>
+          <button type="button" class="dialog-close" data-close="history-dialog" aria-label="Close">×</button>
+        </div>
+        <p class="dialog-sub">Checkpoints are saved automatically before bulk changes, deletes, and restores. Archived libraries stay preserved here until you delete them.</p>
+        <form id="history-create-form" class="history-create">
+          <input id="history-label" maxlength="120" placeholder="Optional snapshot label (e.g. Before client cleanup)">
+          <button type="submit" class="button primary" data-mutation>Save snapshot now</button>
+        </form>
+        <p id="history-error" class="form-error" role="alert"></p>
+        <div id="history-list" class="history-list"></div>
+        <div class="dialog-actions">
+          <button type="button" class="button" data-close="history-dialog">Close</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="restore-library-dialog">
+      <form id="restore-library-form">
+        <div class="dialog-heading">
+          <h2 id="restore-lib-title">Restore archived library</h2>
+          <button type="button" class="dialog-close" data-close="restore-library-dialog" aria-label="Close">×</button>
+        </div>
+        <p id="restore-lib-desc" class="dialog-sub"></p>
+        <label>Name<input id="restore-lib-name" maxlength="80" required
+            placeholder="e.g. Work (restored)"></label>
+        <label>Handle (URL)
+          <span class="handle-input-wrap">
+            <span class="handle-prefix">/ws/</span>
+            <input id="restore-lib-handle" maxlength="64" required
+              pattern="[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?"
+              autocomplete="off" spellcheck="false"
+              placeholder="e.g. work-restored">
+          </span>
+        </label>
+        <p id="restore-lib-error" class="form-error" role="alert"></p>
+        <div class="dialog-actions">
+          <button type="button" class="button" data-close="restore-library-dialog">Cancel</button>
+          <button type="submit" class="button primary" data-mutation>Restore library</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="browser-profiles-dialog" class="wide">
+      <form id="browser-profiles-form">
+        <div class="dialog-heading">
+          <h2 id="bp-title">Manage browser profiles</h2>
+          <button type="button" class="dialog-close" data-close="browser-profiles-dialog" aria-label="Close">×</button>
+        </div>
+        <p id="bp-desc" class="dialog-sub">Configure browser profiles in TabLibrary's local config file so pages can open in specific profiles without macOS Full Disk Access.</p>
+        <label id="bp-browser-wrap">Browser
+          <select id="bp-browser-select"></select>
+        </label>
+        <div id="bp-rows-head" class="bp-rows-head" aria-hidden="true">
+          <span>Display name</span>
+          <span>Profile directory</span>
+          <span>Email (optional)</span>
+          <span></span>
+        </div>
+        <div id="bp-rows" class="bp-rows"></div>
+        <div class="bp-tools">
+          <button id="bp-add-row" type="button" class="button small">+ Add profile</button>
+          <button id="bp-import-btn" type="button" class="button small">Import from Local State…</button>
+          <input id="bp-local-state-file" type="file" hidden>
+        </div>
+        <p class="field-note">Tip: In Chrome, open <code>chrome://version</code> and check <strong>Profile Path</strong> (the folder name at the end, e.g. <code>Default</code> or <code>Profile 1</code>), or click <strong>Import from Local State…</strong> and press <code>⌘⇧G</code> for <code>~/Library/Application Support/Google/Chrome/Local State</code>.</p>
+        <details id="bp-advanced" class="org-details">
+          <summary><span>Config file &amp; macOS Full Disk Access</span><svg class="details-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="m3 4.5 3 3 3-3" /></svg></summary>
+          <div class="bp-advanced-body">
+            <div id="bp-config-path-wrap" hidden>
+              <div class="field-label">Saved in config file</div>
+              <div class="handle-preview-row">
+                <code id="bp-config-path" class="handle-url"></code>
+                <button id="bp-copy-config" type="button" class="link-btn">Copy path</button>
+              </div>
+            </div>
+            <div id="bp-fda-wrap" hidden>
+              <div class="field-label">Optional: enable automatic discovery via Full Disk Access</div>
+              <ol class="access-steps">
+                <li>Open <strong>System Settings → Privacy &amp; Security → Full Disk Access</strong>.</li>
+                <li>Click <strong>+</strong> (press <code>⌘⇧G</code>) and add the <code>tablibrary</code> binary below.</li>
+                <li>Restart the service (<code>tablibrary service restart</code>), then click <strong>Refresh</strong>.</li>
+              </ol>
+              <div id="bp-exe-wrap" class="handle-preview-row">
+                <code id="bp-exe" class="handle-url"></code>
+                <button id="bp-copy-exe" type="button" class="link-btn">Copy path</button>
+                <button id="bp-refresh-browsers" type="button" class="link-btn">Refresh</button>
+              </div>
+              <p id="bp-fda-status" class="field-note" hidden></p>
+            </div>
+          </div>
+        </details>
+        <p id="bp-error" class="form-error" role="alert"></p>
+        <div class="dialog-actions">
+          <button type="button" class="button" data-close="browser-profiles-dialog">Cancel</button>
+          <button id="bp-save" type="submit" class="button primary" data-mutation>Save profiles</button>
+        </div>
+      </form>
+    </dialog>
+
+    <div id="icon-tip" class="icon-tip" role="tooltip" hidden></div>
+    <div id="ctx-menu" class="menu ctx-menu" role="menu" hidden></div>
+    <div id="toast" class="toast" role="status" hidden></div>
+  </body>
+</html>

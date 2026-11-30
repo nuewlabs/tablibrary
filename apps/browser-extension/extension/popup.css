@@ -1,0 +1,176 @@
+/* SPDX-FileCopyrightText: 2026 NuewLabs, Inc. */
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+:root {
+  color-scheme: light dark;
+  --bg: #f3f4f8;
+  --panel: #ffffff;
+  --ink: #1a1f36;
+  --muted: #5f6680;
+  --line: #e7e9f1;
+  --accent: #5b4fe0;
+  --accent-ink: #ffffff;
+  --hover: #f6f7fb;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111319;
+    --panel: #1a1d26;
+    --ink: #e8eaf2;
+    --muted: #a0a7bc;
+    --line: #272b37;
+    --accent: #a59dff;
+    --accent-ink: #14121f;
+    --hover: #20232e;
+  }
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  width: 280px;
+  padding: 12px;
+  background: var(--bg);
+  color: var(--ink);
+  font: 13.5px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+.head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.head img {
+  border-radius: 7px;
+  flex: none;
+}
+.head-text {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex: 1;
+  min-width: 0;
+}
+.head h1 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 700;
+}
+.port-badge {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.actions {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.btn {
+  width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+  color: var(--ink);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.btn:hover:not(:disabled) {
+  background: var(--hover);
+}
+.btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.btn.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+  text-align: center;
+}
+.btn.primary:hover {
+  filter: brightness(1.07);
+  background: var(--accent);
+}
+.btn.secondary {
+  color: var(--muted);
+  font-weight: 500;
+}
+.btn.small {
+  width: auto;
+  height: 30px;
+  padding: 0 12px;
+  text-align: center;
+}
+.sep {
+  border-top: 1px solid var(--line);
+  margin: 2px 0;
+}
+.status {
+  margin: 10px 2px 0;
+  color: #c0362c;
+  font-size: 12px;
+}
+.status[hidden] {
+  display: none;
+}
+.settings {
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.settings summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.port-form {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.port-form label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.port-form input {
+  width: 96px;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel);
+}
+.port-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.link-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.link-btn:hover {
+  text-decoration: underline;
+}

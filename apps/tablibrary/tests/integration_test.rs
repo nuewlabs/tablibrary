@@ -1,0 +1,1947 @@
+// SPDX-FileCopyrightText: 2026 NuewLabs, Inc.
+// SPDX-License-Identifier: AGPL-3.0-only
+
+use rusqlite::{Connection, OpenFlags};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::fs;
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use tablibrary::extension::stage_extension;
+use tablibrary::mcp::{McpServer, render_mcp_config_snippet};
+use tablibrary::model::{
+    DEFAULT_CATEGORY, LibraryError, load_seed_library, normalize_library, read_json_library,
+    validate_value,
+};
+use tablibrary::organizer::{
+    CATEGORIZATION_GUIDELINES, canonical_url_key, detect_domain_clusters, detect_exact_duplicates,
+    is_search_engine_host, sanitize_page_for_mcp, validate_mcp_plan,
+};
+use tablibrary::query::{build_url_counts, parse_query, score_tab};
+use tablibrary::server::{ServerConfig, probe_health, start_server};
+use tablibrary::service::{build_open_url, migrate_db, render_launchd_plist};
+use tablibrary::storage::Library;
+use tempfile::TempDir;
+
+fn fixture() -> Value {
+    json!({
+        "schemaVersion": 1,
+        "exportedAt": "2026-11-21T00:00:00Z",
+        "groups": [{ "id": 7, "title": "Research", "color": "blue", "windowId": 10 }],
+        "tabs": [
+            {
+                "id": 1,
+                "windowId": 10,
+                "index": 0,
+                "title": "Alpha reference",
+                "url": "https://example.test/alpha",
+                "groupId": 7,
+                "incognito": false,
+                "category": "Research",
+                "tags": ["reference"]
+            },
+            {
+                "id": 2,
+                "windowId": 11,
+                "index": 0,
+                "title": "Beta operations",
+                "url": "https://example.test/beta",
+                "groupId": -1,
+                "incognito": false,
+                "category": "Pinned",
+                "tags": ["runbook"]
+            }
+        ]
+    })
+}
+
+fn http_request(
+    port: u16,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: Option<&str>,
+) -> (u16, String, String) {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    let mut has_host = false;
+    let mut req = format!("{method} {path} HTTP/1.1\r\n");
+    for (k, v) in headers {
+        if k.eq_ignore_ascii_case("Host") {
+            has_host = true;
+        }
+        req.push_str(&format!("{k}: {v}\r\n"));
+    }
+    if !has_host {
+        req.push_str(&format!("Host: 127.0.0.1:{port}\r\n"));
+    }
+    if let Some(b) = body {
+        req.push_str(&format!("Content-Length: {}\r\n", b.len()));
+    }
+    req.push_str("Connection: close\r\n\r\n");
+    if let Some(b) = body {
+        req.push_str(b);
+    }
+    stream.write_all(req.as_bytes()).expect("write");
+
+    let mut raw = String::new();
+    stream.read_to_string(&mut raw).expect("read");
+    let (head, resp_body) = raw.split_once("\r\n\r\n").expect("http split");
+    let status: u16 = head
+        .lines()
+        .next()
+        .unwrap()
+        .split_whitespace()
+        .nth(1)
+        .unwrap()
+        .parse()
+        .unwrap();
+    (status, head.to_string(), resp_body.to_string())
+}
+
+#[test]
+fn round_trip_wal_permissions_and_history() {
+    let dir = TempDir::new().unwrap();
+    let json_path = dir.path().join("library.json");
+    let db_path = dir.path().join("library.db");
+    fs::write(&json_path, serde_json::to_string(&fixture()).unwrap()).unwrap();
+
+    let seed = read_json_library(&json_path, None).unwrap();
+    let mut library =
+        Library::open_with_seed(&db_path, None, None, || Ok(Some(seed.clone()))).unwrap();
+
+    let mode = fs::metadata(&db_path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+
+    let journal: String = library
+        .connection()
+        .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(journal.to_lowercase(), "wal");
+
+    let mut state = library.read().unwrap();
+    assert_eq!(state.data, seed);
+
+    state.data["tabs"][0]["category"] = json!("New category");
+    state.data["tabs"][0]["tags"] = json!(["edited", "reference"]);
+    let saved = library.save(&state.data, &state.version).unwrap();
+    assert_eq!(saved.data["tabs"][0]["category"], "New category");
+    assert_eq!(library.history(20).unwrap().len(), 1);
+    drop(library);
+
+    let mut reopened = Library::open_with_seed(&db_path, None, None, || {
+        panic!("initialized database must not be reseeded");
+    })
+    .unwrap();
+    let restarted = reopened.read().unwrap();
+    assert_eq!(restarted.data["tabs"][0]["category"], "New category");
+    assert_eq!(restarted.data["tabs"][1], seed["tabs"][1]);
+
+    // Stale save conflicts
+    assert!(matches!(
+        reopened.save(&state.data, &state.version),
+        Err(LibraryError::Conflict(_))
+    ));
+
+    // External SQLite edit bumps revision and triggers conflict
+    let ext = Connection::open(&db_path).unwrap();
+    ext.execute(
+        "UPDATE pages SET title = 'Changed elsewhere' WHERE position = 0",
+        [],
+    )
+    .unwrap();
+    drop(ext);
+    assert!(matches!(
+        reopened.save(&restarted.data, &restarted.version),
+        Err(LibraryError::Conflict(_))
+    ));
+
+    let hist_id = reopened.history(20).unwrap()[0].id;
+    let restored = reopened.restore(hist_id).unwrap();
+    assert_eq!(restored.data, seed);
+}
+
+#[test]
+fn validation_and_seed_fallback() {
+    let dir = TempDir::new().unwrap();
+    let categorized = dir.path().join("chrome-tabs-categorized.json");
+    let raw_path = dir.path().join("chrome-tabs.json");
+
+    let mut raw = fixture();
+    raw["tabs"][0]["category"] = Value::Null;
+    raw["tabs"][1]["category"] = json!("");
+    fs::write(&raw_path, serde_json::to_string(&raw).unwrap()).unwrap();
+
+    let (chosen, loaded) =
+        load_seed_library(&[categorized.clone(), raw_path.clone()], DEFAULT_CATEGORY)
+            .unwrap()
+            .unwrap();
+    assert_eq!(chosen, raw_path);
+    assert_eq!(loaded["tabs"][0]["category"], "Needs Review");
+    assert_eq!(loaded["tabs"][1]["category"], "Needs Review");
+
+    fs::write(&categorized, serde_json::to_string(&fixture()).unwrap()).unwrap();
+    let (chosen2, loaded2) = load_seed_library(&[categorized, raw_path], DEFAULT_CATEGORY)
+        .unwrap()
+        .unwrap();
+    assert_eq!(loaded2["tabs"][0]["category"], "Research");
+    assert!(chosen2.ends_with("chrome-tabs-categorized.json"));
+
+    let missing = load_seed_library(&[dir.path().join("nope.json")], DEFAULT_CATEGORY).unwrap();
+    assert!(missing.is_none());
+
+    let base = normalize_library(fixture(), None).unwrap();
+    for mutate in [
+        (|d: &mut Value| d["schemaVersion"] = json!(2)) as fn(&mut Value),
+        |d| d["tabs"][0]["url"] = json!("javascript:alert(1)"),
+        |d| d["tabs"][1]["libraryId"] = d["tabs"][0]["libraryId"].clone(),
+        |d| d["tabs"][0]["groupId"] = json!(999),
+        |d| d["tabs"][0]["workspaceId"] = json!("missing"),
+        |d| d["workspaces"] = json!([]),
+        |d| d["workspaces"][0]["id"] = json!("all"),
+        |d| d["workspaces"][0]["id"] = json!("a/b"),
+        |d| d["workspaces"][0]["archived"] = json!(true),
+        |d| d["workspaces"][0]["color"] = json!(400),
+    ] {
+        let mut candidate = base.clone();
+        mutate(&mut candidate);
+        assert!(matches!(
+            validate_value(&candidate),
+            Err(LibraryError::Validation(_))
+        ));
+    }
+}
+
+#[test]
+fn legacy_migration_creates_premigrate_backup_and_restores_history() {
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("legacy.db");
+    let backups_dir = dir.path().join("backups");
+
+    let sql = Connection::open(&db_path).unwrap();
+    sql.execute_batch(
+        r#"
+        CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE tab_groups (
+          id INTEGER PRIMARY KEY,
+          position INTEGER NOT NULL,
+          title TEXT,
+          color TEXT,
+          extra TEXT NOT NULL CHECK (json_valid(extra))
+        );
+        CREATE TABLE pages (
+          library_id TEXT PRIMARY KEY,
+          position INTEGER NOT NULL,
+          title TEXT,
+          url TEXT,
+          category TEXT NOT NULL,
+          group_id INTEGER REFERENCES tab_groups(id),
+          pinned INTEGER,
+          extra TEXT NOT NULL CHECK (json_valid(extra))
+        );
+        CREATE TABLE page_tags (
+          library_id TEXT NOT NULL REFERENCES pages(library_id) ON DELETE CASCADE,
+          position INTEGER NOT NULL,
+          tag TEXT NOT NULL,
+          PRIMARY KEY (library_id, position)
+        );
+        CREATE TABLE history (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          revision INTEGER NOT NULL,
+          saved_at TEXT NOT NULL,
+          document TEXT NOT NULL
+        );
+        INSERT INTO meta (key, value) VALUES ('revision', '3'), ('document', '{"schemaVersion":1}');
+        INSERT INTO pages (library_id, position, title, url, category, group_id, pinned, extra)
+        VALUES ('legacy-1', 0, 'Legacy Page', 'https://example.test/legacy', 'Reference', NULL, 1, '{}');
+        INSERT INTO page_tags (library_id, position, tag) VALUES ('legacy-1', 0, 'ops');
+        "#,
+    )
+    .unwrap();
+    sql.execute(
+        "INSERT INTO history (revision, saved_at, document) VALUES (1, '2026-11-21T00:00:00Z', ?1)",
+        [serde_json::to_string(&fixture()).unwrap()],
+    )
+    .unwrap();
+    drop(sql);
+
+    let mut lib = Library::open(&db_path, None, Some(&backups_dir)).unwrap();
+    let state = lib.read().unwrap();
+    assert_eq!(
+        state.data["workspaces"],
+        json!([{ "id": "default", "name": "Default", "archived": false }])
+    );
+    assert_eq!(state.data["tabs"][0]["workspaceId"], "default");
+    assert_eq!(state.data["tabs"][0]["category"], "Pinned");
+    assert!(state.data["tabs"][0].get("pinned").is_none());
+    let page_columns: Vec<String> = lib
+        .connection()
+        .prepare("SELECT name FROM pragma_table_info('pages')")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert!(!page_columns.iter().any(|name| name == "pinned"));
+
+    let premigrate_files: Vec<_> = fs::read_dir(&backups_dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("tablibrary-premigrate-")
+        })
+        .collect();
+    assert_eq!(premigrate_files.len(), 1);
+
+    let restored = lib.restore(1).unwrap();
+    assert_eq!(restored.data["tabs"].as_array().unwrap().len(), 2);
+    assert_eq!(restored.data["tabs"][0]["workspaceId"], "default");
+}
+
+#[test]
+fn rotated_backups_and_db_migration() {
+    let dir = TempDir::new().unwrap();
+    let src_db = dir.path().join("src.db");
+    let dst_db = dir.path().join("dst.db");
+    let backups_dir = dir.path().join("backups");
+
+    let seed = normalize_library(fixture(), None).unwrap();
+    let lib = Library::open_with_seed(&src_db, None, None, || Ok(Some(seed))).unwrap();
+    for _ in 0..4 {
+        lib.create_rotated_backup(&backups_dir, 2).unwrap();
+    }
+    let kept: Vec<_> = fs::read_dir(&backups_dir).unwrap().collect();
+    assert_eq!(kept.len(), 2);
+    drop(lib);
+
+    migrate_db(&src_db, &dst_db, false).unwrap();
+    assert!(src_db.exists());
+    let mut migrated = Library::open(&dst_db, None, None).unwrap();
+    assert_eq!(
+        migrated.read().unwrap().data["tabs"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(migrate_db(&src_db, &dst_db, false).is_err());
+    migrate_db(&src_db, &dst_db, true).unwrap();
+}
+
+#[test]
+fn http_api_health_assets_and_security() {
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("api.db");
+    let runtime_path = dir.path().join("runtime.json");
+    let seed = normalize_library(fixture(), None).unwrap();
+    let library = Arc::new(Mutex::new(
+        Library::open_with_seed(&db_path, None, None, || Ok(Some(seed))).unwrap(),
+    ));
+
+    let handle = start_server(
+        library,
+        ServerConfig {
+            port: 0,
+            dev_assets_dir: None,
+            runtime_path: Some(runtime_path.clone()),
+            config_path: None,
+        },
+    )
+    .unwrap();
+    let port = handle.port();
+    assert!(runtime_path.is_file());
+
+    let health = probe_health(port).expect("health probe");
+    assert_eq!(health["ok"], true);
+
+    let (status, head, _) = http_request(port, "GET", "/", &[], None);
+    assert_eq!(status, 200);
+    let head_lower = head.to_ascii_lowercase();
+    assert!(head_lower.contains("cache-control: no-store"));
+    assert!(head_lower.contains("content-security-policy:"));
+
+    for ws_path in [
+        "/ws/test-ws-1",
+        "/ws/test-ws-1/",
+        "/ws/all",
+        "/ws/test-ws-1/pinned",
+        "/ws/test-ws-1/review",
+        "/ws/test-ws-1/duplicates",
+        "/ws/test-ws-1/organize",
+        "/ws/test-ws-1/category/Research",
+        "/ws/test-ws-1/plans/abc",
+        "/history",
+    ] {
+        let (ws_status, _, ws_body) = http_request(port, "GET", ws_path, &[], None);
+        assert_eq!(ws_status, 200, "failed {ws_path}");
+        assert!(ws_body.contains("<title>TabLibrary</title>"));
+    }
+
+    // RESTful workspace APIs
+    let (ws_list_st, _, ws_list_body) = http_request(port, "GET", "/api/ws", &[], None);
+    assert_eq!(ws_list_st, 200);
+    let ws_list_json: Value = serde_json::from_str(&ws_list_body).unwrap();
+    assert_eq!(ws_list_json["workspaces"][0]["url"], "/ws/default");
+    assert_eq!(ws_list_json["workspaces"][0]["pageCount"], 2);
+
+    let (ws_one_st, _, ws_one_body) = http_request(port, "GET", "/api/ws/default", &[], None);
+    assert_eq!(ws_one_st, 200);
+    let ws_one_json: Value = serde_json::from_str(&ws_one_body).unwrap();
+    assert_eq!(ws_one_json["tabs"].as_array().unwrap().len(), 2);
+
+    let (ws_missing, _, _) = http_request(port, "GET", "/api/ws/missing", &[], None);
+    assert_eq!(ws_missing, 404);
+
+    let (ws_pages_st, _, ws_pages_body) = http_request(
+        port,
+        "GET",
+        "/api/ws/default/pages?category=Research&tag=reference&pinned=false",
+        &[],
+        None,
+    );
+    assert_eq!(ws_pages_st, 200);
+    let ws_pages_json: Value = serde_json::from_str(&ws_pages_body).unwrap();
+    assert_eq!(ws_pages_json["total"], 1);
+    assert_eq!(ws_pages_json["pages"][0]["title"], "Alpha reference");
+
+    let (ws_exp_st, ws_exp_head, ws_exp_body) =
+        http_request(port, "GET", "/api/ws/default/export", &[], None);
+    assert_eq!(ws_exp_st, 200);
+    assert!(
+        ws_exp_head
+            .to_ascii_lowercase()
+            .contains("filename=\"default-tabs.json\"")
+    );
+    let ws_exp_json: Value = serde_json::from_str(&ws_exp_body).unwrap();
+    assert_eq!(ws_exp_json["tabs"].as_array().unwrap().len(), 2);
+
+    let (manifest_status, _, manifest_body) =
+        http_request(port, "GET", "/manifest.webmanifest", &[], None);
+    assert_eq!(manifest_status, 200);
+    assert!(manifest_body.contains("\"TabLibrary\""));
+
+    let (query_js_st, _, query_js_body) = http_request(port, "GET", "/query.js", &[], None);
+    assert_eq!(query_js_st, 200);
+    assert!(query_js_body.contains("parseStructuredQuery"));
+
+    let (icon_status, _, icon_body) = http_request(port, "GET", "/icon.svg", &[], None);
+    assert_eq!(icon_status, 200);
+    assert!(icon_body.contains("<svg"));
+
+    let (get_status, _, body) = http_request(port, "GET", "/api/library", &[], None);
+    assert_eq!(get_status, 200);
+    let mut initial: Value = serde_json::from_str(&body).unwrap();
+    let token = initial["token"].as_str().unwrap().to_string();
+    let version = initial["version"].as_str().unwrap().to_string();
+
+    // Browser profiles config endpoint security + round-trip
+    let origin_header = format!("http://127.0.0.1:{port}");
+    let (bp_denied, _, _) = http_request(
+        port,
+        "PUT",
+        "/api/browser-profiles",
+        &[("Origin", &origin_header)],
+        Some(r#"{"browserId":"chrome","profiles":[]}"#),
+    );
+    assert_eq!(bp_denied, 403);
+
+    let (bp_invalid, _, _) = http_request(
+        port,
+        "PUT",
+        "/api/browser-profiles",
+        &[("Origin", &origin_header), ("X-Library-Token", &token)],
+        Some(r#"{"browserId":"chrome","profiles":[{"id":"../bad","name":"Nope"}]}"#),
+    );
+    assert_eq!(bp_invalid, 400);
+
+    let (bp_saved_st, _, bp_saved_body) = http_request(
+        port,
+        "PUT",
+        "/api/browser-profiles",
+        &[("Origin", &origin_header), ("X-Library-Token", &token)],
+        Some(
+            r#"{"browserId":"chrome","profiles":[{"id":"Default","name":"Personal","email":"me@test.local"},{"id":"Profile 2","name":"Work"}]}"#,
+        ),
+    );
+    assert_eq!(bp_saved_st, 200);
+    let bp_saved_json: Value = serde_json::from_str(&bp_saved_body).unwrap();
+    assert_eq!(
+        bp_saved_json["configuredProfiles"]["chrome"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+
+    let (browsers_st, _, browsers_body) = http_request(port, "GET", "/api/browsers", &[], None);
+    assert_eq!(browsers_st, 200);
+    let browsers_json: Value = serde_json::from_str(&browsers_body).unwrap();
+    assert_eq!(
+        browsers_json["configuredProfiles"]["chrome"][1]["id"],
+        "Profile 2"
+    );
+
+    // Granular single-page CRUD + structured query operators
+    let (add_denied, _, _) = http_request(
+        port,
+        "POST",
+        "/api/ws/default/pages",
+        &[("Origin", &format!("http://127.0.0.1:{port}"))],
+        Some(r#"{"title":"Denied","url":"https://docs.github.com/denied"}"#),
+    );
+    assert_eq!(add_denied, 403);
+
+    let (add_bad, _, _) = http_request(
+        port,
+        "POST",
+        "/api/ws/default/pages",
+        &[
+            ("Origin", &format!("http://127.0.0.1:{port}")),
+            ("X-Library-Token", &token),
+        ],
+        Some(r#"{"title":"Missing URL"}"#),
+    );
+    assert_eq!(add_bad, 400);
+
+    let (add_ok, _, add_body) = http_request(
+        port,
+        "POST",
+        "/api/ws/default/pages",
+        &[
+            ("Origin", &format!("http://127.0.0.1:{port}")),
+            ("X-Library-Token", &token),
+        ],
+        Some(
+            r##"{"title":"GitHub Actions Guide","url":"https://docs.github.com/en/actions","category":"Developer Tools","tags":["#ci","docs"],"pinned":true}"##,
+        ),
+    );
+    assert_eq!(add_ok, 201);
+    let added: Value = serde_json::from_str(&add_body).unwrap();
+    let page_id = added["page"]["libraryId"].as_str().unwrap().to_string();
+    let v_after_add = added["version"].as_str().unwrap().to_string();
+    assert_eq!(added["page"]["tags"], json!(["ci", "docs"]));
+    assert!(
+        added["page"]["savedAt"]
+            .as_str()
+            .is_some_and(|t| t.ends_with('Z'))
+    );
+
+    let (get_page_st, _, get_page_body) = http_request(
+        port,
+        "GET",
+        &format!("/api/ws/default/pages/{page_id}"),
+        &[],
+        None,
+    );
+    assert_eq!(get_page_st, 200);
+    let get_page_json: Value = serde_json::from_str(&get_page_body).unwrap();
+    assert_eq!(get_page_json["page"]["title"], "GitHub Actions Guide");
+
+    let (patch_conflict, _, _) = http_request(
+        port,
+        "PATCH",
+        &format!("/api/ws/default/pages/{page_id}"),
+        &[
+            ("Origin", &format!("http://127.0.0.1:{port}")),
+            ("X-Library-Token", &token),
+            ("If-Match", &format!("\"{version}\"")),
+        ],
+        Some(r#"{"category":"Stale"}"#),
+    );
+    assert_eq!(patch_conflict, 409);
+
+    let (patch_ok, _, patch_body) = http_request(
+        port,
+        "PATCH",
+        &format!("/api/ws/default/pages/{page_id}"),
+        &[
+            ("Origin", &format!("http://127.0.0.1:{port}")),
+            ("X-Library-Token", &token),
+            ("If-Match", &v_after_add),
+        ],
+        Some(r##"{"addTags":["stale","#deploy"],"removeTags":["docs"],"pinned":false}"##),
+    );
+    assert_eq!(patch_ok, 200);
+    let patched: Value = serde_json::from_str(&patch_body).unwrap();
+    let v_after_patch = patched["version"].as_str().unwrap().to_string();
+    assert_eq!(patched["page"]["tags"], json!(["ci", "stale", "deploy"]));
+    assert_eq!(patched["page"]["category"], "Developer Tools");
+    assert!(patched["page"].get("pinned").is_none());
+
+    let (q_st, _, q_body) = http_request(
+        port,
+        "GET",
+        "/api/ws/default/pages?q=site:github.com%20is:stale%20cat:developer%20-is:pinned",
+        &[],
+        None,
+    );
+    assert_eq!(q_st, 200);
+    let q_json: Value = serde_json::from_str(&q_body).unwrap();
+    assert_eq!(q_json["total"], 1);
+    assert_eq!(q_json["pages"][0]["libraryId"], page_id);
+
+    let (del_ok, _, del_body) = http_request(
+        port,
+        "DELETE",
+        &format!("/api/ws/default/pages/{page_id}?version={v_after_patch}"),
+        &[
+            ("Origin", &format!("http://127.0.0.1:{port}")),
+            ("X-Library-Token", &token),
+        ],
+        None,
+    );
+    assert_eq!(del_ok, 200);
+    let deleted: Value = serde_json::from_str(&del_body).unwrap();
+    assert_eq!(deleted["deleted"], true);
+    let v_after_delete = deleted["version"].as_str().unwrap().to_string();
+
+    let (missing_page_st, _, _) = http_request(
+        port,
+        "GET",
+        &format!("/api/ws/default/pages/{page_id}"),
+        &[],
+        None,
+    );
+    assert_eq!(missing_page_st, 404);
+
+    let (hist_st, _, hist_body) = http_request(port, "GET", "/api/history?limit=5", &[], None);
+    assert_eq!(hist_st, 200);
+    let hist_json: Value = serde_json::from_str(&hist_body).unwrap();
+    assert_eq!(hist_json["entries"][0]["label"], "Before API delete page");
+    assert_eq!(hist_json["entries"][1]["label"], "Before API update page");
+    assert_eq!(hist_json["entries"][2]["label"], "Before API add page");
+
+    let version = v_after_delete;
+    let ws_id = initial["data"]["workspaces"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    initial["data"]["tabs"].as_array_mut().unwrap().push(json!({
+        "libraryId": "added-1",
+        "workspaceId": ws_id,
+        "title": "Added page",
+        "url": "https://example.test/added",
+        "category": "Inbox",
+        "tags": [],
+        "groupId": -1
+    }));
+    let put_body = serde_json::to_string(&json!({
+        "data": initial["data"],
+        "version": version
+    }))
+    .unwrap();
+
+    // Missing token -> 403
+    let origin = format!("http://127.0.0.1:{port}");
+    let (denied_status, _, _) = http_request(
+        port,
+        "PUT",
+        "/api/library",
+        &[("Origin", &origin)],
+        Some(&put_body),
+    );
+    assert_eq!(denied_status, 403);
+
+    // Bad origin -> 403
+    let (bad_origin, _, _) = http_request(
+        port,
+        "PUT",
+        "/api/library",
+        &[("Origin", "https://evil.test"), ("X-Library-Token", &token)],
+        Some(&put_body),
+    );
+    assert_eq!(bad_origin, 403);
+
+    // Valid PUT -> 200
+    let (ok_status, _, saved_body) = http_request(
+        port,
+        "PUT",
+        "/api/library",
+        &[("Origin", &origin), ("X-Library-Token", &token)],
+        Some(&put_body),
+    );
+    assert_eq!(ok_status, 200);
+    let saved: Value = serde_json::from_str(&saved_body).unwrap();
+    assert_eq!(saved["data"]["tabs"].as_array().unwrap().len(), 3);
+
+    // Stale version -> 409
+    let (conflict_status, _, _) = http_request(
+        port,
+        "PUT",
+        "/api/library",
+        &[("Origin", &origin), ("X-Library-Token", &token)],
+        Some(&put_body),
+    );
+    assert_eq!(conflict_status, 409);
+
+    // /api/open requires token and validates HTTP(S) URLs cleanly without launching a browser
+    let (open_denied, _, _) = http_request(
+        port,
+        "POST",
+        "/api/open",
+        &[("Origin", &origin)],
+        Some(r#"{"urls":["https://example.test"]}"#),
+    );
+    assert_eq!(open_denied, 403);
+
+    for bad_open in [
+        json!({ "urls": [] }),
+        json!({ "urls": ["file:///etc/passwd"] }),
+        json!({ "urls": ["javascript:alert(1)"] }),
+        json!({ "urls": ["https://example.test"], "newWindow": "yes" }),
+        json!({ "urls": (0..51).map(|i| format!("https://example.test/{i}")).collect::<Vec<_>>() }),
+    ] {
+        let body = serde_json::to_string(&bad_open).unwrap();
+        let (st, _, _) = http_request(
+            port,
+            "POST",
+            "/api/open",
+            &[("Origin", &origin), ("X-Library-Token", &token)],
+            Some(&body),
+        );
+        assert_eq!(st, 400, "expected 400 for {body}");
+    }
+
+    handle.shutdown();
+    handle.join();
+    assert!(!runtime_path.exists());
+}
+
+#[test]
+fn launchd_plist_and_open_url_formatting() {
+    let plist = render_launchd_plist(
+        Path::new("/usr/local/bin/tablibrary"),
+        8765,
+        Path::new("/Users/me/Library/Logs/TabLibrary/server.log"),
+        Some(Path::new("/Users/me/Custom&Home")),
+    );
+    assert!(plist.contains("<string>com.nuewlabs.tablibrary</string>"));
+    assert!(plist.contains("<string>/usr/local/bin/tablibrary</string>"));
+    assert!(plist.contains("<string>8765</string>"));
+    assert!(plist.contains("<key>TABLIBRARY_HOME</key>"));
+    assert!(plist.contains("<string>/Users/me/Custom&amp;Home</string>"));
+
+    assert_eq!(build_open_url(8765, None, None), "http://localhost:8765/");
+    assert_eq!(
+        build_open_url(8765, Some("client-a"), Some("tag:aws deploy")),
+        "http://localhost:8765/ws/client-a?q=tag%3Aaws+deploy"
+    );
+}
+
+#[test]
+fn dev_mode_serves_disk_assets_and_concurrent_wal_reads() {
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("dev.db");
+    let seed = normalize_library(fixture(), None).unwrap();
+    let library = Arc::new(Mutex::new(
+        Library::open_with_seed(&db_path, None, None, || Ok(Some(seed))).unwrap(),
+    ));
+
+    let handle = start_server(
+        library,
+        ServerConfig {
+            port: 0,
+            dev_assets_dir: Some(Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()),
+            runtime_path: None,
+            config_path: None,
+        },
+    )
+    .unwrap();
+    let port = handle.port();
+
+    let (index_status, _, index_body) = http_request(port, "GET", "/", &[], None);
+    assert_eq!(index_status, 200);
+    assert!(index_body.contains("<title>TabLibrary</title>"));
+
+    let (health_status, _, health_body) = http_request(port, "GET", "/api/health", &[], None);
+    assert_eq!(health_status, 200);
+    assert!(health_body.contains("\"ok\":true"));
+
+    let reader = Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let count_before: i64 = reader
+        .query_row("SELECT COUNT(*) FROM pages", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count_before, 2);
+
+    let (_, _, raw_lib) = http_request(port, "GET", "/api/library", &[], None);
+    let mut initial: Value = serde_json::from_str(&raw_lib).unwrap();
+    let token = initial["token"].as_str().unwrap().to_string();
+    let version = initial["version"].as_str().unwrap().to_string();
+    let ws_id = initial["data"]["workspaces"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    initial["data"]["tabs"].as_array_mut().unwrap().push(json!({
+        "libraryId": "wal-page",
+        "workspaceId": ws_id,
+        "title": "WAL concurrent",
+        "url": "https://example.test/wal",
+        "category": "Ops",
+        "tags": [],
+        "groupId": -1
+    }));
+    let origin = format!("http://127.0.0.1:{port}");
+    let body = serde_json::to_string(&json!({
+        "data": initial["data"],
+        "version": version
+    }))
+    .unwrap();
+    let (put_status, _, _) = http_request(
+        port,
+        "PUT",
+        "/api/library",
+        &[("Origin", &origin), ("X-Library-Token", &token)],
+        Some(&body),
+    );
+    assert_eq!(put_status, 200);
+
+    let count_after: i64 = reader
+        .query_row("SELECT COUNT(*) FROM pages", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count_after, 3);
+
+    handle.shutdown();
+    handle.join();
+}
+
+#[test]
+fn extension_staging_writes_bundle_and_custom_port() {
+    let dir = TempDir::new().unwrap();
+    let ext_dir = dir.path().join("extension");
+    stage_extension(&ext_dir, 9123).unwrap();
+
+    for rel in [
+        "manifest.json",
+        "config.js",
+        "background.js",
+        "popup.html",
+        "popup.css",
+        "popup.js",
+        "icons/icon-16.png",
+        "icons/icon-32.png",
+        "icons/icon-48.png",
+        "icons/icon-128.png",
+    ] {
+        assert!(ext_dir.join(rel).is_file(), "missing {rel}");
+    }
+
+    let config_js = fs::read_to_string(ext_dir.join("config.js")).unwrap();
+    assert_eq!(
+        config_js,
+        "// SPDX-FileCopyrightText: 2026 NuewLabs, Inc.\n\
+         // SPDX-License-Identifier: AGPL-3.0-only\n\
+         \n\
+         export const DEFAULT_PORT = 9123;\n"
+    );
+
+    let manifest: Value =
+        serde_json::from_str(&fs::read_to_string(ext_dir.join("manifest.json")).unwrap()).unwrap();
+    assert!(manifest.get("host_permissions").is_none());
+    assert!(manifest["key"].as_str().unwrap().len() > 100);
+    assert_eq!(manifest["action"]["default_popup"], "popup.html");
+}
+
+#[test]
+fn history_snapshots_migration_export_restore_and_delete() {
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("legacy-hist.db");
+
+    // Create a DB whose `history` table lacks the `label` column to verify migration
+    let sql = Connection::open(&db_path).unwrap();
+    sql.execute_batch(
+        r#"
+        CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE workspaces (
+          id TEXT PRIMARY KEY,
+          position INTEGER NOT NULL,
+          name TEXT NOT NULL,
+          color INTEGER,
+          archived INTEGER NOT NULL DEFAULT 0,
+          extra TEXT NOT NULL CHECK (json_valid(extra))
+        );
+        CREATE TABLE tab_groups (
+          id INTEGER PRIMARY KEY,
+          position INTEGER NOT NULL,
+          title TEXT,
+          color TEXT,
+          extra TEXT NOT NULL CHECK (json_valid(extra))
+        );
+        CREATE TABLE pages (
+          library_id TEXT PRIMARY KEY,
+          position INTEGER NOT NULL,
+          workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+          title TEXT,
+          url TEXT,
+          category TEXT NOT NULL,
+          group_id INTEGER REFERENCES tab_groups(id),
+          pinned INTEGER,
+          extra TEXT NOT NULL CHECK (json_valid(extra))
+        );
+        CREATE TABLE page_tags (
+          library_id TEXT NOT NULL REFERENCES pages(library_id) ON DELETE CASCADE,
+          position INTEGER NOT NULL,
+          tag TEXT NOT NULL,
+          PRIMARY KEY (library_id, position)
+        );
+        CREATE TABLE history (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          revision INTEGER NOT NULL,
+          saved_at TEXT NOT NULL,
+          document TEXT NOT NULL
+        );
+        INSERT INTO meta (key, value) VALUES ('revision', '2'), ('document', '{"schemaVersion":1}');
+        INSERT INTO workspaces (id, position, name, color, archived, extra)
+        VALUES ('default', 0, 'Default', NULL, 0, '{}');
+        INSERT INTO pages (library_id, position, workspace_id, title, url, category, group_id, pinned, extra)
+        VALUES ('p1', 0, 'default', 'One', 'https://example.test/1', 'Research', NULL, 0, '{}');
+        "#,
+    )
+    .unwrap();
+    sql.execute(
+        "INSERT INTO history (revision, saved_at, document) VALUES (1, '2026-11-21T00:00:00Z', ?1)",
+        [serde_json::to_string(&normalize_library(fixture(), None).unwrap()).unwrap()],
+    )
+    .unwrap();
+    drop(sql);
+
+    let library = Arc::new(Mutex::new(Library::open(&db_path, None, None).unwrap()));
+    let handle = start_server(
+        library,
+        ServerConfig {
+            port: 0,
+            dev_assets_dir: None,
+            runtime_path: None,
+            config_path: None,
+        },
+    )
+    .unwrap();
+    let port = handle.port();
+    let origin = format!("http://127.0.0.1:{port}");
+
+    // Static /organizer.js is served
+    let (org_status, _, org_body) = http_request(port, "GET", "/organizer.js", &[], None);
+    assert_eq!(org_status, 200);
+    assert!(org_body.contains("detectExactDuplicates"));
+
+    // Read token and current state
+    let (_, _, raw_lib) = http_request(port, "GET", "/api/library", &[], None);
+    let mut lib_state: Value = serde_json::from_str(&raw_lib).unwrap();
+    let token = lib_state["token"].as_str().unwrap().to_string();
+    let version = lib_state["version"].as_str().unwrap().to_string();
+
+    // GET /api/history lists pre-migration unlabeled snapshot cleanly
+    let (hist_status, _, hist_body) = http_request(port, "GET", "/api/history", &[], None);
+    assert_eq!(hist_status, 200);
+    let hist_json: Value = serde_json::from_str(&hist_body).unwrap();
+    assert_eq!(hist_json["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(hist_json["entries"][0]["label"], Value::Null);
+
+    // PUT /api/library with snapshotLabel returns snapshotId and saves label
+    lib_state["data"]["tabs"][0]["category"] = json!("Engineering");
+    let put_body = serde_json::to_string(&json!({
+        "data": lib_state["data"],
+        "version": version,
+        "snapshotLabel": "Before AI organize · Default"
+    }))
+    .unwrap();
+    let (put_status, _, put_resp) = http_request(
+        port,
+        "PUT",
+        "/api/library",
+        &[("Origin", &origin), ("X-Library-Token", &token)],
+        Some(&put_body),
+    );
+    assert_eq!(put_status, 200);
+    let put_json: Value = serde_json::from_str(&put_resp).unwrap();
+    let labeled_id = put_json["snapshotId"].as_i64().unwrap();
+
+    // POST /api/history requires token and validates length <= 120
+    let (no_tok, _, _) = http_request(
+        port,
+        "POST",
+        "/api/history",
+        &[("Origin", &origin)],
+        Some(r#"{"label":"Manual"}"#),
+    );
+    assert_eq!(no_tok, 403);
+
+    let long_label = "a".repeat(121);
+    let (too_long, _, _) = http_request(
+        port,
+        "POST",
+        "/api/history",
+        &[("Origin", &origin), ("X-Library-Token", &token)],
+        Some(&serde_json::to_string(&json!({ "label": long_label })).unwrap()),
+    );
+    assert_eq!(too_long, 400);
+
+    let (post_status, _, post_body) = http_request(
+        port,
+        "POST",
+        "/api/history",
+        &[("Origin", &origin), ("X-Library-Token", &token)],
+        Some(r#"{"label":"Manual Checkpoint"}"#),
+    );
+    assert_eq!(post_status, 201);
+    let post_json: Value = serde_json::from_str(&post_body).unwrap();
+    assert_eq!(post_json["entry"]["label"], "Manual Checkpoint");
+    let manual_id = post_json["entry"]["id"].as_i64().unwrap();
+
+    // GET /api/history/:id/export returns JSON with Content-Disposition attachment
+    let (exp_status, exp_head, exp_body) = http_request(
+        port,
+        "GET",
+        &format!("/api/history/{labeled_id}/export"),
+        &[],
+        None,
+    );
+    assert_eq!(exp_status, 200);
+    assert!(exp_head.to_ascii_lowercase().contains(&format!(
+        "filename=\"tablibrary-snapshot-{labeled_id}.json\""
+    )));
+    let exp_doc: Value = serde_json::from_str(&exp_body).unwrap();
+    assert_eq!(exp_doc["tabs"][0]["category"], "Research");
+
+    let (exp_missing, _, _) = http_request(port, "GET", "/api/history/99999/export", &[], None);
+    assert_eq!(exp_missing, 404);
+
+    // POST /api/history/:id/restore requires token, restores, and labels pre-restore snapshot
+    let (res_no_tok, _, _) = http_request(
+        port,
+        "POST",
+        &format!("/api/history/{labeled_id}/restore"),
+        &[("Origin", &origin)],
+        None,
+    );
+    assert_eq!(res_no_tok, 403);
+
+    let (res_status, _, res_body) = http_request(
+        port,
+        "POST",
+        &format!("/api/history/{labeled_id}/restore"),
+        &[("Origin", &origin), ("X-Library-Token", &token)],
+        None,
+    );
+    assert_eq!(res_status, 200);
+    let res_json: Value = serde_json::from_str(&res_body).unwrap();
+    assert_eq!(res_json["data"]["tabs"][0]["category"], "Research");
+    let pre_restore_id = res_json["snapshotId"].as_i64().unwrap();
+
+    let (_, _, hist_after_restore) = http_request(port, "GET", "/api/history", &[], None);
+    let entries_after: Value = serde_json::from_str(&hist_after_restore).unwrap();
+    let pre_entry = entries_after["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["id"].as_i64() == Some(pre_restore_id))
+        .unwrap();
+    assert_eq!(
+        pre_entry["label"],
+        format!("Before restoring snapshot #{labeled_id}")
+    );
+
+    // DELETE /api/history/:id requires token and deletes entry
+    let (del_no_tok, _, _) = http_request(
+        port,
+        "DELETE",
+        &format!("/api/history/{manual_id}"),
+        &[("Origin", &origin)],
+        None,
+    );
+    assert_eq!(del_no_tok, 403);
+
+    let (del_status, _, _) = http_request(
+        port,
+        "DELETE",
+        &format!("/api/history/{manual_id}"),
+        &[("Origin", &origin), ("X-Library-Token", &token)],
+        None,
+    );
+    assert_eq!(del_status, 200);
+
+    let (del_again, _, _) = http_request(
+        port,
+        "DELETE",
+        &format!("/api/history/{manual_id}"),
+        &[("Origin", &origin), ("X-Library-Token", &token)],
+        None,
+    );
+    assert_eq!(del_again, 404);
+
+    handle.shutdown();
+    handle.join();
+}
+
+#[test]
+fn organizer_canonical_dedup_domain_clusters_and_validation() {
+    assert_eq!(
+        canonical_url_key("http://Example.COM:80/docs/guide/?utm_source=x&id=2"),
+        canonical_url_key("https://example.com/docs/guide?id=2&fbclid=abc")
+    );
+    assert!(is_search_engine_host("www.google.com"));
+    assert!(is_search_engine_host("google.co.uk"));
+    assert!(is_search_engine_host("perplexity.ai"));
+    assert!(!is_search_engine_host("jira.acme.test"));
+
+    let tabs = vec![
+        json!({
+            "libraryId": "p1",
+            "workspaceId": "default",
+            "title": "PROJ-1",
+            "url": "https://jira.acme.test/browse/PROJ-1?token=secret",
+            "category": "Needs Review",
+            "tags": []
+        }),
+        json!({
+            "libraryId": "p2",
+            "workspaceId": "default",
+            "title": "PROJ-2",
+            "url": "https://jira.acme.test/browse/PROJ-2",
+            "category": "Needs Review",
+            "tags": ["jira"]
+        }),
+        json!({
+            "libraryId": "p3",
+            "workspaceId": "default",
+            "title": "PROJ-3",
+            "url": "https://jira.acme.test/browse/PROJ-3",
+            "category": "Pinned",
+            "tags": []
+        }),
+        json!({
+            "libraryId": "p3-dup",
+            "workspaceId": "default",
+            "title": "PROJ-3",
+            "url": "http://jira.acme.test/browse/PROJ-3/?utm_source=slack",
+            "category": "Needs Review",
+            "tags": []
+        }),
+        json!({
+            "libraryId": "g1",
+            "workspaceId": "default",
+            "title": "rust sqlite - Google Search",
+            "url": "https://www.google.com/search?q=rust+sqlite",
+            "category": "Needs Review",
+            "tags": []
+        }),
+        json!({
+            "libraryId": "g2",
+            "workspaceId": "default",
+            "title": "axum routes - Google Search",
+            "url": "https://www.google.com/search?q=axum+routes",
+            "category": "Needs Review",
+            "tags": []
+        }),
+        json!({
+            "libraryId": "g3",
+            "workspaceId": "default",
+            "title": "k8s probes - Google Search",
+            "url": "https://www.google.com/search?q=k8s+probes",
+            "category": "Needs Review",
+            "tags": []
+        }),
+    ];
+
+    let (exact_dups, unique_tabs) = detect_exact_duplicates(&tabs);
+    assert_eq!(exact_dups.len(), 1);
+    assert_eq!(exact_dups[0].library_id, "p3-dup");
+    assert_eq!(exact_dups[0].duplicate_of_library_id, "p3");
+
+    let clusters = detect_domain_clusters(&unique_tabs, 3);
+    assert_eq!(clusters, vec![("jira.acme.test".to_string(), 3)]);
+
+    let mut group_names = HashMap::new();
+    group_names.insert(9i64, "Q4 Sprint".to_string());
+    let mut tab_with_group = tabs[0].clone();
+    tab_with_group["groupId"] = json!(9);
+    let sanitized = sanitize_page_for_mcp(&tab_with_group, true, Some(&group_names));
+    assert_eq!(sanitized["host"], "jira.acme.test");
+    assert_eq!(sanitized["path"], "/browse/PROJ-1");
+    assert_eq!(sanitized["group"], "Q4 Sprint");
+    assert!(!sanitized.to_string().contains("secret"));
+    assert!(CATEGORIZATION_GUIDELINES.contains("NEVER repeat"));
+    assert!(CATEGORIZATION_GUIDELINES.contains("SSO/login"));
+
+    let validated = validate_mcp_plan(
+        &tabs,
+        &json!({
+            "summary": "Group Jira and Rust search",
+            "updates": [
+                { "libraryId": "p1", "category": "Jira", "tags": ["#jira", "Jira", "ticket"] },
+                { "libraryId": "g1", "category": "Engineering", "tags": ["rust"] }
+            ],
+            "removals": []
+        }),
+        true,
+    )
+    .unwrap();
+    assert_eq!(validated["updates"].as_array().unwrap().len(), 2);
+    assert_eq!(validated["removals"].as_array().unwrap().len(), 1);
+    assert_eq!(validated["removals"][0]["libraryId"], "p3-dup");
+}
+
+#[test]
+fn mcp_stdio_protocol_staged_review_and_allow_writes() {
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("mcp.db");
+    let seed = normalize_library(
+        json!({
+            "schemaVersion": 1,
+            "workspaces": [{ "id": "default", "name": "Default", "archived": false }],
+            "groups": [{ "id": 5, "title": "Inbox Triage" }],
+            "tabs": [
+                {
+                    "libraryId": "mail-1",
+                    "workspaceId": "default",
+                    "title": "Inbox - Gmail",
+                    "url": "https://mail.google.com/mail/u/0/?zx=secret#inbox",
+                    "category": "Needs Review",
+                    "tags": [],
+                    "groupId": 5
+                },
+                {
+                    "libraryId": "mail-2",
+                    "workspaceId": "default",
+                    "title": "Outlook Web",
+                    "url": "https://outlook.office.com/mail/inbox",
+                    "category": "Needs Review",
+                    "tags": [],
+                    "groupId": -1
+                },
+                {
+                    "libraryId": "mail-2-dup",
+                    "workspaceId": "default",
+                    "title": "Outlook Web",
+                    "url": "https://outlook.office.com/mail/inbox/?utm_source=bookmark",
+                    "category": "Needs Review",
+                    "tags": [],
+                    "groupId": -1
+                }
+            ]
+        }),
+        None,
+    )
+    .unwrap();
+
+    let library = Library::open_with_seed(&db_path, None, None, || Ok(Some(seed))).unwrap();
+    let mut mcp = McpServer::new(library, 8765, false);
+
+    // Notification returns None
+    assert!(
+        mcp.handle_json_rpc(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#)
+            .is_none()
+    );
+
+    // initialize
+    let init: Value = serde_json::from_str(
+        &mcp.handle_json_rpc(
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}"#,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
+    assert_eq!(init["result"]["serverInfo"]["name"], "tablibrary");
+
+    // tools/list hides write tools when allow_writes=false
+    let tools: Value = serde_json::from_str(
+        &mcp.handle_json_rpc(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#)
+            .unwrap(),
+    )
+    .unwrap();
+    let tool_names: Vec<&str> = tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert!(tool_names.contains(&"stage_organization_plan"));
+    assert!(!tool_names.contains(&"apply_organization_plan"));
+
+    // get_workspace_pages strips query & excludes exact duplicate
+    let pages_resp: Value = serde_json::from_str(
+        &mcp.handle_json_rpc(
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_workspace_pages","arguments":{"workspaceId":"default"}}}"#,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let pages_payload: Value =
+        serde_json::from_str(pages_resp["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(pages_payload["exactDuplicatesExcluded"], 1);
+    assert_eq!(pages_payload["pages"].as_array().unwrap().len(), 2);
+    assert_eq!(pages_payload["pages"][0]["group"], "Inbox Triage");
+    assert!(!pages_payload.to_string().contains("zx=secret"));
+
+    // prompts/get includes Email / Jira / Google guidelines
+    let prompt_resp: Value = serde_json::from_str(
+        &mcp.handle_json_rpc(
+            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"list_workspaces"}}"#,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(prompt_resp["result"]["isError"].is_null());
+
+    let get_prompt: Value = serde_json::from_str(
+        &mcp.handle_json_rpc(
+            r#"{"jsonrpc":"2.0","id":5,"method":"prompts/get","params":{"name":"organize_workspace","arguments":{"workspace":"default"}}}"#,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let prompt_text = get_prompt["result"]["messages"][0]["content"]["text"]
+        .as_str()
+        .unwrap();
+    assert!(prompt_text.contains("Gmail"));
+    assert!(prompt_text.contains("Jira"));
+    assert!(prompt_text.contains("Google"));
+    assert!(prompt_text.contains("SSO/login prompts"));
+
+    // stage_organization_plan persists staged draft & returns reviewUrl
+    let stage_resp: Value = serde_json::from_str(
+        &mcp.handle_json_rpc(
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 6,
+                "method": "tools/call",
+                "params": {
+                    "name": "stage_organization_plan",
+                    "arguments": {
+                        "workspaceId": "default",
+                        "summary": "Group Gmail and Outlook under Email",
+                        "updates": [
+                            { "libraryId": "mail-1", "category": "Email", "tags": ["email", "gmail"] },
+                            { "libraryId": "mail-2", "category": "Email", "tags": ["email", "outlook"] }
+                        ]
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let stage_payload: Value =
+        serde_json::from_str(stage_resp["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    let plan_id = stage_payload["planId"].as_str().unwrap().to_string();
+    assert!(
+        stage_payload["reviewUrl"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("/ws/default/plans/{plan_id}"))
+    );
+    assert_eq!(stage_payload["updatesCount"], 2);
+    assert_eq!(stage_payload["removalsCount"], 1);
+
+    // Calling apply_organization_plan while allow_writes=false returns isError=true
+    let denied_apply: Value = serde_json::from_str(
+        &mcp.handle_json_rpc(
+            r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"apply_organization_plan","arguments":{"workspaceId":"default"}}}"#,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(denied_apply["result"]["isError"], true);
+    drop(mcp);
+
+    // HTTP server reads and deletes the staged plan
+    let http_lib = Arc::new(Mutex::new(Library::open(&db_path, None, None).unwrap()));
+    let handle = start_server(
+        http_lib,
+        ServerConfig {
+            port: 0,
+            dev_assets_dir: None,
+            runtime_path: None,
+            config_path: None,
+        },
+    )
+    .unwrap();
+    let port = handle.port();
+    let origin = format!("http://127.0.0.1:{port}");
+    let (_, _, lib_raw) = http_request(port, "GET", "/api/library", &[], None);
+    let lib_json: Value = serde_json::from_str(&lib_raw).unwrap();
+    let token = lib_json["token"].as_str().unwrap();
+
+    let (list_st, _, list_body) = http_request(port, "GET", "/api/ws/default/plans", &[], None);
+    assert_eq!(list_st, 200);
+    let list_json: Value = serde_json::from_str(&list_body).unwrap();
+    assert_eq!(list_json["plans"].as_array().unwrap().len(), 1);
+    assert_eq!(list_json["plans"][0]["id"], plan_id);
+
+    let (get_st, _, get_body) = http_request(
+        port,
+        "GET",
+        &format!("/api/ws/default/plans/{plan_id}"),
+        &[],
+        None,
+    );
+    assert_eq!(get_st, 200);
+    let get_json: Value = serde_json::from_str(&get_body).unwrap();
+    assert_eq!(
+        get_json["plan"]["plan"]["updates"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+
+    let (wrong_ws_st, _, _) = http_request(
+        port,
+        "GET",
+        &format!("/api/ws/other/plans/{plan_id}"),
+        &[],
+        None,
+    );
+    assert_eq!(wrong_ws_st, 404);
+
+    let (del_denied, _, _) = http_request(
+        port,
+        "DELETE",
+        &format!("/api/ws/default/plans/{plan_id}"),
+        &[("Origin", &origin)],
+        None,
+    );
+    assert_eq!(del_denied, 403);
+
+    let (del_ok, _, _) = http_request(
+        port,
+        "DELETE",
+        &format!("/api/ws/default/plans/{plan_id}"),
+        &[("Origin", &origin), ("X-Library-Token", token)],
+        None,
+    );
+    assert_eq!(del_ok, 200);
+    handle.shutdown();
+    handle.join();
+
+    // Reopen MCP with allow_writes=true and test apply_organization_plan + add_page
+    let write_lib = Library::open(&db_path, None, None).unwrap();
+    let mut mcp_write = McpServer::new(write_lib, 8765, true);
+    let apply_resp: Value = serde_json::from_str(
+        &mcp_write
+            .handle_json_rpc(
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": 8,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "apply_organization_plan",
+                        "arguments": {
+                            "workspaceId": "default",
+                            "summary": "Group Gmail and Outlook under Email",
+                            "updates": [
+                                { "libraryId": "mail-1", "category": "Email", "tags": ["email"] },
+                                { "libraryId": "mail-2", "category": "Email", "tags": ["email"] }
+                            ]
+                        }
+                    }
+                })
+                .to_string(),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    let apply_payload: Value =
+        serde_json::from_str(apply_resp["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(apply_payload["applied"], true);
+    assert_eq!(apply_payload["updatedCount"], 2);
+    assert_eq!(apply_payload["removedCount"], 1);
+    assert_eq!(
+        mcp_write.library().history(5).unwrap()[0].label.as_deref(),
+        Some("Before MCP organize · Default")
+    );
+
+    let add_resp: Value = serde_json::from_str(
+        &mcp_write
+            .handle_json_rpc(
+                r#"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"add_page","arguments":{"workspaceId":"default","title":"Saved Docs","url":"https://docs.example.test/","category":"Docs"}}}"#,
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    let add_payload: Value =
+        serde_json::from_str(add_resp["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(add_payload["added"], true);
+    assert_eq!(
+        mcp_write.library_mut().read().unwrap().data["tabs"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+
+    let cfg = render_mcp_config_snippet(Path::new("/usr/local/bin/tablibrary"), true);
+    assert!(cfg.contains("\"tablibrary\""));
+    assert!(cfg.contains("\"--allow-writes\""));
+
+    // MCP search_pages supports structured operators
+    let mcp_search: Value = serde_json::from_str(
+        &mcp_write
+            .handle_json_rpc(
+                r#"{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"search_pages","arguments":{"workspaceId":"default","query":"site:mail.google.com cat:Email -is:stale"}}}"#,
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    let search_payload: Value =
+        serde_json::from_str(mcp_search["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(search_payload["totalMatches"], 1);
+    assert_eq!(search_payload["matches"][0]["libraryId"], "mail-1");
+
+    // Rust query module unit checks
+    let parsed_q = parse_query(
+        r#"tag: ci, docs site:github.com -cat:"Needs Review" -is:stale localhost:8765"#,
+    );
+    let parsed_spaced = parse_query(
+        r#"tag:ci, docs site: github.com -cat: "Needs Review" -is: stale localhost:8765"#,
+    );
+    assert_eq!(parsed_q, parsed_spaced);
+    assert_eq!(
+        parsed_q.tags,
+        vec![vec!["ci".to_string(), "docs".to_string()]]
+    );
+    assert_eq!(parsed_q.sites, vec![vec!["github.com".to_string()]]);
+    assert_eq!(
+        parsed_q.neg_categories,
+        vec![vec!["needs review".to_string()]]
+    );
+    assert_eq!(parsed_q.words, vec!["localhost:8765".to_string()]);
+    assert!(parsed_q.has_structured);
+
+    let prose_q = parse_query("what is: something");
+    assert!(prose_q.states.is_empty());
+    assert_eq!(
+        prose_q.words,
+        vec![
+            "what".to_string(),
+            "is:".to_string(),
+            "something".to_string()
+        ]
+    );
+
+    let hash_short = parse_query("#chat,docs -#stale t:ops -t:temp #123 C# # foo");
+    assert_eq!(
+        hash_short.tags,
+        vec![
+            vec!["chat".to_string(), "docs".to_string()],
+            vec!["ops".to_string()]
+        ]
+    );
+    assert_eq!(
+        hash_short.neg_tags,
+        vec![vec!["stale".to_string()], vec!["temp".to_string()]]
+    );
+    assert_eq!(
+        hash_short.words,
+        vec!["#123".to_string(), "c#".to_string(), "foo".to_string()]
+    );
+
+    let sample = json!([
+        {
+            "libraryId": "a",
+            "title": "GitHub Actions",
+            "url": "https://docs.github.com/actions",
+            "category": "Pinned",
+            "tags": ["ci"]
+        },
+        {
+            "libraryId": "b",
+            "title": "Old Note",
+            "url": "https://docs.github.com/actions",
+            "category": "Needs Review",
+            "tags": ["stale"]
+        }
+    ]);
+    let sample_arr = sample.as_array().unwrap();
+    let dupes = build_url_counts(sample_arr);
+    let dupe_q = parse_query("is:dupe -is:pinned");
+    assert_eq!(score_tab(&sample_arr[0], &dupe_q, &dupes), 0);
+    assert!(score_tab(&sample_arr[1], &dupe_q, &dupes) > 0);
+
+    let lib_q = parse_query("lib:default -ws:archive docs");
+    assert_eq!(lib_q.libraries, vec![vec!["default".to_string()]]);
+    assert_eq!(lib_q.neg_libraries, vec![vec!["archive".to_string()]]);
+    assert_eq!(lib_q.words, vec!["docs".to_string()]);
+    assert!(
+        score_tab(
+            &json!({
+                "libraryId": "x",
+                "workspaceId": "default",
+                "title": "Docs",
+                "url": "https://example.test/docs",
+                "category": "Docs",
+                "tags": []
+            }),
+            &lib_q,
+            &dupes
+        ) > 0
+    );
+    assert_eq!(
+        score_tab(
+            &json!({
+                "libraryId": "y",
+                "workspaceId": "archive",
+                "title": "Docs",
+                "url": "https://example.test/docs",
+                "category": "Docs",
+                "tags": []
+            }),
+            &lib_q,
+            &dupes
+        ),
+        0
+    );
+}
+
+#[test]
+fn library_archive_snapshot_preserve_and_additive_restore_with_conflict() {
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("archive-snap.db");
+    let seed = json!({
+        "schemaVersion": 1,
+        "workspaces": [
+            { "id": "default", "name": "Default", "archived": false },
+            { "id": "empty", "name": "Empty", "archived": false },
+            { "id": "client", "name": "Client", "color": 210, "archived": false }
+        ],
+        "groups": [
+            { "id": 10, "title": "Core", "color": "blue" },
+            { "id": 20, "title": "Deck", "color": "purple" }
+        ],
+        "tabs": [
+            {
+                "libraryId": "p-default",
+                "workspaceId": "default",
+                "title": "Home",
+                "url": "https://example.test/home",
+                "category": "Core",
+                "groupId": 10,
+                "tags": []
+            },
+            {
+                "libraryId": "p-client",
+                "workspaceId": "client",
+                "title": "Pitch Deck",
+                "url": "https://client.test/deck",
+                "category": "Work",
+                "groupId": 20,
+                "tags": ["q4"]
+            }
+        ]
+    });
+    let library = Library::open(&db_path, Some(seed), None).unwrap();
+    let token = library.token().to_string();
+
+    let server_lib = Arc::new(Mutex::new(library));
+    let handle = start_server(
+        Arc::clone(&server_lib),
+        ServerConfig {
+            port: 0,
+            dev_assets_dir: None,
+            runtime_path: None,
+            config_path: None,
+        },
+    )
+    .unwrap();
+    let port = handle.port();
+    let origin = format!("http://127.0.0.1:{port}");
+
+    // Requires token to archive
+    let (no_tok, _, _) = http_request(
+        port,
+        "POST",
+        "/api/ws/client/archive",
+        &[("Origin", &origin)],
+        Some("{}"),
+    );
+    assert_eq!(no_tok, 403);
+
+    // Empty library cannot be archived (must be deleted instead)
+    let (empty_status, _, empty_body) = http_request(
+        port,
+        "POST",
+        "/api/ws/empty/archive",
+        &[("Origin", &origin), ("X-Library-Token", &token)],
+        Some("{}"),
+    );
+    assert_eq!(empty_status, 400);
+    assert!(empty_body.contains("Empty libraries cannot be archived"));
+
+    // Archive "client" library into a snapshot
+    let (arch_status, _, arch_body) = http_request(
+        port,
+        "POST",
+        "/api/ws/client/archive",
+        &[("Origin", &origin), ("X-Library-Token", &token)],
+        Some("{}"),
+    );
+    assert_eq!(arch_status, 200);
+    let arch_json: Value = serde_json::from_str(&arch_body).unwrap();
+    let archive_id = arch_json["snapshotId"].as_i64().unwrap();
+    assert_eq!(arch_json["archivedWorkspace"]["id"], "client");
+    assert_eq!(arch_json["data"]["workspaces"].as_array().unwrap().len(), 2);
+    assert_eq!(arch_json["data"]["tabs"].as_array().unwrap().len(), 1);
+    assert_eq!(arch_json["data"]["groups"].as_array().unwrap().len(), 1);
+
+    // Cannot archive last active non-empty library if others are deleted/removed; remove "empty" first then test last-active guard
+    {
+        let mut guard = server_lib.lock().unwrap();
+        let state = guard.read().unwrap();
+        let mut next = state.data.clone();
+        next["workspaces"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|w| w["id"] != "empty");
+        guard.save(&next, &state.version).unwrap();
+    }
+    let (last_status, _, _) = http_request(
+        port,
+        "POST",
+        "/api/ws/default/archive",
+        &[("Origin", &origin), ("X-Library-Token", &token)],
+        Some("{}"),
+    );
+    assert_eq!(last_status, 400);
+
+    // Creating >100 full snapshots does NOT prune the library-archive entry
+    {
+        let mut guard = server_lib.lock().unwrap();
+        for i in 0..105 {
+            guard
+                .create_snapshot(Some(&format!("Checkpoint {i}")))
+                .unwrap();
+        }
+    }
+
+    let (hist_status, _, hist_body) = http_request(port, "GET", "/api/history?limit=10", &[], None);
+    assert_eq!(hist_status, 200);
+    let hist_json: Value = serde_json::from_str(&hist_body).unwrap();
+    let arch_entry = hist_json["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["id"].as_i64() == Some(archive_id))
+        .expect("archive entry preserved beyond full snapshot retention");
+    assert_eq!(arch_entry["kind"], "library-archive");
+    assert_eq!(arch_entry["workspace"]["name"], "Client");
+
+    // Export archive snapshot returns single-library attachment
+    let (exp_status, exp_headers, exp_body) = http_request(
+        port,
+        "GET",
+        &format!("/api/history/{archive_id}/export"),
+        &[],
+        None,
+    );
+    assert_eq!(exp_status, 200);
+    assert!(exp_headers.contains(&format!("tablibrary-archive-client-{archive_id}.json")));
+    let exp_doc: Value = serde_json::from_str(&exp_body).unwrap();
+    assert_eq!(exp_doc["workspaces"].as_array().unwrap().len(), 1);
+    assert_eq!(exp_doc["tabs"].as_array().unwrap().len(), 1);
+
+    // Restore while "client" is free -> additive merge preserves "default"
+    let (rest1_status, _, rest1_body) = http_request(
+        port,
+        "POST",
+        &format!("/api/history/{archive_id}/restore"),
+        &[("Origin", &origin), ("X-Library-Token", &token)],
+        Some("{}"),
+    );
+    assert_eq!(rest1_status, 200);
+    let rest1_json: Value = serde_json::from_str(&rest1_body).unwrap();
+    assert_eq!(rest1_json["restoredWorkspace"]["id"], "client");
+    assert_eq!(
+        rest1_json["data"]["workspaces"].as_array().unwrap().len(),
+        2
+    );
+    assert_eq!(rest1_json["data"]["tabs"].as_array().unwrap().len(), 2);
+
+    // Restore again while "Client" exists -> 409 LIBRARY_NAME_CONFLICT
+    let (conflict_status, _, conflict_body) = http_request(
+        port,
+        "POST",
+        &format!("/api/history/{archive_id}/restore"),
+        &[("Origin", &origin), ("X-Library-Token", &token)],
+        Some("{}"),
+    );
+    assert_eq!(conflict_status, 409);
+    let conflict_json: Value = serde_json::from_str(&conflict_body).unwrap();
+    assert_eq!(conflict_json["code"], "LIBRARY_NAME_CONFLICT");
+    assert_eq!(conflict_json["conflict"]["nameTaken"], true);
+    assert_eq!(conflict_json["conflict"]["handleTaken"], true);
+    assert_eq!(
+        conflict_json["conflict"]["suggestedName"],
+        "Client (restored)"
+    );
+
+    // Restore with new name/handle -> remaps colliding libraryId and groupId cleanly
+    let (rest2_status, _, rest2_body) = http_request(
+        port,
+        "POST",
+        &format!("/api/history/{archive_id}/restore"),
+        &[("Origin", &origin), ("X-Library-Token", &token)],
+        Some(r#"{"name":"Client Copy","handle":"client-copy"}"#),
+    );
+    assert_eq!(rest2_status, 200);
+    let rest2_json: Value = serde_json::from_str(&rest2_body).unwrap();
+    assert_eq!(rest2_json["restoredWorkspace"]["id"], "client-copy");
+    assert_eq!(
+        rest2_json["data"]["workspaces"].as_array().unwrap().len(),
+        3
+    );
+    assert_eq!(rest2_json["data"]["tabs"].as_array().unwrap().len(), 3);
+    let restored_tab = rest2_json["data"]["tabs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["workspaceId"] == "client-copy")
+        .unwrap();
+    assert_ne!(restored_tab["libraryId"], "p-client");
+    assert_ne!(restored_tab["groupId"], 20);
+
+    // Verify skipSnapshot: true persists edit without adding a history row
+    {
+        let (hist_before_st, _, hist_before_body) =
+            http_request(port, "GET", "/api/history?limit=100", &[], None);
+        assert_eq!(hist_before_st, 200);
+        let before_len = serde_json::from_str::<Value>(&hist_before_body).unwrap()["entries"]
+            .as_array()
+            .unwrap()
+            .len();
+
+        let (lib_st, _, lib_body) = http_request(port, "GET", "/api/library", &[], None);
+        assert_eq!(lib_st, 200);
+        let cur: Value = serde_json::from_str(&lib_body).unwrap();
+        let mut next = cur["data"].clone();
+        next["tabs"][0]["title"] = json!("Updated without snapshot");
+        let put_payload = json!({
+            "data": next,
+            "version": cur["version"],
+            "skipSnapshot": true
+        })
+        .to_string();
+        let (put_st, _, put_body) = http_request(
+            port,
+            "PUT",
+            "/api/library",
+            &[("Origin", &origin), ("X-Library-Token", &token)],
+            Some(&put_payload),
+        );
+        assert_eq!(put_st, 200);
+        let put_json: Value = serde_json::from_str(&put_body).unwrap();
+        assert!(put_json.get("snapshotId").is_none());
+        assert_eq!(
+            put_json["data"]["tabs"][0]["title"],
+            "Updated without snapshot"
+        );
+
+        let (hist_after_st, _, hist_after_body) =
+            http_request(port, "GET", "/api/history?limit=100", &[], None);
+        assert_eq!(hist_after_st, 200);
+        let after_len = serde_json::from_str::<Value>(&hist_after_body).unwrap()["entries"]
+            .as_array()
+            .unwrap()
+            .len();
+        assert_eq!(after_len, before_len);
+    }
+
+    handle.shutdown();
+    handle.join();
+}
+
+#[test]
+fn legacy_pinned_flag_saves_page_into_pinned_category() {
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("legacy-pinned.db");
+    let mut legacy = fixture();
+    legacy["tabs"][0]["pinned"] = json!(true);
+    legacy["tabs"][1]["category"] = json!("pinned");
+    let seed = normalize_library(legacy, None).unwrap();
+    let mut library = Library::open(&db_path, Some(seed), None).unwrap();
+
+    let state = library.read().unwrap();
+    for tab in state.data["tabs"].as_array().unwrap() {
+        assert_eq!(tab["category"], "Pinned");
+        assert!(tab.get("pinned").is_none());
+    }
+}
+
+#[test]
+fn site_icons_api_saves_validated_icons_without_changing_the_library_revision() {
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("icons.db");
+    let seed = normalize_library(fixture(), None).unwrap();
+    let library = Arc::new(Mutex::new(
+        Library::open_with_seed(&db_path, None, None, || Ok(Some(seed))).unwrap(),
+    ));
+    let handle = start_server(
+        library,
+        ServerConfig {
+            port: 0,
+            dev_assets_dir: None,
+            runtime_path: None,
+            config_path: None,
+        },
+    )
+    .unwrap();
+    let port = handle.port();
+    let origin = format!("http://127.0.0.1:{port}");
+    let (_, _, lib_body) = http_request(port, "GET", "/api/library", &[], None);
+    let initial: Value = serde_json::from_str(&lib_body).unwrap();
+    let token = initial["token"].as_str().unwrap().to_string();
+    let icon = "data:image/png;base64,iVBORw0KGgo=";
+
+    let (denied, _, _) = http_request(
+        port,
+        "PUT",
+        "/api/icons",
+        &[("Origin", &origin)],
+        Some(&json!({ "icons": { "github.com": icon } }).to_string()),
+    );
+    assert_eq!(denied, 403);
+
+    for bad in [
+        json!({ "icons": { "GitHub.com": icon } }),
+        json!({ "icons": { "github.com": "https://github.com/favicon.ico" } }),
+        json!({ "icons": { "github.com": "data:text/html;base64,PGI+" } }),
+        json!({ "icons": [] }),
+        json!({}),
+    ] {
+        let (status, _, _) = http_request(
+            port,
+            "PUT",
+            "/api/icons",
+            &[("Origin", &origin), ("X-Library-Token", &token)],
+            Some(&bad.to_string()),
+        );
+        assert_eq!(status, 400, "{bad}");
+    }
+
+    let (saved, _, saved_body) = http_request(
+        port,
+        "PUT",
+        "/api/icons",
+        &[("Origin", &origin), ("X-Library-Token", &token)],
+        Some(&json!({ "icons": { "github.com": icon, "docs.google.com": icon } }).to_string()),
+    );
+    assert_eq!(saved, 200);
+    assert_eq!(
+        serde_json::from_str::<Value>(&saved_body).unwrap()["saved"],
+        2
+    );
+
+    let (_, _, icons_body) = http_request(port, "GET", "/api/icons", &[], None);
+    let icons: Value = serde_json::from_str(&icons_body).unwrap();
+    assert_eq!(icons["icons"]["github.com"], icon);
+    assert_eq!(icons["icons"]["docs.google.com"], icon);
+
+    let (_, _, after_body) = http_request(port, "GET", "/api/library", &[], None);
+    let after: Value = serde_json::from_str(&after_body).unwrap();
+    assert_eq!(after["version"], initial["version"]);
+}

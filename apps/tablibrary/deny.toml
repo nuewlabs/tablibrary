@@ -1,0 +1,25 @@
+# Dependency policy, checked by `cargo deny check` (see CONTRIBUTING.md).
+
+[licenses]
+# Licenses that allow distribution under AGPL-3.0-only and under NuewLabs
+# commercial licenses. Adding one needs a decision record.
+allow = [
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-3-Clause",
+  "BSL-1.0",
+  "MIT",
+  "MPL-2.0",
+  "Unicode-3.0",
+  "Unlicense",
+  "Zlib",
+]
+confidence-threshold = 0.93
+private = { ignore = true }
+
+[bans]
+multiple-versions = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

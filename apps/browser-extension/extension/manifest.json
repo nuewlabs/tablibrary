@@ -1,0 +1,47 @@
+{
+  "manifest_version": 3,
+  "name": "TabLibrary",
+  "description": "Save this page or all open pages to TabLibrary, and open saved collections in the browser.",
+  "version": "2.1.0",
+  "minimum_chrome_version": "104",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApVsxdRCMIVtS0+/a8uT1TtGP4ILbTF7UsS+lE2i/VBjmACQyx14/O7hNMF1CrWw5h+wKazHp6wMX51tIj3iuYg1htZHxW+jqUQZkS5V28+/PTUksgv4w8ARthxS1sg9XLNbAMLvNT31BWvDzdFItzzfnb49m7HCsX7Uqi1nE6cBxMRUrF1rAauKhMJddT4g6Y589tsOjt+B6QmQy8iu5KJdFeZ8B3MWbhrfkLGGVYhXWTGJu6OZQXySVGSOsBzYc2POA14rND0f4coZYoZhtcz7//x+ba77aQ8QDlw/65gq/ZXBoJ4s4EUfcUe7xp9Df+RmnMNvQ1UyV3e+Z2xQsdQIDAQAB",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "permissions": ["tabs", "tabGroups", "downloads", "storage", "favicon"],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "TabLibrary",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+L",
+        "mac": "Alt+Shift+L"
+      },
+      "description": "Open the TabLibrary popup"
+    },
+    "open-library": {
+      "description": "Open TabLibrary"
+    },
+    "save-current-tab": {
+      "description": "Save this page to TabLibrary"
+    }
+  },
+  "externally_connectable": {
+    "matches": ["http://localhost/*", "http://127.0.0.1/*"]
+  }
+}

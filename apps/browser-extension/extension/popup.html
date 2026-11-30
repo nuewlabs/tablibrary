@@ -1,0 +1,51 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: 2026 NuewLabs, Inc. -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>TabLibrary</title>
+    <link rel="stylesheet" href="popup.css">
+    <script type="module" src="popup.js"></script>
+  </head>
+  <body>
+    <header class="head">
+      <img src="icons/icon-32.png" alt="" width="24" height="24">
+      <div class="head-text">
+        <h1>TabLibrary</h1>
+        <span id="port-badge" class="port-badge">:8765</span>
+      </div>
+    </header>
+
+    <main class="actions">
+      <button id="open-library" type="button" class="btn primary">
+        Open TabLibrary
+      </button>
+      <button id="save-current" type="button" class="btn">
+        Save this page…
+      </button>
+      <button id="import-open" type="button" class="btn">
+        Save open pages…
+      </button>
+      <div class="sep"></div>
+      <button id="export-json" type="button" class="btn secondary">
+        Export open pages as JSON…
+      </button>
+    </main>
+
+    <p id="status" class="status" role="status" hidden></p>
+
+    <details id="settings" class="settings">
+      <summary>Settings</summary>
+      <form id="port-form" class="port-form">
+        <label>Local port
+          <input id="port-input" type="number" min="1" max="65535" required>
+        </label>
+        <div class="port-actions">
+          <button id="port-reset" type="button" class="link-btn">Default</button>
+          <button type="submit" class="btn small">Save</button>
+        </div>
+      </form>
+    </details>
+  </body>
+</html>

@@ -1,0 +1,92 @@
+# Contributing to TabLibrary
+
+## Before you start
+
+- **Sign the CLA.** Every contribution is accepted under the
+  [Contributor License Agreement](CLA.md). The check on your first pull
+  request walks you through it. If you contribute on behalf of an employer,
+  your employer signs the [entity agreement](CLA-ENTITY.md) first. See
+  [LICENSING.md](LICENSING.md) for why.
+- **Mark AI-generated code.** Say in the pull request which parts an AI tool
+  generated; you are responsible for reviewing them.
+- **Decisions first.** Record a change to architecture, data, privacy, or UX
+  in [product/decisions/](product/decisions/README.md) before building it.
+  Open an issue first for anything larger than a fix.
+- **Send code only through pull requests.** Code pasted into issues or
+  discussions is not covered by the CLA and cannot be used.
+- **Follow the [Code of Conduct](CODE_OF_CONDUCT.md).** Its community leaders
+  are the NuewLabs maintainers.
+- **Report security issues privately** as described in
+  [SECURITY.md](SECURITY.md).
+
+## Repository layout
+
+```text
+apps/
+├── tablibrary/         # Rust service and CLI, SQLite storage, web dashboard
+└── browser-extension/  # Chromium MV3 companion extension
+ops/                    # Delivery and day-two scripts
+product/
+├── product.md          # Product principles, features, and roadmap
+└── decisions/          # ADR + Design records
+```
+
+The dashboard is vanilla HTML, CSS, and JavaScript, embedded in the Rust
+binary. The binary also embeds the extension and stages it with
+`tablibrary extension install`.
+
+## Develop
+
+Requires a [Rust toolchain](https://rustup.rs) (1.88+) and
+[Deno](https://deno.com) for the JavaScript tests. [mise](https://mise.jdx.dev)
+installs the pinned license tools (`cargo-deny`, `cargo-about`) with
+`mise install`.
+
+Dev mode serves the dashboard files from disk on port `8766` with its own
+database in `.dev/`, so your live library stays untouched:
+
+```sh
+cargo run --manifest-path apps/tablibrary/Cargo.toml -- serve --dev
+```
+
+## Check your change
+
+The Deno suites run the release binary, so build it first:
+
+```sh
+cargo fmt --manifest-path apps/tablibrary/Cargo.toml --check
+cargo clippy --manifest-path apps/tablibrary/Cargo.toml --all-targets -- -D warnings
+cargo build --release --manifest-path apps/tablibrary/Cargo.toml
+cargo test --manifest-path apps/tablibrary/Cargo.toml
+deno test --allow-read --allow-write --allow-net=127.0.0.1 --allow-run=/bin/bash --allow-env apps/tablibrary/tests
+deno test --allow-read --allow-write --allow-run=/bin/bash --allow-env apps/browser-extension/tests
+(cd apps/tablibrary && cargo deny check licenses bans sources)
+ops/checks/name-check.sh
+ops/checks/license-headers.sh
+```
+
+A new dependency must use a license on the allow list in
+`apps/tablibrary/deny.toml`; adding a license to that list needs a decision
+record.
+
+## Rules
+
+- **Privacy is a hard rule.** No outbound network requests, remote assets, or
+  telemetry. The server binds to `127.0.0.1` only.
+- **Never commit personal data.** Databases and tab exports hold private URLs
+  and are gitignored. Use synthetic data in tests and screenshots.
+- **Keep the contracts stable.** Schema v1 JSON, the SQLite schema, the HTTP
+  API, the MCP tools, and the extension messages are shared by the
+  dashboard, CLI, extension, and MCP server.
+- **Start every source file with the license header,** in the file's comment
+  style, after any `#!` or `<!doctype html>` line:
+
+  ```text
+  SPDX-FileCopyrightText: 2026 NuewLabs, Inc.
+  SPDX-License-Identifier: AGPL-3.0-only
+  ```
+- **Test behavior.** Name each test after the behavior it proves.
+- **Keep tests away from your library.** Tests that run the binary set both
+  `HOME` and `TABLIBRARY_HOME` to a temporary folder.
+- **Separate commits.** Keep refactors and behavior changes in separate
+  commits.
