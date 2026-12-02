@@ -72,8 +72,9 @@ JSON.
 The page is a search box plus your categories as cards; everything else stays
 hidden until you ask for it.
 
-- **Search:** typing anywhere starts a search, and focus starts in the search
-  box. Every word must match a title, domain, tag, category, or URL; title
+- **Search:** the library opens without focusing the search box or showing
+  suggestions. Click the search box or press **⌘/** (**Ctrl+/** on Windows/Linux)
+  to search. Every word must match a title, domain, tag, category, or URL; title
   matches rank first. Use ↑/↓ to move, **Enter** to open the highlighted page in
   a new tab, and **Esc** to clear the search, then the filter.
 - **Structured query operators:** filter directly in the search box, via

@@ -7709,7 +7709,6 @@ try {
     render();
   }
   deferStartupUrlSync = false;
-  focusSearch();
   if (initialImport === "chrome") {
     syncUrl({ pushHistory: false });
     const targetId = initialExt && /^[a-p]{32}$/.test(initialExt)
