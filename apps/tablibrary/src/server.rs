@@ -37,6 +37,7 @@ const EMBED_APP_JS: &[u8] = include_bytes!("../app.js");
 const EMBED_QUERY_JS: &[u8] = include_bytes!("../query.js");
 const EMBED_ORGANIZER_JS: &[u8] = include_bytes!("../organizer.js");
 const EMBED_PAGE_SIGNALS_JS: &[u8] = include_bytes!("../page-signals.js");
+const EMBED_OPEN_TARGETS_JS: &[u8] = include_bytes!("../open-targets.js");
 const EMBED_STYLES_CSS: &[u8] = include_bytes!("../styles.css");
 const EMBED_MANIFEST: &[u8] = include_bytes!("../manifest.webmanifest");
 const EMBED_ICON_SVG: &[u8] = include_bytes!("../icon.svg");
@@ -260,6 +261,17 @@ fn build_router(state: AppState) -> Router {
                     "page-signals.js",
                     "text/javascript; charset=utf-8",
                     EMBED_PAGE_SIGNALS_JS,
+                )
+            }),
+        )
+        .route(
+            "/open-targets.js",
+            get(|State(s): State<AppState>| async move {
+                static_response(
+                    &s,
+                    "open-targets.js",
+                    "text/javascript; charset=utf-8",
+                    EMBED_OPEN_TARGETS_JS,
                 )
             }),
         )

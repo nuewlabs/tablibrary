@@ -1927,6 +1927,10 @@ export async function handleRequest(request, library, port, configPath = null) {
         "/page-signals.js",
         ["page-signals.js", "text/javascript; charset=utf-8"],
       ],
+      [
+        "/open-targets.js",
+        ["open-targets.js", "text/javascript; charset=utf-8"],
+      ],
       ["/styles.css", ["styles.css", "text/css; charset=utf-8"]],
       [
         "/manifest.webmanifest",

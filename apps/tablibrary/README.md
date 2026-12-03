@@ -72,8 +72,9 @@ JSON.
 The page is a search box plus your categories as cards; everything else stays
 hidden until you ask for it.
 
-- **Search:** typing anywhere starts a search, and focus starts in the search
-  box. Every word must match a title, domain, tag, category, or URL; title
+- **Search:** the library opens without focusing the search box or showing
+  suggestions. Click the search box or press **⌘/** (**Ctrl+/** on Windows/Linux)
+  to search. Every word must match a title, domain, tag, category, or URL; title
   matches rank first. Use ↑/↓ to move, **Enter** to open the highlighted page in
   a new tab, and **Esc** to clear the search, then the filter.
 - **Structured query operators:** filter directly in the search box, via
@@ -128,10 +129,17 @@ hidden until you ask for it.
 - **Launcher & PWA:** bookmark or trigger `http://localhost:8765/ws/<handle>?q=<query>`
   from Raycast/Alfred/Shortcuts, or install TabLibrary as a per-profile app
   window in Chrome/Edge via its web app manifest (`/manifest.webmanifest`).
-- **Page actions:** hover a row (or highlight it with the arrow keys) for **Copy
-  URL**, **Move to category** (also moves across workspaces), **Edit**, and
-  **Remove**. Chrome-only, file, and `about:` URLs are copied instead of opened,
-  because ordinary web pages cannot open those schemes.
+- **Page & category actions:** clicking a page title opens it in its resolved
+  browser profile (inheriting `Page → Category → Library → System default`).
+  Every page row and category header displays **⋯**; resting a mouse on **⋯**
+  opens its action menu without taking focus, and clicking **⋯** pins it open.
+  Page actions offer **`👤 ▾`** (one-time profile picker), **Copy**, **Edit**,
+  and **Remove**; category actions offer **`↗ ▾`** (profile dropdown with
+  new-window grouping), **Filter**, **Edit**, and **Order**. Override badges
+  appear only where a category or page sets its own profile, and each level's
+  **Edit** dialog controls its saved default. Chrome-only, file, and `about:`
+  URLs are copied instead of opened, because ordinary web pages cannot open
+  those schemes.
 - **Rename category:** filter to a category and use the link next to the page
   count. Using an existing name merges the two categories within the active
   workspace.
@@ -207,9 +215,10 @@ sqlite3 "$HOME/Library/Application Support/TabLibrary/tablibrary.db" "SELECT wor
    save. Existing categories and tags from JSON imports are retained.
 
 You can also use **Save this page…** from the extension popup (a page already
-in the library opens as an update), or open a saved
-category/workspace back into the browser using the **↗** button on any category
-card (**Open in browser**).
+in the library opens as an update), or open a saved category, library, or search
+result back into the browser using the **`↗ ▾`** dropdown button in the status
+bar or any category's **⋯** menu—toggling new-window grouping and choosing
+**Saved profiles** or any specific profile right inside the dropdown.
 
 The connection ID is remembered in each browser profile's local storage; tab
 data is not. Incognito is excluded unless the extension is explicitly allowed in
