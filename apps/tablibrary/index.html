@@ -135,10 +135,7 @@
         <label>Tags<input id="page-tags"
             placeholder="documentation, infrastructure"></label>
         <div id="page-open-target-wrap" class="field-group opens-well" hidden>
-          <div class="field-label-row">
-            <label class="field-label" for="page-open-target">Opens in</label>
-            <button id="page-manage-profiles" type="button" class="link-btn">Manage profiles…</button>
-          </div>
+          <label class="field-label" for="page-open-target">Opens in</label>
           <select id="page-open-target"></select>
           <div id="page-open-chain" class="open-chain" aria-label="Profile inheritance"></div>
           <p id="page-open-help" class="field-note"></p>
@@ -181,10 +178,7 @@
           <p id="category-new-ws-handle-note" class="field-note"></p>
         </div>
         <div id="cat-open-target-wrap" class="field-group opens-well" hidden>
-          <div class="field-label-row">
-            <label class="field-label" for="cat-open-target">Opens in</label>
-            <button id="cat-manage-profiles" type="button" class="link-btn">Manage profiles…</button>
-          </div>
+          <label class="field-label" for="cat-open-target">Opens in</label>
           <select id="cat-open-target"></select>
           <div id="cat-open-chain" class="open-chain" aria-label="Profile inheritance"></div>
           <p id="cat-open-help" class="field-note"></p>
@@ -263,51 +257,6 @@
       </form>
     </dialog>
 
-    <dialog id="open-set-dialog">
-      <form id="open-set-form">
-        <div
-          class="dialog-heading"><h2 id="open-set-title">Open pages in browser</h2><button type="button" class="dialog-close" data-close="open-set-dialog" aria-label="Close">×</button></div>
-        <p id="open-set-desc" class="dialog-sub"></p>
-        <div id="open-set-target-wrap" class="field-group" hidden>
-          <div class="field-label-row">
-            <label class="field-label" for="open-set-target">Open in</label>
-            <button id="open-set-manage-profiles" type="button" class="link-btn">Manage profiles…</button>
-          </div>
-          <select id="open-set-target"></select>
-          <p id="open-set-target-help" class="field-note"></p>
-        </div>
-        <p id="open-set-target-note" class="field-note" hidden></p>
-        <div id="open-set-groups" class="open-groups" hidden></div>
-        <label class="checkbox-label"><input id="open-set-group"
-            type="checkbox" checked><span id="open-set-group-label">Group tabs in a new window</span></label>
-        <p id="open-set-note" class="field-note" hidden></p>
-        <p id="open-set-error" class="form-error" role="alert"></p>
-        <div
-          class="dialog-actions"><button type="button" class="button" data-close="open-set-dialog">Cancel</button><button id="open-set-submit" type="submit" class="button primary">Open pages</button></div>
-      </form>
-    </dialog>
-
-    <dialog id="missing-target-dialog">
-      <form id="missing-target-form">
-        <div class="dialog-heading">
-          <h2 id="missing-target-title">Profile isn’t available</h2>
-          <button type="button" class="dialog-close" data-close="missing-target-dialog" aria-label="Close">×</button>
-        </div>
-        <p id="missing-target-desc" class="missing-notice"></p>
-        <label>Open this time in<select id="missing-target-select"></select></label>
-        <p id="missing-target-error" class="form-error" role="alert"></p>
-        <div class="dialog-actions dialog-actions-split">
-          <div class="dialog-actions-left">
-            <button id="missing-target-edit-btn" type="button" class="link-btn">Edit page to change its profile</button>
-          </div>
-          <div class="dialog-actions-right">
-            <button type="button" class="button" data-close="missing-target-dialog">Cancel</button>
-            <button id="missing-target-submit" type="submit" class="button primary" disabled>Open</button>
-          </div>
-        </div>
-      </form>
-    </dialog>
-
     <dialog id="import-dialog" class="wide">
       <form id="import-form">
         <div
@@ -337,7 +286,7 @@
           <span class="handle-input-wrap">
             <span class="handle-prefix">/ws/</span>
             <input id="ws-handle" maxlength="64" required
-              pattern="[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?"
+              pattern="[a-z0-9](?:[a-z0-9\-]{0,62}[a-z0-9])?"
               autocomplete="off" spellcheck="false"
               placeholder="e.g. personal, acme, test-ws-1">
           </span>
@@ -351,10 +300,7 @@
           <div id="ws-colors" class="color-swatches"></div>
         </fieldset>
         <div id="ws-open-target-wrap" class="field-group opens-well" hidden>
-          <div class="field-label-row">
-            <label class="field-label" for="ws-open-target">Opens in</label>
-            <button id="ws-manage-profiles" type="button" class="link-btn">Manage profiles…</button>
-          </div>
+          <label class="field-label" for="ws-open-target">Opens in</label>
           <select id="ws-open-target"></select>
           <p id="ws-open-help" class="field-note"></p>
           <p id="ws-open-target-note" class="field-note" hidden></p>
@@ -419,7 +365,7 @@
             <span class="handle-input-wrap">
               <span class="handle-prefix">/ws/</span>
               <input id="merge-ws-new-handle" maxlength="64"
-                pattern="[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?"
+                pattern="[a-z0-9](?:[a-z0-9\-]{0,62}[a-z0-9])?"
                 autocomplete="off" spellcheck="false"
                 placeholder="e.g. engineering">
             </span>
@@ -616,7 +562,7 @@
           <span class="handle-input-wrap">
             <span class="handle-prefix">/ws/</span>
             <input id="restore-lib-handle" maxlength="64" required
-              pattern="[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?"
+              pattern="[a-z0-9](?:[a-z0-9\-]{0,62}[a-z0-9])?"
               autocomplete="off" spellcheck="false"
               placeholder="e.g. work-restored">
           </span>

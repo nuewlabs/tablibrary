@@ -262,6 +262,45 @@ export function resolvePageOpenTarget(tab, workspace) {
 }
 
 /**
+ * Resolves the first available opening target along Page -> Category -> Library -> System default.
+ * Any unavailable saved profile falls through to the next available parent level.
+ */
+export function resolveEffectiveOpenTarget(
+  tab,
+  workspace,
+  browsers = [],
+  browsersLoaded = true,
+) {
+  const pageSetting = normalizeOpenSetting(tab?.openTarget);
+  if (pageSetting === SYSTEM_TARGET_VALUE) return null;
+  if (
+    pageSetting !== null &&
+    isOpenTargetAvailable(pageSetting, browsers, browsersLoaded)
+  ) {
+    return pageSetting;
+  }
+
+  const catSetting = getCategoryOpenSetting(workspace, tab?.category);
+  if (catSetting === SYSTEM_TARGET_VALUE) return null;
+  if (
+    catSetting !== null &&
+    isOpenTargetAvailable(catSetting, browsers, browsersLoaded)
+  ) {
+    return catSetting;
+  }
+
+  const libTarget = normalizeOpenTarget(workspace?.openTarget);
+  if (
+    libTarget !== null &&
+    isOpenTargetAvailable(libTarget, browsers, browsersLoaded)
+  ) {
+    return libTarget;
+  }
+
+  return null;
+}
+
+/**
  * Updates categoryOpenTargets when renaming, moving, or merging a category.
  * Merging into an existing destination category preserves the destination's setting.
  */
@@ -297,9 +336,13 @@ export function mergeWorkspaceCategoryOpenTargets(sourceWorkspaces, destWorkspac
 }
 
 /**
- * Groups openable tabs by resolved target while deduplicating URLs in order.
+ * Groups openable tabs by effective available target while deduplicating URLs in order.
  */
-export function groupTabsByResolvedTarget(tabs, workspaceLookup, { maxUrls = Infinity } = {}) {
+export function groupTabsByResolvedTarget(
+  tabs,
+  workspaceLookup,
+  { maxUrls = Infinity, browsers = [], browsersLoaded = false } = {},
+) {
   const seenUrls = new Set();
   const byKey = new Map();
   let total = 0;
@@ -311,11 +354,13 @@ export function groupTabsByResolvedTarget(tabs, workspaceLookup, { maxUrls = Inf
     const ws = typeof workspaceLookup === "function"
       ? workspaceLookup(tab.workspaceId)
       : null;
-    const resolved = resolvePageOpenTarget(tab, ws);
-    const key = targetKey(resolved.target);
+    const target = browsersLoaded
+      ? resolveEffectiveOpenTarget(tab, ws, browsers, browsersLoaded)
+      : resolvePageOpenTarget(tab, ws).target;
+    const key = targetKey(target);
     let group = byKey.get(key);
     if (!group) {
-      group = { key, target: resolved.target, tabs: [] };
+      group = { key, target, tabs: [] };
       byKey.set(key, group);
     }
     group.tabs.push(tab);

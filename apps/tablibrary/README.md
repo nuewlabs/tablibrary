@@ -133,12 +133,13 @@ hidden until you ask for it.
   browser profile (inheriting `Page → Category → Library → System default`).
   Every page row and category header displays **⋯**; resting a mouse on **⋯**
   opens its action menu without taking focus, and clicking **⋯** pins it open.
-  Page actions offer **Open in…** (one-time profile picker), **Copy**, **Edit**,
-  and **Remove**; category actions offer split **Open all | ▾**, **Filter**,
-  **Edit**, and **Order**. Override badges appear only where a category or page
-  sets its own profile, and each level's **Edit** dialog controls its saved
-  default. Chrome-only, file, and `about:` URLs are copied instead of opened,
-  because ordinary web pages cannot open those schemes.
+  Page actions offer **`👤 ▾`** (one-time profile picker), **Copy**, **Edit**,
+  and **Remove**; category actions offer **`↗ ▾`** (profile dropdown with
+  new-window grouping), **Filter**, **Edit**, and **Order**. Override badges
+  appear only where a category or page sets its own profile, and each level's
+  **Edit** dialog controls its saved default. Chrome-only, file, and `about:`
+  URLs are copied instead of opened, because ordinary web pages cannot open
+  those schemes.
 - **Rename category:** filter to a category and use the link next to the page
   count. Using an existing name merges the two categories within the active
   workspace.
@@ -215,9 +216,9 @@ sqlite3 "$HOME/Library/Application Support/TabLibrary/tablibrary.db" "SELECT wor
 
 You can also use **Save this page…** from the extension popup (a page already
 in the library opens as an update), or open a saved category, library, or search
-result back into the browser using **Open all | ▾** in the status bar or any
-category's **⋯** menu—respecting each page's saved profile or choosing a
-one-time profile without changing saved defaults.
+result back into the browser using the **`↗ ▾`** dropdown button in the status
+bar or any category's **⋯** menu—toggling new-window grouping and choosing
+**Saved profiles** or any specific profile right inside the dropdown.
 
 The connection ID is remembered in each browser profile's local storage; tab
 data is not. Incognito is excluded unless the extension is explicitly allowed in

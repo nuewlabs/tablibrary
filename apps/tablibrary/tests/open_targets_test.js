@@ -15,6 +15,7 @@ import {
   normalizeOpenSetting,
   normalizeOpenTarget,
   resolveCategoryOpenTarget,
+  resolveEffectiveOpenTarget,
   resolvePageOpenTarget,
   setCategoryOpenSetting,
   SYSTEM_TARGET_VALUE,
@@ -270,4 +271,55 @@ Deno.test("groupTabsByResolvedTarget groups by destination and deduplicates URLs
     maxUrls: 2,
   });
   assert.equal(capped.reduce((n, g) => n + g.tabs.length, 0), 2);
+});
+
+Deno.test("resolveEffectiveOpenTarget falls through unavailable profiles to the next available level", () => {
+  const work = { browserId: "chrome", profileId: "Profile 1" };
+  const personal = { browserId: "chrome", profileId: "Default" };
+  const missing = { browserId: "chrome", profileId: "Profile 99" };
+
+  // Page unavailable -> falls back to available category profile
+  const wsWithCat = {
+    id: "r",
+    name: "Research",
+    openTarget: work,
+    categoryOpenTargets: { Reading: personal },
+  };
+  assert.deepEqual(
+    resolveEffectiveOpenTarget(
+      { url: "https://a.example", category: "Reading", openTarget: missing },
+      wsWithCat,
+      BROWSERS,
+      true,
+    ),
+    personal,
+  );
+
+  // Page unavailable + category inherits -> falls back to available library profile
+  assert.deepEqual(
+    resolveEffectiveOpenTarget(
+      { url: "https://a.example", category: "Docs", openTarget: missing },
+      wsWithCat,
+      BROWSERS,
+      true,
+    ),
+    work,
+  );
+
+  // Page, category, and library all unavailable -> falls back to System default (null)
+  const wsAllMissing = {
+    id: "r",
+    name: "Research",
+    openTarget: missing,
+    categoryOpenTargets: { Docs: missing },
+  };
+  assert.equal(
+    resolveEffectiveOpenTarget(
+      { url: "https://a.example", category: "Docs", openTarget: missing },
+      wsAllMissing,
+      BROWSERS,
+      true,
+    ),
+    null,
+  );
 });

@@ -34,8 +34,8 @@ workspaces, but opening pages into the right profile has three gaps:
   place to manage saved settings.
 - Replace duplicate hover icon bars with a single always-visible `⋯` trigger
   that opens smoothly on mouse hover and pins on click.
-- Never silently open a page in the wrong profile when its saved profile is
-  unavailable.
+- Fall back gracefully down `Page → Category → Library → System default` when a
+  saved profile is unavailable, avoiding blocking modals during opening.
 
 ### Non-Goals
 - Opening pages on hover without a click.
@@ -98,30 +98,35 @@ Every page resolves its opening target from most specific to broadest:
     pressing `Esc` closes it.
   - Touch and keyboard users open the menu via tap or `Enter`/`Space`.
 - **Responsive menu layout:**
-  - Actions render as horizontal icon-plus-label tiles with instant tooltips
-    (`data-tip`) when space allows, and stack vertically via a CSS container
-    query (`@container`) when the menu is narrow.
-  - **Page menu:** **Open in…** (profile icon), **Copy**, **Edit**, **Remove**,
-    plus a footer line showing where clicking the title opens the page.
-  - **Category menu:** split **Open all | ▾**, **Filter**, **Edit**, **Order**,
-    plus a footer showing the resolved profile (or dot-coded per-profile chips
-    when pages in the category resolve to multiple profiles).
-  - **In-place profile picker (`Open once in`):** displays `System default`
-    followed by browsers, two-line profile entries (name on line 1, lighter
-    email on line 2), indented Edge workspaces, a `✓ Saved` marker on the
-    page's current default, a Back button (`Esc` or `Backspace`), and a
-    `Manage profiles…` link. Picking a profile opens once without changing
-    saved settings.
-- **Consistent multi-page `Open all | ▾`:**
-  - Category menus, library actions, and the status bar for displayed/search
-    results all offer the same split **Open all | ▾** pattern: the primary
-    button opens pages in their saved profiles, and `▾` opens the one-time
-    profile picker.
+  - Actions render as compact horizontal icon-only tiles with instant tooltips
+    (`data-tip`) when space allows, and stack vertically with text labels via a
+    CSS container query (`@container`) when the menu is narrow.
+  - **Page menu:** **`👤 ▾`** (opens the one-time profile dropdown), **Copy**,
+    **Edit**, **Remove**, plus a footer line showing where clicking the title
+    opens the page.
+  - **Category menu:** **`↗ ▾`** (opens the profile dropdown with new-window
+    grouping), **Filter**, **Edit**, **Order**, plus a footer showing the
+    resolved profile (or dot-coded per-profile chips when pages in the category
+    resolve to multiple profiles).
+  - **In-place profile picker:** displays a remembered **Open in a new window**
+    (or **Group tabs in a new window** with the Chrome extension) checkbox for
+    multi-page opens, a **Saved profiles** option summarizing resolved
+    destinations, `System default`, browsers with two-line profile entries (name
+    on line 1, lighter email on line 2), indented Edge workspaces, a `✓ Saved`
+    pill on the active default, and a Back button (`Esc` or `Backspace`).
+    Picking a profile opens immediately without changing saved settings.
+    **Manage browser profiles** stays in the search command palette (`>`) and
+    permission notices rather than repeating across every dropdown and dialog.
+- **Consistent multi-page `↗ ▾` dropdown button:**
+  - Category menus and the status bar for displayed/search results share the
+    same single icon button **`↗ ▾`**: clicking it always opens the profile
+    dropdown where you can toggle new-window grouping and pick **Saved
+    profiles** or any specific profile to open immediately.
 
 ### 3.4 Editing saved defaults
 
 - **Edit Library**, **Edit Category**, and **Edit Page** each include an
-  **Opens in** selector with a `Manage profiles…` shortcut.
+  **Opens in** selector.
 - **Edit Page** and **Edit Category** display a live `Library › Category › Page`
   inheritance chain that highlights the active winning level (or amber warning
   for an unavailable profile) as the user changes library, category, or target.
@@ -130,17 +135,16 @@ Every page resolves its opening target from most specific to broadest:
 
 ### 3.5 Unavailable profiles & multi-profile bulk opening
 
-- **Unavailable single page:** if a page's resolved profile is not among the
-  currently discovered or configured browser profiles (once browser discovery
-  has loaded), clicking it opens a prompt to choose a one-time profile or jump
-  to **Edit page** to update its default. It never silently falls back to
-  another profile.
-- **Multi-profile bulk opening:** the bulk open dialog defaults to **Each
-  page's saved profile**, previews the per-profile groups with page lists, and
-  lets the user override all pages to one profile for that open only. If any
-  group targets an unavailable profile, an inline selector inside that group
-  must be resolved before **Open** is enabled. Each distinct profile opens via
-  its own `/api/open` request.
+- **Graceful fallback on open:** when opening a single page or a multi-page
+  batch, `resolveEffectiveOpenTarget` walks `Page → Category → Library → System
+  default` and opens in the first available target without blocking on a modal.
+  Unavailable overrides remain marked `(not found)` on badges and in Edit
+  dialogs so they can be updated anytime.
+- **Zero-modal bulk opening:** clicking **`↗ ▾`** always opens the profile
+  dropdown with the remembered new-window/grouping checkbox; picking **Saved
+  profiles** or any specific profile immediately opens the pages. Each distinct
+  profile opens via its own `/api/open` request, and the 50-page cap surfaces
+  directly in the toast when reached.
 
 ## 4. Consequences & Risks
 

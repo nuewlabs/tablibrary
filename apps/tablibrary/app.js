@@ -52,6 +52,7 @@ import {
   normalizeOpenTarget,
   openTargetColor,
   resolveCategoryOpenTarget,
+  resolveEffectiveOpenTarget,
   resolveLibraryOpenTarget,
   resolvePageOpenTarget,
   sameOpenTarget,
@@ -87,6 +88,7 @@ const state = {
   mergeWsColor: null,
   browsers: [],
   browsersLoaded: false,
+  openInNewWindow: loadOpenNewWindowPref(),
   configuredProfiles: {},
   configPath: "",
   serviceExecutable: "",
@@ -121,7 +123,26 @@ const state = {
 };
 
 const VIEW_PREFS_KEY = "tab-library-view-prefs";
+const OPEN_NEW_WINDOW_KEY = "tablibrary-open-new-window";
 const DENSITIES = ["comfortable", "compact"];
+
+function loadOpenNewWindowPref() {
+  try {
+    const raw = localStorage.getItem(OPEN_NEW_WINDOW_KEY);
+    return raw === null ? true : raw === "true";
+  } catch {
+    return true;
+  }
+}
+
+function saveOpenNewWindowPref(value) {
+  state.openInNewWindow = Boolean(value);
+  try {
+    localStorage.setItem(OPEN_NEW_WINDOW_KEY, String(state.openInNewWindow));
+  } catch {
+    // Ignore storage failures in private windows.
+  }
+}
 
 function loadViewPrefs() {
   try {
@@ -1993,7 +2014,12 @@ function row(
         !event.shiftKey &&
         !event.altKey &&
         event.button === 0 &&
-        resolvePageOpenTarget(tab, workspaceById(tab.workspaceId)).target
+        resolveEffectiveOpenTarget(
+          tab,
+          workspaceById(tab.workspaceId),
+          state.browsers,
+          state.browsersLoaded,
+        )
       ) {
         event.preventDefault();
         openSingleTab(tab);
@@ -2077,6 +2103,7 @@ function row(
         label: "Open in…",
         tip: "Open once in another profile",
         glyph: iconSvg("profile"),
+        hasDropdown: true,
         action: () =>
           openContextMenu(
             menuBtn,
@@ -2119,12 +2146,20 @@ function row(
     } else if (
       !isOpenTargetAvailable(defaultTarget, state.browsers, state.browsersLoaded)
     ) {
+      const fallbackTarget = resolveEffectiveOpenTarget(
+        tab,
+        workspaceById(tab.workspaceId),
+        state.browsers,
+        state.browsersLoaded,
+      );
       items.push({
         dest: {
-          warn: true,
-          text: `Saved profile ${
-            formatOpenTargetShort(defaultTarget, state.browsers)
-          } isn't available. Clicking the name asks where.`,
+          target: fallbackTarget,
+          nodes: [
+            "Name opens in ",
+            el("b", "", formatOpenTargetShort(fallbackTarget, state.browsers)),
+            ` · ${formatOpenTargetShort(defaultTarget, state.browsers)} unavailable`,
+          ],
         },
       });
     } else if (state.browsers.length || defaultTarget || resolved.own) {
@@ -2539,43 +2574,41 @@ function render() {
         const catActions = [];
         const groups = groupTabsByResolvedTarget(openableTabs, workspaceById, {
           maxUrls: MAX_OPEN_TABS,
+          browsers: state.browsers,
+          browsersLoaded: state.browsersLoaded,
         });
         const uniqueCount = groups.reduce((n, g) => n + g.tabs.length, 0);
         const empty = uniqueCount === 0;
+        const openTip = empty ? "No openable pages" : "Open in…";
         catActions.push({
-          id: "open",
-          label: "Open all",
-          tip: empty
-            ? "No openable pages"
-            : `Open all in saved profiles (${uniqueCount})`,
+          id: "choose",
+          label: "Open in…",
+          tip: openTip,
           glyph: iconSvg("openExternal"),
+          primary: true,
+          hasDropdown: true,
           disabled: empty,
-          action: () => openUrlsInBrowser(name, openableTabs),
-          caret: state.browsers.length
-            ? {
-              tip: "Open all once in another profile",
-              disabled: empty,
-              action: () =>
-                openContextMenu(
-                  menuBtn,
-                  buildOpenInMenuItems([], null, {
-                    heading: `Open ${uniqueCount} ${
-                      uniqueCount === 1 ? "page" : "pages"
-                    } once in`,
-                    onPick: (pickedTarget) =>
-                      openUrlsInBrowser(name, openableTabs, {
-                        presetTarget: pickedTarget,
-                        forceDialog: true,
-                      }),
-                    onBack: () =>
-                      openContextMenu(menuBtn, buildCatMenu(menuBtn), {
-                        focusSel: '[data-act="choose"]',
-                      }),
+          action: () =>
+            openContextMenu(
+              menuBtn,
+              buildOpenInMenuItems([], null, {
+                heading: "Open in",
+                showWindowToggle: uniqueCount > 1,
+                savedGroupsOption: {
+                  groups,
+                  onSelect: () => openUrlsInBrowser(name, openableTabs),
+                },
+                onPick: (pickedTarget) =>
+                  openUrlsInBrowser(name, openableTabs, {
+                    presetTarget: pickedTarget,
                   }),
-                  { isList: true, focusSel: ".ctx-item" },
-                ),
-            }
-            : null,
+                onBack: () =>
+                  openContextMenu(menuBtn, buildCatMenu(menuBtn), {
+                    focusSel: '[data-act="choose"]',
+                  }),
+              }),
+              { isList: true, focusSel: ".ctx-item" },
+            ),
         });
         if (canFilterCat) {
           catActions.push({
@@ -3000,6 +3033,9 @@ const ICON_PATHS = {
     "M8 11.4v.4",
   ],
   check: ["m3.5 8.5 3 3 6-6.5"],
+  star: [
+    "M8 2.2 9.8 5.9l4.1.6-3 2.9.7 4.1L8 11.5l-3.6 2 .7-4.1-3-2.9 4.1-.6Z",
+  ],
 };
 
 function iconSvg(name) {
@@ -3179,22 +3215,32 @@ function bindContextMenuButton(button, buildItems, options = {}) {
 function makeContextAction(item, extraClass = "") {
   const btn = el(
     "button",
-    ["ctx-act", extraClass, item.danger ? "danger" : ""].filter(Boolean).join(
-      " ",
-    ),
+    [
+      "ctx-act",
+      extraClass,
+      item.primary ? "primary" : "",
+      item.hasDropdown ? "has-dropdown" : "",
+      item.danger ? "danger" : "",
+    ].filter(Boolean).join(" "),
   );
   btn.type = "button";
   btn.setAttribute("role", "menuitem");
   if (item.id) btn.dataset.act = item.id;
   btn.disabled = Boolean(item.disabled);
   btn.setAttribute("aria-label", item.tip || item.label);
+  if (item.hasDropdown) btn.setAttribute("aria-haspopup", "menu");
   if (!item.disabled) btn.dataset.tip = item.tip || item.label;
   if (item.glyph instanceof Node) btn.append(item.glyph.cloneNode(true));
   else if (item.glyph) btn.append(el("span", "", item.glyph));
-  btn.append(el("span", "", item.label));
+  btn.append(el("span", "ctx-act-label", item.label));
+  if (item.hasDropdown) {
+    const chev = iconSvg("caret");
+    chev.classList.add("ctx-act-caret");
+    btn.append(chev);
+  }
   btn.addEventListener("click", (event) => {
     event.stopPropagation();
-    closeContextMenus();
+    if (!item.hasDropdown) closeContextMenus();
     item.action();
   });
   return btn;
@@ -3299,6 +3345,22 @@ function openContextMenu(
       scroll.append(head);
       continue;
     }
+    if (item.windowToggle) {
+      const wrap = el("label", "ctx-toggle");
+      const input = el("input");
+      input.type = "checkbox";
+      input.checked = state.openInNewWindow;
+      input.addEventListener("change", () => {
+        saveOpenNewWindowPref(input.checked);
+      });
+      wrap.addEventListener("click", (event) => event.stopPropagation());
+      const labelText = globalThis.chrome?.runtime?.sendMessage
+        ? "Group tabs in a new window"
+        : "Open in a new window";
+      wrap.append(input, el("span", "", labelText));
+      scroll.append(wrap);
+      continue;
+    }
     if (item.subWarn) {
       const warn = el("div", "ctx-sub-warn");
       warn.append(iconSvg("warn"), el("span", "", item.subWarn));
@@ -3308,25 +3370,7 @@ function openContextMenu(
     if (item.actions) {
       const row = el("div", "ctx-actions");
       for (const action of item.actions) {
-        if (!action.caret) {
-          row.append(makeContextAction(action));
-          continue;
-        }
-        const split = el("div", "ctx-split");
-        const caret = el("button", "ctx-act ctx-caret");
-        caret.type = "button";
-        caret.setAttribute("role", "menuitem");
-        caret.dataset.act = "choose";
-        caret.disabled = Boolean(action.caret.disabled);
-        caret.setAttribute("aria-label", action.caret.tip);
-        if (!action.caret.disabled) caret.dataset.tip = action.caret.tip;
-        caret.append(iconSvg("caret"));
-        caret.addEventListener("click", (event) => {
-          event.stopPropagation();
-          action.caret.action();
-        });
-        split.append(makeContextAction(action, "ctx-open"), caret);
-        row.append(split);
+        row.append(makeContextAction(action));
       }
       scroll.append(row);
       continue;
@@ -3438,27 +3482,21 @@ function buildStatusMenuItems() {
   const items = [];
   if (openable.length) {
     items.push({
-      label: `Open all displayed (${openable.length})`,
+      label: "Open all",
       glyph: iconSvg("openExternal"),
       action: () => openDisplayedPages({ pinnedOnly: false }),
     });
   }
   if (pinned.length && pinned.length < openable.length) {
     items.push({
-      label: `Open pinned displayed (${pinned.length})`,
-      glyph: "★",
+      label: "Open pinned",
+      glyph: iconSvg("star"),
       action: () => openDisplayedPages({ pinnedOnly: true }),
     });
   }
   if (state.visibleTabs.length) {
-    const ws = currentWorkspace();
-    const exportLabel = hasSearchFilters()
-      ? `Export filtered JSON (${state.visibleTabs.length})`
-      : ws
-      ? `Export “${ws.name}” JSON (${state.visibleTabs.length})`
-      : `Export all JSON (${state.visibleTabs.length})`;
     items.push({
-      label: exportLabel,
+      label: "Export JSON",
       glyph: iconSvg("export"),
       action: () => exportDisplayedJson(),
     });
@@ -3506,71 +3544,54 @@ function renderStatusActions() {
   const items = buildStatusMenuItems();
   const nodes = [];
   if (openable.length) {
-    const uniqueCount = groupTabsByResolvedTarget(openable, workspaceById, {
+    const groups = groupTabsByResolvedTarget(openable, workspaceById, {
       maxUrls: MAX_OPEN_TABS,
-    }).reduce((n, g) => n + g.tabs.length, 0);
-    if (state.browsers.length) {
-      const split = el("span", "status-split-btn");
-      const openBtn = el("button", "status-split-open");
-      openBtn.type = "button";
-      openBtn.dataset.tip = `Open all displayed in saved profiles (${uniqueCount})`;
-      openBtn.setAttribute(
-        "aria-label",
-        `Open all displayed in saved profiles (${uniqueCount})`,
+      browsers: state.browsers,
+      browsersLoaded: state.browsersLoaded,
+    });
+    const uniqueCount = groups.reduce((n, g) => n + g.tabs.length, 0);
+    const openBtn = el("button", "status-open-btn");
+    openBtn.type = "button";
+    openBtn.dataset.tip = "Open in…";
+    openBtn.setAttribute("aria-label", "Open in…");
+    openBtn.setAttribute("aria-haspopup", "menu");
+    openBtn.setAttribute("aria-expanded", "false");
+    const caretSvg = iconSvg("caret");
+    caretSvg.classList.add("status-open-caret");
+    openBtn.append(iconSvg("openExternal"), caretSvg);
+    openBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      if (!$("ctx-menu").hidden && ctxAnchor === openBtn) {
+        closeContextMenus({ returnFocus: true });
+        return;
+      }
+      const ws = currentWorkspace();
+      const title = hasSearchFilters()
+        ? "displayed results"
+        : ws
+        ? ws.name
+        : "All libraries";
+      openContextMenu(
+        openBtn,
+        buildOpenInMenuItems([], null, {
+          heading: "Open in",
+          showWindowToggle: uniqueCount > 1,
+          savedGroupsOption: {
+            groups,
+            onSelect: () => openDisplayedPages({ pinnedOnly: false }),
+          },
+          onPick: (pickedTarget) =>
+            openUrlsInBrowser(title, openable, {
+              presetTarget: pickedTarget,
+            }),
+        }),
+        { isList: true, focusSel: ".ctx-item" },
       );
-      openBtn.append(iconSvg("openExternal"), el("span", "", "Open all"));
-      openBtn.addEventListener("click", (event) => {
-        event.stopPropagation();
-        openDisplayedPages({ pinnedOnly: false });
-      });
-      const caret = el("button", "status-split-caret");
-      caret.type = "button";
-      caret.dataset.tip = "Open all once in another profile";
-      caret.setAttribute("aria-label", "Open all once in another profile");
-      caret.setAttribute("aria-haspopup", "menu");
-      caret.setAttribute("aria-expanded", "false");
-      caret.append(iconSvg("caret"));
-      caret.addEventListener("click", (event) => {
-        event.stopPropagation();
-        if (!$("ctx-menu").hidden && ctxAnchor === caret) {
-          closeContextMenus({ returnFocus: true });
-          return;
-        }
-        const ws = currentWorkspace();
-        const title = hasSearchFilters()
-          ? "displayed results"
-          : ws
-          ? ws.name
-          : "All libraries";
-        openContextMenu(
-          caret,
-          buildOpenInMenuItems([], null, {
-            heading: `Open ${uniqueCount} ${
-              uniqueCount === 1 ? "page" : "pages"
-            } once in`,
-            onPick: (pickedTarget) =>
-              openUrlsInBrowser(title, openable, {
-                presetTarget: pickedTarget,
-                forceDialog: true,
-              }),
-          }),
-          { isList: true, focusSel: ".ctx-item" },
-        );
-      });
-      split.append(openBtn, caret);
-      nodes.push(split);
-    } else {
-      nodes.push(
-        makeIconAction(
-          `Open all displayed (${uniqueCount})`,
-          iconSvg("openExternal"),
-          () => openDisplayedPages({ pinnedOnly: false }),
-        ),
-      );
-    }
+    });
+    nodes.push(openBtn);
   }
   const remaining = items.filter((item) =>
-    item !== "sep" && !item.label.startsWith("Open all displayed")
+    item !== "sep" && item.label !== "Open all"
   );
   for (const item of remaining) {
     nodes.push(makeIconAction(item.label, item.glyph, item.action));
@@ -3753,6 +3774,28 @@ $("q").addEventListener("input", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !event.isComposing) {
+    const openDialogs = [...document.querySelectorAll("dialog[open]")];
+    if (openDialogs.length) {
+      const top = openDialogs[openDialogs.length - 1];
+      if (top.id === "editor" && editorCombo.open) {
+        event.preventDefault();
+        event.stopPropagation();
+        closeEditorCategoryPopover(true);
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      top.close();
+      return;
+    }
+    if (!$("ctx-menu").hidden) {
+      event.preventDefault();
+      if (ctxBackAction) ctxBackAction();
+      else closeContextMenus({ returnFocus: !ctxHover });
+      return;
+    }
+  }
   const isCmdGreater = (event.metaKey || event.ctrlKey) &&
     !event.altKey &&
     (event.key === ">" || (event.shiftKey && event.code === "Period"));
@@ -4827,9 +4870,6 @@ function openEditor(tab = null, prefill = null, { focusOpensIn = false } = {}) {
   const catOwn = getCategoryOpenSetting(workspaceById(targetWsId), initialCat);
   $("page-open-target-wrap").hidden = !state.browsers.length &&
     pageSetting === null && !wsTarget && catOwn === null;
-  $("page-manage-profiles").hidden = !state.browsers.some((b) =>
-    b.id !== "safari"
-  );
   renderBrowserPermissionNote($("page-open-target-note"));
   $("page-remove-btn").hidden = !tab;
   $("editor-error").textContent = "";
@@ -4850,9 +4890,6 @@ $("page-workspace").addEventListener("change", () => {
 $("page-open-target").addEventListener("change", () => {
   $("editor-error").textContent = "";
   updateEditorOpenTargetState();
-});
-$("page-manage-profiles").addEventListener("click", () => {
-  openBrowserProfilesDialog();
 });
 $("page-category").addEventListener("focus", () => {
   $("page-category").select();
@@ -5253,9 +5290,6 @@ function openEditCategoryDialog(
   });
   $("cat-open-target-wrap").hidden = !state.browsers.length &&
     currentCatSetting === null && !normalizeOpenTarget(ws?.openTarget);
-  $("cat-manage-profiles").hidden = !state.browsers.some((b) =>
-    b.id !== "safari"
-  );
   renderBrowserPermissionNote($("cat-open-target-note"));
   $("rename-error").textContent = "";
   updateRenameDialogState();
@@ -5274,9 +5308,6 @@ $("category-workspace").addEventListener("change", () => {
 });
 $("category-new-ws-name").addEventListener("input", updateRenameDialogState);
 $("cat-open-target").addEventListener("change", updateRenameDialogState);
-$("cat-manage-profiles").addEventListener("click", () => {
-  openBrowserProfilesDialog();
-});
 
 handleForm("rename-form", "rename-dialog", "rename-error", async () => {
   const from = state.renamingCategory || currentCategory();
@@ -6084,6 +6115,8 @@ function buildOpenInMenuItems(
     onBack = null,
     onPick = null,
     showSaved = false,
+    showWindowToggle = false,
+    savedGroupsOption = null,
   } = {},
 ) {
   const normDefault = normalizeOpenTarget(defaultTarget);
@@ -6105,6 +6138,9 @@ function buildOpenInMenuItems(
     }
   };
   const items = [{ subHead: heading, onBack }];
+  if (showWindowToggle) {
+    items.push({ windowToggle: true });
+  }
   if (
     showSaved &&
     normDefault &&
@@ -6115,6 +6151,24 @@ function buildOpenInMenuItems(
         formatOpenTargetShort(normDefault, state.browsers)
       }” isn't available.`,
     });
+  }
+  if (savedGroupsOption?.groups?.length) {
+    const { groups, onSelect } = savedGroupsOption;
+    const summary = groups.length === 1
+      ? formatOpenTargetShort(groups[0].target, state.browsers)
+      : groups.map((g) =>
+        `${g.tabs.length} ${formatOpenTargetShort(g.target, state.browsers)}`
+      ).join(" · ");
+    items.push({
+      label: "Saved profiles",
+      detail: summary,
+      dot: groups.length === 1 ? groups[0].target : undefined,
+      glyph: groups.length > 1 ? iconSvg("layers") : undefined,
+      active: true,
+      savedBadge: true,
+      action: () => onSelect(),
+    });
+    items.push("sep");
   }
   const sysSaved = showSaved && !normDefault;
   items.push({
@@ -6169,15 +6223,6 @@ function buildOpenInMenuItems(
       }
     }
   }
-  items.push({
-    footer: {
-      text: "Saved setting stays the same.",
-      linkLabel: state.browsers.some((b) => b.id !== "safari")
-        ? "Manage profiles…"
-        : "",
-      action: () => openBrowserProfilesDialog(),
-    },
-  });
   return items;
 }
 
@@ -6371,34 +6416,6 @@ function syncOpenTargetDialogsAfterRefresh() {
     populateOpenSettingSelect($("cat-open-target"), selected);
     renderBrowserPermissionNote($("cat-open-target-note"));
     updateRenameDialogState();
-  }
-  if ($("open-set-dialog").open && pendingOpenSet) {
-    const prevVal = $("open-set-target").value;
-    populateOpenTargetSelect($("open-set-target"), decodeOpenTarget(prevVal), {
-      defaultValue: SYSTEM_TARGET_VALUE,
-      extraLeadingOption: {
-        value: "saved",
-        label: "Each page’s saved profile",
-      },
-    });
-    if (prevVal === "saved" || prevVal === SYSTEM_TARGET_VALUE) {
-      $("open-set-target").value = prevVal;
-    }
-    renderBrowserPermissionNote($("open-set-target-note"));
-    renderOpenSetPreview();
-  }
-  if ($("missing-target-dialog").open && pendingMissingTab) {
-    const prevVal = $("missing-target-select").value;
-    populateOpenTargetSelect(
-      $("missing-target-select"),
-      decodeOpenTarget(prevVal),
-      {
-        defaultValue: SYSTEM_TARGET_VALUE,
-        placeholderOption: { value: "", label: "Choose where to open…" },
-      },
-    );
-    $("missing-target-select").value = prevVal;
-    $("missing-target-submit").disabled = !$("missing-target-select").value;
   }
 }
 
@@ -6612,14 +6629,6 @@ handleForm("browser-profiles-form", "browser-profiles-dialog", "bp-error", async
   toast(profiles.length ? "Browser profiles saved" : "Manual browser profiles cleared");
 });
 
-$("ws-manage-profiles").addEventListener("click", () => {
-  openBrowserProfilesDialog();
-});
-
-$("open-set-manage-profiles").addEventListener("click", () => {
-  openBrowserProfilesDialog();
-});
-
 async function loadBrowsers() {
   try {
     const result = await apiRequest("/api/browsers", {
@@ -6669,76 +6678,15 @@ async function openUrlsViaServer(
   return { opened: count, newWindow: openedInNewWindow };
 }
 
-let pendingMissingTab = null;
-
-function openMissingTargetDialog(tab, missingTarget) {
-  pendingMissingTab = tab;
-  const missingName = formatOpenTargetShort(missingTarget, state.browsers);
-  $("missing-target-title").textContent = `${missingName} isn’t available`;
-  $("missing-target-desc").textContent =
-    `“${tab.title || tab.url}” is saved to open in ${missingName}, which TabLibrary can’t find. It won’t open anywhere else unless you choose.`;
-  populateOpenTargetSelect($("missing-target-select"), null, {
-    defaultValue: SYSTEM_TARGET_VALUE,
-    placeholderOption: { value: "", label: "Choose where to open…" },
-  });
-  $("missing-target-select").value = "";
-  $("missing-target-submit").disabled = true;
-  $("missing-target-error").textContent = "";
-  showDialog("missing-target-dialog");
-  $("missing-target-select").focus();
-}
-
-$("missing-target-select").addEventListener("change", () => {
-  $("missing-target-submit").disabled = !$("missing-target-select").value;
-});
-
-$("missing-target-edit-btn").addEventListener("click", () => {
-  const tab = pendingMissingTab;
-  if ($("missing-target-dialog").open) $("missing-target-dialog").close();
-  if (tab) openEditor(tab, null, { focusOpensIn: true });
-});
-
-handleForm(
-  "missing-target-form",
-  "missing-target-dialog",
-  "missing-target-error",
-  async () => {
-    const tab = pendingMissingTab;
-    const rawVal = $("missing-target-select").value;
-    if (!tab || !rawVal) {
-      throw new Error("Choose where to open this page.");
-    }
-    const chosenTarget = rawVal === SYSTEM_TARGET_VALUE
-      ? null
-      : decodeOpenTarget(rawVal);
-    if (!chosenTarget) {
-      await openUrlsViaServer([tab.url], {
-        newWindow: false,
-        target: null,
-        targetLabel: "System default (one time)",
-      });
-      return;
-    }
-    await openUrlsViaServer([tab.url], {
-      newWindow: false,
-      target: chosenTarget,
-      targetLabel: `${formatOpenTarget(chosenTarget, state.browsers)} (one time)`,
-    });
-  },
-);
-
 function openSingleTab(tab, explicitTarget = undefined) {
   const target = explicitTarget !== undefined
     ? normalizeOpenTarget(explicitTarget)
-    : resolvePageOpenTarget(tab, workspaceById(tab.workspaceId)).target;
-  if (
-    explicitTarget === undefined &&
-    target &&
-    !isOpenTargetAvailable(target, state.browsers, state.browsersLoaded)
-  ) {
-    openMissingTargetDialog(tab, target);
-    return;
-  }
+    : resolveEffectiveOpenTarget(
+      tab,
+      workspaceById(tab.workspaceId),
+      state.browsers,
+      state.browsersLoaded,
+    );
   if (!target) {
     globalThis.open(tab.url, "_blank", "noopener,noreferrer");
     return;
@@ -6757,8 +6705,6 @@ function savedExtensionId() {
     return DEFAULT_EXTENSION_ID;
   }
 }
-
-let pendingOpenSet = null;
 
 async function dispatchOpenSet({ title, urls, newWindow, group }) {
   const id = savedExtensionId();
@@ -6782,273 +6728,34 @@ async function dispatchOpenSet({ title, urls, newWindow, group }) {
   }
 }
 
-function activeOpenSetGroups() {
-  if (!pendingOpenSet) return [];
-  const mode = $("open-set-target").value || "saved";
-  if (mode === "saved") return pendingOpenSet.savedGroups;
-  const target = mode === SYSTEM_TARGET_VALUE ? null : decodeOpenTarget(mode);
-  return [{
-    key: targetKey(target),
-    target,
-    tabs: pendingOpenSet.tabs,
-  }];
-}
-
-function resolvedOpenSetGroups() {
-  const rawGroups = activeOpenSetGroups();
-  const merged = new Map();
-  for (const group of rawGroups) {
-    const avail = isOpenTargetAvailable(
-      group.target,
-      state.browsers,
-      state.browsersLoaded,
-    );
-    let destTarget = group.target;
-    let destKey = group.key;
-    if (!avail) {
-      const fixVal = pendingOpenSet?.fixes?.get(group.key);
-      if (!fixVal) return null;
-      destTarget = fixVal === SYSTEM_TARGET_VALUE
-        ? null
-        : decodeOpenTarget(fixVal);
-      destKey = targetKey(destTarget);
-    }
-    let entry = merged.get(destKey);
-    if (!entry) {
-      entry = { key: destKey, target: destTarget, tabs: [] };
-      merged.set(destKey, entry);
-    }
-    entry.tabs.push(...group.tabs);
-  }
-  return [...merged.values()];
-}
-
-function syncOpenSetControls() {
-  if (!pendingOpenSet) return;
-  const groups = activeOpenSetGroups();
-  const resolved = resolvedOpenSetGroups();
-  const unresolved = resolved === null;
-  const effectiveGroups = resolved || groups;
-  const totalPages = pendingOpenSet.tabs.length;
-
-  const submitBtn = $("open-set-submit");
-  if (submitBtn) {
-    submitBtn.disabled = unresolved;
-    submitBtn.textContent = `Open ${totalPages} ${
-      totalPages === 1 ? "page" : "pages"
-    }`;
-  }
-
-  const allEdgeWorkspaces = effectiveGroups.length > 0 &&
-    effectiveGroups.every((g) => Boolean(g.target?.workspaceId));
-  const anyCustomTarget = effectiveGroups.some((g) => Boolean(g.target));
-  const hasChromeRuntime = Boolean(globalThis.chrome?.runtime?.sendMessage);
-  const groupWrap = $("open-set-group").closest("label");
-  groupWrap.hidden = allEdgeWorkspaces;
-
-  if (effectiveGroups.length > 1) {
-    $("open-set-group-label").textContent =
-      `Group tabs in a new window for each profile (${effectiveGroups.length} windows)`;
-  } else {
-    $("open-set-group-label").textContent = !anyCustomTarget && hasChromeRuntime
-      ? "Group tabs in a new window"
-      : "Open in a new window";
-  }
-
-  $("open-set-note").hidden = anyCustomTarget || hasChromeRuntime;
-  if (!anyCustomTarget && !hasChromeRuntime) {
-    $("open-set-note").textContent =
-      "Native Chrome tab groups require opening TabLibrary in Chrome with the extension connected.";
-  }
-}
-
-function renderOpenSetPreview() {
-  if (!pendingOpenSet) return;
-  const mode = $("open-set-target").value || "saved";
-  const groups = activeOpenSetGroups();
-  const help = $("open-set-target-help");
-  if (help) {
-    if (mode === "saved") {
-      help.textContent =
-        "Pages open where they are saved to open. Choose a profile to send them all to one place this time.";
-    } else {
-      const target = mode === SYSTEM_TARGET_VALUE ? null : decodeOpenTarget(mode);
-      help.textContent = `All pages open in ${
-        formatOpenTarget(target, state.browsers)
-      } this time. Saved settings don’t change.`;
-    }
-  }
-
-  const preview = $("open-set-groups");
-  const showGroups = state.browsers.length > 0 ||
-    groups.some((g) => Boolean(g.target));
-  preview.hidden = !showGroups;
-  if (!showGroups) {
-    preview.replaceChildren();
-    syncOpenSetControls();
-    return;
-  }
-
-  const cards = groups.map((group) => {
-    const avail = isOpenTargetAvailable(
-      group.target,
-      state.browsers,
-      state.browsersLoaded,
-    );
-    const box = el("div", avail ? "open-group" : "open-group warn");
-    const heading = el("h4");
-    heading.append(
-      avail ? makeProfileDot(group.target) : iconSvg("warn"),
-      el(
-        "span",
-        "",
-        formatOpenTarget(group.target, state.browsers) +
-          (avail ? "" : " (not found)"),
-      ),
-      el("span", "open-group-count", String(group.tabs.length)),
-    );
-    const list = el("ul");
-    const shown = group.tabs.slice(0, 6);
-    for (const tab of shown) {
-      list.append(el("li", "", tab.title || tab.url));
-    }
-    if (group.tabs.length > shown.length) {
-      list.append(
-        el("li", "", `and ${group.tabs.length - shown.length} more…`),
-      );
-    }
-    box.append(heading, list);
-
-    if (!avail) {
-      const missingName = formatOpenTargetShort(group.target, state.browsers);
-      box.append(
-        el(
-          "p",
-          "field-note",
-          `${missingName} isn’t available. Choose where to open ${
-            group.tabs.length === 1 ? "this page" : "these pages"
-          } this time.`,
-        ),
-      );
-      const fixSelect = el("select");
-      fixSelect.setAttribute(
-        "aria-label",
-        `Where to open pages saved to ${missingName}`,
-      );
-      populateOpenTargetSelect(fixSelect, null, {
-        defaultValue: SYSTEM_TARGET_VALUE,
-        placeholderOption: {
-          value: "",
-          label: group.tabs.length === 1
-            ? "Choose where to open it…"
-            : "Choose where to open these…",
-        },
-      });
-      fixSelect.value = pendingOpenSet.fixes.get(group.key) || "";
-      fixSelect.addEventListener("change", () => {
-        if (fixSelect.value) pendingOpenSet.fixes.set(group.key, fixSelect.value);
-        else pendingOpenSet.fixes.delete(group.key);
-        syncOpenSetControls();
-      });
-      box.append(fixSelect);
-    }
-    return box;
-  });
-  preview.replaceChildren(...cards);
-  syncOpenSetControls();
-}
-
-$("open-set-target").addEventListener("change", renderOpenSetPreview);
-
-function openUrlsInBrowser(
+async function executeOpenGroups({
   title,
-  tabs,
-  { forceDialog = false, presetTarget = undefined } = {},
-) {
-  const openableTabs = tabs.filter((t) => host(t.url).openable);
-  const allUniqueCount = new Set(openableTabs.map((t) => t.url)).size;
-  if (!allUniqueCount) {
-    toast("No HTTP(S) pages to open");
-    return;
-  }
-  const savedGroups = groupTabsByResolvedTarget(openableTabs, workspaceById, {
-    maxUrls: MAX_OPEN_TABS,
-  });
-  const cappedTabs = savedGroups.flatMap((g) => g.tabs);
-  if (cappedTabs.length === 1 && !forceDialog && presetTarget === undefined) {
-    openSingleTab(cappedTabs[0]);
-    return;
-  }
-
-  pendingOpenSet = {
-    title,
-    tabs: cappedTabs,
-    savedGroups,
-    fixes: new Map(),
-  };
-  $("open-set-title").textContent = cappedTabs.length === 1
-    ? "Open 1 page"
-    : `Open ${cappedTabs.length} pages`;
-  $("open-set-desc").textContent = cappedTabs.length === 1
-    ? title
-    : allUniqueCount > MAX_OPEN_TABS
-    ? `Opening the first ${MAX_OPEN_TABS} of ${allUniqueCount} HTTP(S) pages from “${title}”.`
-    : `From “${title}”.`;
-
-  const hasTargets = state.browsers.length > 0 ||
-    savedGroups.some((g) => Boolean(g.target)) ||
-    Boolean(presetTarget);
-  populateOpenTargetSelect($("open-set-target"), presetTarget || null, {
-    defaultValue: SYSTEM_TARGET_VALUE,
-    extraLeadingOption: {
-      value: "saved",
-      label: "Each page’s saved profile",
-    },
-  });
-  if (presetTarget === undefined) {
-    $("open-set-target").value = "saved";
-  } else if (presetTarget === null) {
-    $("open-set-target").value = SYSTEM_TARGET_VALUE;
-  }
-  $("open-set-target-wrap").hidden = !hasTargets;
-  $("open-set-manage-profiles").hidden = !state.browsers.some((b) =>
-    b.id !== "safari"
-  );
-  renderBrowserPermissionNote($("open-set-target-note"));
-  $("open-set-group").checked = cappedTabs.length > 1;
-  $("open-set-error").textContent = "";
-  renderOpenSetPreview();
-  showDialog("open-set-dialog");
-  const missingSelect = $("open-set-groups").querySelector("select");
-  if (missingSelect) missingSelect.focus();
-}
-
-handleForm("open-set-form", "open-set-dialog", "open-set-error", async () => {
-  if (!pendingOpenSet) return;
-  const groups = resolvedOpenSetGroups();
-  if (!groups) {
-    throw new Error("Choose where to open pages with unavailable profiles.");
-  }
-  const wantGrouped = $("open-set-group").checked;
-  const isOneTimeOverride = $("open-set-target").value !== "saved";
-
+  groups,
+  wantGrouped = true,
+  isOneTimeOverride = false,
+  totalBeforeCap = 0,
+}) {
+  const capSuffix = totalBeforeCap > MAX_OPEN_TABS
+    ? ` (first ${MAX_OPEN_TABS} of ${totalBeforeCap})`
+    : "";
   if (groups.length === 1) {
     const only = groups[0];
     const urls = only.tabs.map((t) => t.url);
-    const grouped = wantGrouped && !only.target?.workspaceId;
+    const grouped = wantGrouped && urls.length > 1 && !only.target?.workspaceId;
     if (only.target) {
       await openUrlsViaServer(urls, {
         newWindow: grouped,
         target: only.target,
         targetLabel: formatOpenTarget(only.target, state.browsers) +
-          (isOneTimeOverride ? " (one time)" : ""),
+          (isOneTimeOverride ? " (one time)" : "") +
+          capSuffix,
       });
       return;
     }
     if (globalThis.chrome?.runtime?.sendMessage) {
       try {
         await dispatchOpenSet({
-          title: pendingOpenSet.title,
+          title,
           urls,
           newWindow: grouped,
           group: grouped,
@@ -7062,7 +6769,7 @@ handleForm("open-set-form", "open-set-dialog", "open-set-error", async () => {
         });
         if (grouped) {
           toast(
-            `Opened ${result.opened} pages${
+            `Opened ${result.opened} pages${capSuffix}${
               result.newWindow ? " in a new window" : ""
             } (connect Chrome extension to group tabs)`,
             { label: "Connect…", onClick: () => openConnection() },
@@ -7073,7 +6780,8 @@ handleForm("open-set-form", "open-set-dialog", "open-set-error", async () => {
     }
     await openUrlsViaServer(urls, {
       newWindow: grouped,
-      targetLabel: isOneTimeOverride ? "System default (one time)" : "",
+      targetLabel: (isOneTimeOverride ? "System default (one time)" : "") +
+        capSuffix,
     });
     return;
   }
@@ -7082,12 +6790,12 @@ handleForm("open-set-form", "open-set-dialog", "open-set-error", async () => {
   let totalOpened = 0;
   for (const group of groups) {
     const urls = group.tabs.map((t) => t.url);
-    const grouped = wantGrouped && !group.target?.workspaceId;
+    const grouped = wantGrouped && urls.length > 1 && !group.target?.workspaceId;
     if (!group.target && globalThis.chrome?.runtime?.sendMessage) {
       try {
         await sendExtensionMessage(savedExtensionId(), {
           type: "TAB_LIBRARY_OPEN_SET",
-          title: pendingOpenSet.title,
+          title,
           urls,
           newWindow: grouped,
           group: grouped,
@@ -7112,9 +6820,63 @@ handleForm("open-set-form", "open-set-dialog", "open-set-error", async () => {
   toast(
     `Opened ${totalOpened} ${
       totalOpened === 1 ? "page" : "pages"
-    }: ${summaryParts.join(", ")}`,
+    }${capSuffix}: ${summaryParts.join(", ")}`,
   );
-});
+}
+
+function openUrlsInBrowser(
+  title,
+  tabs,
+  { presetTarget = undefined } = {},
+) {
+  const openableTabs = tabs.filter((t) => host(t.url).openable);
+  const allUniqueCount = new Set(openableTabs.map((t) => t.url)).size;
+  if (!allUniqueCount) {
+    toast("No HTTP(S) pages to open");
+    return;
+  }
+  const savedGroups = groupTabsByResolvedTarget(openableTabs, workspaceById, {
+    maxUrls: MAX_OPEN_TABS,
+    browsers: state.browsers,
+    browsersLoaded: state.browsersLoaded,
+  });
+  const cappedTabs = savedGroups.flatMap((g) => g.tabs);
+
+  if (presetTarget !== undefined) {
+    const normalizedPreset = normalizeOpenTarget(presetTarget);
+    executeOpenGroups({
+      title,
+      groups: [{
+        key: targetKey(normalizedPreset),
+        target: normalizedPreset,
+        tabs: cappedTabs,
+      }],
+      wantGrouped: state.openInNewWindow && cappedTabs.length > 1,
+      isOneTimeOverride: true,
+      totalBeforeCap: allUniqueCount,
+    }).catch((error) => {
+      console.error(error);
+      toast(error.message || "Could not open pages in browser");
+    });
+    return;
+  }
+
+  if (cappedTabs.length === 1) {
+    openSingleTab(cappedTabs[0]);
+    return;
+  }
+
+  executeOpenGroups({
+    title,
+    groups: savedGroups,
+    wantGrouped: state.openInNewWindow,
+    isOneTimeOverride: false,
+    totalBeforeCap: allUniqueCount,
+  }).catch((error) => {
+    console.error(error);
+    toast(error.message || "Could not open pages in browser");
+  });
+}
 
 function openDisplayedPages({ pinnedOnly = false } = {}) {
   const source = state.visibleTabs.length ? state.visibleTabs : state.tabs;
@@ -7270,9 +7032,6 @@ function openWorkspaceDialog(ws = null, { focusOpensIn = false } = {}) {
   populateOpenTargetSelect($("ws-open-target"), currentOpenTarget);
   $("ws-open-target-wrap").hidden = !state.browsers.length &&
     !currentOpenTarget;
-  $("ws-manage-profiles").hidden = !state.browsers.some((b) =>
-    b.id !== "safari"
-  );
   renderBrowserPermissionNote($("ws-open-target-note"));
   updateWorkspaceOpenHelp();
   $("workspace-error").textContent = "";
