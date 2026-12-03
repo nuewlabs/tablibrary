@@ -36,6 +36,30 @@ import {
   groupByHost,
   PAGE_KINDS,
 } from "./page-signals.js";
+import {
+  decodeOpenSetting,
+  decodeOpenTarget,
+  encodeOpenSetting,
+  encodeOpenTarget,
+  formatOpenTarget,
+  formatOpenTargetShort,
+  getCategoryOpenSetting,
+  groupTabsByResolvedTarget,
+  INHERIT_TARGET_VALUE,
+  isOpenTargetAvailable,
+  mergeWorkspaceCategoryOpenTargets,
+  normalizeOpenSetting,
+  normalizeOpenTarget,
+  openTargetColor,
+  resolveCategoryOpenTarget,
+  resolveLibraryOpenTarget,
+  resolvePageOpenTarget,
+  sameOpenTarget,
+  setCategoryOpenSetting,
+  SYSTEM_TARGET_VALUE,
+  targetKey,
+  transferCategoryOpenTarget,
+} from "./open-targets.js";
 
 const $ = (id) => document.getElementById(id);
 const PREVIEW_ROWS = 5;
@@ -62,6 +86,7 @@ const state = {
   wsColor: null,
   mergeWsColor: null,
   browsers: [],
+  browsersLoaded: false,
   configuredProfiles: {},
   configPath: "",
   serviceExecutable: "",
@@ -1711,6 +1736,25 @@ function renderSearchChips() {
   }
   libContainer.replaceChildren(...libNodes);
 
+  const libDefaultSlot = $("lib-default-badge");
+  if (libDefaultSlot) {
+    const singleWs = singleEffectiveWorkspace();
+    const libResolved = singleWs ? resolveLibraryOpenTarget(singleWs) : null;
+    if (singleWs && (state.browsers.length || libResolved?.target)) {
+      libDefaultSlot.replaceChildren(
+        makeProfileBadge({
+          target: libResolved.target,
+          prefix: "Default:",
+          onClick: () => openWorkspaceDialog(singleWs, { focusOpensIn: true }),
+        }),
+      );
+      libDefaultSlot.hidden = false;
+    } else {
+      libDefaultSlot.replaceChildren();
+      libDefaultSlot.hidden = true;
+    }
+  }
+
   const field = $("search-field");
   for (const old of field.querySelectorAll(".filter-chip")) old.remove();
   const input = $("q");
@@ -1935,9 +1979,9 @@ function row(
   const title = el(info.openable ? "a" : "button", "title");
   title.append(highlight(shortTitle || fullTitle, words));
   title.title = fullTitle;
-  const defaultTarget = normalizeOpenTarget(
-    workspaceById(tab.workspaceId)?.openTarget,
-  );
+  const ws = workspaceById(tab.workspaceId);
+  const resolved = resolvePageOpenTarget(tab, ws);
+  const defaultTarget = resolved.target;
   if (info.openable) {
     title.href = tab.url;
     title.target = "_blank";
@@ -1949,7 +1993,7 @@ function row(
         !event.shiftKey &&
         !event.altKey &&
         event.button === 0 &&
-        normalizeOpenTarget(workspaceById(tab.workspaceId)?.openTarget)
+        resolvePageOpenTarget(tab, workspaceById(tab.workspaceId)).target
       ) {
         event.preventDefault();
         openSingleTab(tab);
@@ -2013,93 +2057,107 @@ function row(
       meta.append(chip);
     }
   }
-  meta.append(savedAgeLabel(tab.savedAt));
   body.append(titleLine, meta);
   const actions = el("span", "actions");
-  const rowActions = el("span", "row-actions");
-  const rowItems = [
-    ...(info.openable
-      ? [
-        {
-          label: defaultTarget
-            ? `Open in ${formatOpenTarget(defaultTarget)}`
-            : "Open in browser",
-          glyph: "↗",
-          action: () => openSingleTab(tab),
-        },
-        ...(state.browsers.length
-          ? [{
-            label: "Open in…",
-            menuLabel: "Open in…",
-            glyph: iconSvg("openExternal"),
-            action: (anchorBtn) => {
-              if (!anchorBtn) {
-                openUrlsInBrowser(tab.title || tab.url, [tab], {
-                  forceDialog: true,
-                });
-                return;
-              }
-              openContextMenu(
-                anchorBtn,
-                buildOpenInMenuItems([tab.url], defaultTarget),
-                { align: "right" },
-              );
-            },
-            menuAction: () =>
-              openUrlsInBrowser(tab.title || tab.url, [tab], {
-                forceDialog: true,
-              }),
-          }]
-          : []),
-      ]
-      : []),
-    { label: "Copy URL", glyph: "⧉", action: () => copy(tab.url) },
-    {
-      label: "Edit page",
-      menuLabel: "Edit page…",
-      glyph: "✎",
-      action: () => openEditor(tab),
-    },
-    {
-      label: "Remove page",
-      glyph: "✕",
-      danger: true,
-      sepBefore: true,
-      action: () => openRemove(tab),
-    },
-  ];
-  for (const item of rowItems) {
-    rowActions.append(
-      makeIconAction(item.label, item.glyph, item.action, {
-        danger: Boolean(item.danger),
+  if (resolved.own) {
+    actions.append(
+      makeProfileBadge({
+        target: defaultTarget,
+        onClick: () => openEditor(tab, null, { focusOpensIn: true }),
       }),
     );
   }
+  actions.append(savedAgeLabel(tab.savedAt));
   const menuBtn = el("button", "ctx-btn row-menu-btn", "⋯");
+  const buildPageMenu = () => {
+    const pageActions = [];
+    if (info.openable && state.browsers.length) {
+      pageActions.push({
+        id: "choose",
+        label: "Open in…",
+        tip: "Open once in another profile",
+        glyph: iconSvg("profile"),
+        action: () =>
+          openContextMenu(
+            menuBtn,
+            buildOpenInMenuItems([tab.url], defaultTarget, {
+              heading: "Open once in",
+              showSaved: true,
+              onBack: () => openContextMenu(menuBtn, buildPageMenu(), { focusSel: '[data-act="choose"]' }),
+            }),
+            { isList: true, focusSel: ".ctx-item" },
+          ),
+      });
+    }
+    pageActions.push(
+      {
+        id: "copy",
+        label: "Copy",
+        tip: "Copy URL",
+        glyph: iconSvg("copy"),
+        action: () => copy(tab.url),
+      },
+      {
+        id: "edit",
+        label: "Edit",
+        tip: "Edit page",
+        glyph: iconSvg("edit"),
+        action: () => openEditor(tab),
+      },
+      {
+        id: "remove",
+        label: "Remove",
+        tip: "Remove page",
+        glyph: iconSvg("trash"),
+        danger: true,
+        action: () => openRemove(tab),
+      },
+    );
+    const items = [{ actions: pageActions }];
+    if (!info.openable) {
+      items.push({ dest: { text: "Clicking the name copies the URL." } });
+    } else if (
+      !isOpenTargetAvailable(defaultTarget, state.browsers, state.browsersLoaded)
+    ) {
+      items.push({
+        dest: {
+          warn: true,
+          text: `Saved profile ${
+            formatOpenTargetShort(defaultTarget, state.browsers)
+          } isn't available. Clicking the name asks where.`,
+        },
+      });
+    } else if (state.browsers.length || defaultTarget || resolved.own) {
+      const origin = resolved.from === "page"
+        ? "set here"
+        : resolved.from === "category"
+        ? `from “${resolved.sourceName}”`
+        : resolved.sourceName
+        ? `from ${resolved.sourceName} library`
+        : "from library";
+      items.push({
+        dest: {
+          target: defaultTarget,
+          nodes: [
+            "Name opens in ",
+            el("b", "", formatOpenTargetShort(defaultTarget, state.browsers)),
+            ` · ${origin}`,
+          ],
+        },
+      });
+    }
+    return items;
+  };
   menuBtn.type = "button";
-  menuBtn.tabIndex = -1;
-  menuBtn.title = "Page actions";
+  menuBtn.dataset.tip = `Actions for ${tab.title || tab.url || "page"}`;
   menuBtn.setAttribute("aria-haspopup", "menu");
   menuBtn.setAttribute("aria-expanded", "false");
   menuBtn.setAttribute(
     "aria-label",
     `Actions for ${tab.title || tab.url || "page"}`,
   );
-  menuBtn.addEventListener("click", (event) => {
-    event.stopPropagation();
-    const items = [];
-    for (const item of rowItems) {
-      if (item.sepBefore && items.length) items.push("sep");
-      items.push({
-        label: item.menuLabel || item.label,
-        glyph: item.glyph,
-        danger: Boolean(item.danger),
-        action: item.menuAction || item.action,
-      });
-    }
-    openContextMenu(menuBtn, items);
-  });
-  actions.append(rowActions, menuBtn);
+  bindContextMenuButton(menuBtn, buildPageMenu);
+  actions.append(menuBtn);
   li.append(lead, body, actions);
   li.addEventListener("mousemove", () => {
     if (state.selected !== index) select(index, false);
@@ -2326,30 +2384,17 @@ function render() {
     syncUrl({ pushHistory: true });
     $("main").scrollTop = 0;
   };
-  const makeCardActions = (header, menuItems, ariaLabel) => {
+  const makeCardActions = (header, buildItems, ariaLabel, { badgeEl = null } = {}) => {
     const actions = el("div", "card-actions");
-    const hoverItems = menuItems.filter((item) => item !== "sep");
-    if (hoverItems.length) {
-      const hoverAnchor = el("div", "card-hover-anchor");
-      const hoverBar = el("div", "card-hover-actions");
-      for (const item of hoverItems) {
-        hoverBar.append(makeIconAction(item.label, item.glyph, item.action));
-      }
-      hoverAnchor.append(hoverBar);
-      actions.append(hoverAnchor);
-    }
-    if (menuItems.length) {
-      const menuBtn = el("button", "ctx-btn card-menu-btn", "⋯");
+    if (badgeEl) actions.append(badgeEl);
+    const menuBtn = el("button", "ctx-btn card-menu-btn", "⋯");
+    if (buildItems(menuBtn).length) {
       menuBtn.type = "button";
-      menuBtn.tabIndex = -1;
-      menuBtn.title = "Category actions";
+      menuBtn.dataset.tip = ariaLabel;
       menuBtn.setAttribute("aria-haspopup", "menu");
       menuBtn.setAttribute("aria-expanded", "false");
       menuBtn.setAttribute("aria-label", ariaLabel);
-      menuBtn.addEventListener("click", (event) => {
-        event.stopPropagation();
-        openContextMenu(menuBtn, menuItems, { align: "right" });
-      });
+      bindContextMenuButton(menuBtn, () => buildItems(menuBtn));
       actions.append(menuBtn);
     }
     if (actions.childNodes.length) header.append(actions);
@@ -2479,38 +2524,122 @@ function render() {
       );
       const wsIds = [...new Set(entries.map((e) => e.tab.workspaceId))];
       const catWsId = singleWs?.id || (wsIds.length === 1 ? wsIds[0] : null);
-      const catMenuItems = [];
-      if (openableTabs.length) {
-        catMenuItems.push({
-          label: `Open all in browser (${openableTabs.length})`,
-          glyph: "↗",
+      const catWs = catWsId ? workspaceById(catWsId) : null;
+      const catResolved = catWs
+        ? resolveCategoryOpenTarget(catWs, name)
+        : null;
+      const catBadge = catResolved?.own
+        ? makeProfileBadge({
+          target: catResolved.target,
+          onClick: () =>
+            openEditCategoryDialog(name, catWsId, { focusOpensIn: true }),
+        })
+        : null;
+      const buildCatMenu = (menuBtn) => {
+        const catActions = [];
+        const groups = groupTabsByResolvedTarget(openableTabs, workspaceById, {
+          maxUrls: MAX_OPEN_TABS,
+        });
+        const uniqueCount = groups.reduce((n, g) => n + g.tabs.length, 0);
+        const empty = uniqueCount === 0;
+        catActions.push({
+          id: "open",
+          label: "Open all",
+          tip: empty
+            ? "No openable pages"
+            : `Open all in saved profiles (${uniqueCount})`,
+          glyph: iconSvg("openExternal"),
+          disabled: empty,
           action: () => openUrlsInBrowser(name, openableTabs),
+          caret: state.browsers.length
+            ? {
+              tip: "Open all once in another profile",
+              disabled: empty,
+              action: () =>
+                openContextMenu(
+                  menuBtn,
+                  buildOpenInMenuItems([], null, {
+                    heading: `Open ${uniqueCount} ${
+                      uniqueCount === 1 ? "page" : "pages"
+                    } once in`,
+                    onPick: (pickedTarget) =>
+                      openUrlsInBrowser(name, openableTabs, {
+                        presetTarget: pickedTarget,
+                        forceDialog: true,
+                      }),
+                    onBack: () =>
+                      openContextMenu(menuBtn, buildCatMenu(menuBtn), {
+                        focusSel: '[data-act="choose"]',
+                      }),
+                  }),
+                  { isList: true, focusSel: ".ctx-item" },
+                ),
+            }
+            : null,
         });
-      }
-      if (canFilterCat) {
-        if (catMenuItems.length) catMenuItems.push("sep");
-        catMenuItems.push({
-          label: "Filter to category",
-          glyph: iconSvg("filter"),
-          action: () => show(name),
-        });
-      }
-      if (catWsId) {
-        if (catMenuItems.length && !canFilterCat) catMenuItems.push("sep");
-        catMenuItems.push({
-          label: "Edit category",
-          glyph: "✎",
-          action: () => openEditCategoryDialog(name, catWsId),
-        });
-      }
-      if (canReorder && singleWs) {
-        catMenuItems.push({
-          label: "Order categories…",
-          glyph: iconSvg("order"),
-          action: () => openReorderCategoriesDialog(singleWs.id),
-        });
-      }
-      makeCardActions(header, catMenuItems, `Actions for ${name}`);
+        if (canFilterCat) {
+          catActions.push({
+            id: "filter",
+            label: "Filter",
+            tip: "Filter to category",
+            glyph: iconSvg("filter"),
+            action: () => show(name),
+          });
+        }
+        if (catWsId) {
+          catActions.push({
+            id: "edit",
+            label: "Edit",
+            tip: "Edit category",
+            glyph: iconSvg("edit"),
+            action: () => openEditCategoryDialog(name, catWsId),
+          });
+        }
+        if (canReorder && singleWs) {
+          catActions.push({
+            id: "order",
+            label: "Order",
+            tip: "Order categories…",
+            glyph: iconSvg("order"),
+            action: () => openReorderCategoriesDialog(singleWs.id),
+          });
+        }
+        const items = [{ actions: catActions }];
+        if (empty) {
+          items.push({ dest: { text: "No openable pages." } });
+        } else if (groups.length === 1) {
+          const only = groups[0];
+          const avail = isOpenTargetAvailable(
+            only.target,
+            state.browsers,
+            state.browsersLoaded,
+          );
+          const lead = uniqueCount === 1
+            ? "1 page opens in "
+            : `${uniqueCount} pages open in `;
+          items.push({
+            dest: {
+              target: only.target,
+              warn: !avail,
+              nodes: [
+                lead,
+                el(
+                  "b",
+                  "",
+                  formatOpenTargetShort(only.target, state.browsers) +
+                    (avail ? "" : " (not found)"),
+                ),
+              ],
+            },
+          });
+        } else {
+          items.push({ dest: { groups, total: uniqueCount } });
+        }
+        return items;
+      };
+      makeCardActions(header, buildCatMenu, `Actions for ${name}`, {
+        badgeEl: catBadge,
+      });
 
       section.append(header, list);
       if (hasFooter) {
@@ -2752,7 +2881,14 @@ function hideIconTip() {
 function showIconTip(anchor) {
   const label = anchor?.dataset?.tip;
   const tip = $("icon-tip");
-  if (!tip || !label) return;
+  if (
+    !tip ||
+    !label ||
+    anchor.getAttribute("aria-expanded") === "true"
+  ) {
+    hideIconTip();
+    return;
+  }
   tipAnchor = anchor;
   tip.textContent = label;
   tip.hidden = false;
@@ -2843,10 +2979,103 @@ const ICON_PATHS = {
     "m10.2 5.8 1.8-1.8 1.8 1.8",
     "m10.2 10.2 1.8 1.8 1.8-1.8",
   ],
+  profile: [
+    "M8 2.5a2.6 2.6 0 1 1 0 5.2 2.6 2.6 0 1 1 0-5.2Z",
+    "M3 13.5c.9-2.6 2.8-3.9 5-3.9s4.1 1.3 5 3.9",
+  ],
+  copy: [
+    "M5.5 5.5h7v8h-7Z",
+    "M3.5 10.5v-8h7",
+  ],
+  trash: [
+    "M2.5 4.5h11",
+    "M6 4.5V2.8h4v1.7",
+    "M4 4.5l.7 9h6.6l.7-9",
+  ],
+  caret: ["m5 6.5 3 3 3-3"],
+  back: ["M10 3.5 5.5 8l4.5 4.5"],
+  warn: [
+    "M8 2.4 14 13.2H2Z",
+    "M8 6.5v3.2",
+    "M8 11.4v.4",
+  ],
+  check: ["m3.5 8.5 3 3 6-6.5"],
 };
 
 function iconSvg(name) {
   return svgIcon(ICON_PATHS[name]);
+}
+
+function makeProfileDot(target) {
+  const dotEl = el("span", "profile-dot");
+  dotEl.setAttribute("aria-hidden", "true");
+  const color = openTargetColor(target);
+  if (color) dotEl.style.background = color;
+  return dotEl;
+}
+
+function makeProfileBadge({ target, prefix = "", onClick }) {
+  const available = isOpenTargetAvailable(
+    target,
+    state.browsers,
+    state.browsersLoaded,
+  );
+  const shortLabel = formatOpenTargetShort(target, state.browsers);
+  const fullLabel = formatOpenTarget(target, state.browsers);
+  const btn = el("button", available ? "profile-badge" : "profile-badge warn");
+  btn.type = "button";
+  btn.dataset.tip = available
+    ? `${prefix ? "Library default: " : "Opens in "}${fullLabel} · Click to edit`
+    : `${shortLabel} isn't available · Click to edit`;
+  btn.setAttribute(
+    "aria-label",
+    `Opens in ${fullLabel}${available ? "" : " (not found)"}. Edit where it opens.`,
+  );
+  btn.append(available ? makeProfileDot(target) : iconSvg("warn"));
+  if (prefix) btn.append(el("span", "profile-badge-prefix", prefix));
+  btn.append(
+    el(
+      "span",
+      "profile-badge-text",
+      available ? shortLabel : `${shortLabel} (not found)`,
+    ),
+  );
+  btn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    hideIconTip();
+    closeContextMenus();
+    onClick();
+  });
+  return btn;
+}
+
+function renderOpenChain(container, steps) {
+  if (!container) return;
+  if (!steps?.length) {
+    container.hidden = true;
+    container.replaceChildren();
+    return;
+  }
+  container.hidden = false;
+  const nodes = [];
+  steps.forEach((step, idx) => {
+    if (idx > 0) {
+      const arrow = el("span", "open-chain-arrow", "›");
+      arrow.setAttribute("aria-hidden", "true");
+      nodes.push(arrow);
+    }
+    const cls = [
+      "open-chain-step",
+      step.active ? (step.warn ? "warn" : "active") : "",
+    ].filter(Boolean).join(" ");
+    const pill = el("span", cls);
+    if (step.showDot) {
+      pill.append(step.warn ? iconSvg("warn") : makeProfileDot(step.target));
+    }
+    pill.append(document.createTextNode(`${step.label}: ${step.value}`));
+    nodes.push(pill);
+  });
+  container.replaceChildren(...nodes);
 }
 
 function makeIconAction(label, glyph, handler, { danger = false } = {}) {
@@ -2866,68 +3095,311 @@ function makeIconAction(label, glyph, handler, { danger = false } = {}) {
 }
 
 let ctxAnchor = null;
+let ctxHover = false;
+let ctxBackAction = null;
+let ctxOpenTimer = 0;
+let ctxCloseTimer = 0;
+const CTX_HOVER_OPEN_MS = 150;
+const CTX_HOVER_SWITCH_MS = 75;
+const CTX_HOVER_CLOSE_MS = 250;
 
-function closeContextMenus() {
+function closeContextMenus({ returnFocus = false } = {}) {
+  clearTimeout(ctxOpenTimer);
+  clearTimeout(ctxCloseTimer);
+  ctxHover = false;
+  ctxBackAction = null;
+  hideIconTip();
   const menu = $("ctx-menu");
   if (!menu) return;
   menu.hidden = true;
+  menu.classList.remove("is-above", "is-list", "is-compact");
   menu.replaceChildren();
   if (ctxAnchor) {
-    ctxAnchor.setAttribute("aria-expanded", "false");
+    const prev = ctxAnchor;
+    prev.setAttribute("aria-expanded", "false");
+    prev.closest(".row")?.classList.remove("is-menu-open");
     ctxAnchor = null;
+    if (returnFocus && prev.isConnected) prev.focus();
   }
 }
 
-function openContextMenu(anchor, items, { align = "right" } = {}) {
+function scheduleHoverMenuClose() {
+  clearTimeout(ctxOpenTimer);
+  if (!ctxHover) return;
+  clearTimeout(ctxCloseTimer);
+  ctxCloseTimer = setTimeout(() => {
+    if (!ctxHover || !ctxAnchor) return;
+    if (!$("ctx-menu").matches(":hover") && !ctxAnchor.matches(":hover")) {
+      closeContextMenus();
+    }
+  }, CTX_HOVER_CLOSE_MS);
+}
+
+// Resting a mouse pointer on ⋯ opens the menu without taking focus;
+// clicking ⋯ pins it open until the user chooses an action or dismisses it.
+function bindContextMenuButton(button, buildItems, options = {}) {
+  button.addEventListener("click", (event) => {
+    event.stopPropagation();
+    clearTimeout(ctxOpenTimer);
+    const items = buildItems();
+    if (!items.length) return;
+    if (!$("ctx-menu").hidden && ctxAnchor === button) {
+      if (ctxHover) {
+        ctxHover = false;
+        $("ctx-menu").querySelector("button:not([disabled])")?.focus();
+      } else {
+        closeContextMenus({ returnFocus: true });
+      }
+      return;
+    }
+    openContextMenu(button, items, { ...options, hover: false });
+  });
+  button.addEventListener("pointerenter", (event) => {
+    if (event.pointerType !== "mouse") return;
+    clearTimeout(ctxCloseTimer);
+    if (ctxAnchor === button || (ctxAnchor && !ctxHover)) return;
+    clearTimeout(ctxOpenTimer);
+    const delay = ctxHover ? CTX_HOVER_SWITCH_MS : CTX_HOVER_OPEN_MS;
+    ctxOpenTimer = setTimeout(() => {
+      if (
+        !button.isConnected ||
+        (ctxAnchor && !ctxHover) ||
+        document.querySelector("dialog[open]")
+      ) return;
+      const items = buildItems();
+      if (!items.length) return;
+      openContextMenu(button, items, { ...options, hover: true });
+    }, delay);
+  });
+  button.addEventListener("pointerleave", (event) => {
+    if (event.pointerType === "mouse") scheduleHoverMenuClose();
+  });
+}
+
+function makeContextAction(item, extraClass = "") {
+  const btn = el(
+    "button",
+    ["ctx-act", extraClass, item.danger ? "danger" : ""].filter(Boolean).join(
+      " ",
+    ),
+  );
+  btn.type = "button";
+  btn.setAttribute("role", "menuitem");
+  if (item.id) btn.dataset.act = item.id;
+  btn.disabled = Boolean(item.disabled);
+  btn.setAttribute("aria-label", item.tip || item.label);
+  if (!item.disabled) btn.dataset.tip = item.tip || item.label;
+  if (item.glyph instanceof Node) btn.append(item.glyph.cloneNode(true));
+  else if (item.glyph) btn.append(el("span", "", item.glyph));
+  btn.append(el("span", "", item.label));
+  btn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    closeContextMenus();
+    item.action();
+  });
+  return btn;
+}
+
+function renderContextDest(dest) {
+  const wrap = el("div", dest.warn ? "ctx-dest warn" : "ctx-dest");
+  if (dest.groups) {
+    const inner = el("div");
+    inner.append(
+      el("div", "", `${dest.total} pages open in their saved profiles:`),
+    );
+    const chips = el("div", "ctx-dest-chips");
+    for (const group of dest.groups) {
+      const avail = isOpenTargetAvailable(
+        group.target,
+        state.browsers,
+        state.browsersLoaded,
+      );
+      const chip = el("span", "ctx-dest-chip");
+      chip.append(
+        avail ? makeProfileDot(group.target) : iconSvg("warn"),
+        document.createTextNode(
+          `${group.tabs.length} ${
+            formatOpenTargetShort(group.target, state.browsers)
+          }${avail ? "" : " (not found)"}`,
+        ),
+      );
+      chips.append(chip);
+    }
+    inner.append(chips);
+    wrap.append(inner);
+    return wrap;
+  }
+  if (dest.warn) {
+    wrap.append(iconSvg("warn"));
+  } else if ("target" in dest) {
+    wrap.append(makeProfileDot(dest.target));
+  }
+  if (dest.nodes) {
+    const span = el("span");
+    for (const part of dest.nodes) {
+      span.append(part instanceof Node ? part : document.createTextNode(part));
+    }
+    wrap.append(span);
+  } else if (dest.text) {
+    wrap.append(el("span", "", dest.text));
+  }
+  return wrap;
+}
+
+function openContextMenu(
+  anchor,
+  items,
+  {
+    align = "right",
+    hover = false,
+    isList = false,
+    isCompact = false,
+    focusSel = null,
+  } = {},
+) {
   const menu = $("ctx-menu");
   if (!menu || !items.length) return;
-  if (!menu.hidden && ctxAnchor === anchor) {
-    closeContextMenus();
-    return;
-  }
   closeContextMenus();
   hideIconTip();
   closeSuggest();
   ctxAnchor = anchor;
+  ctxHover = hover;
   anchor.setAttribute("aria-expanded", "true");
-  menu.replaceChildren(
-    ...items.map((item) => {
-      if (item === "sep") {
-        const sep = el("div", "menu-sep");
-        sep.setAttribute("role", "separator");
-        return sep;
+  anchor.closest(".row")?.classList.add("is-menu-open");
+  menu.classList.toggle("is-list", Boolean(isList));
+  menu.classList.toggle("is-compact", Boolean(isCompact));
+
+  const scroll = el("div", "ctx-scroll");
+  for (const item of items) {
+    if (item === "sep") {
+      const sep = el("div", "menu-sep");
+      sep.setAttribute("role", "separator");
+      scroll.append(sep);
+      continue;
+    }
+    if (item.subHead) {
+      const head = el("div", "ctx-sub-head");
+      if (item.onBack) {
+        ctxBackAction = item.onBack;
+        const back = el("button", "ctx-back");
+        back.type = "button";
+        back.dataset.act = "back";
+        back.dataset.tip = "Back";
+        back.setAttribute("aria-label", "Back");
+        back.append(iconSvg("back"));
+        back.addEventListener("click", (event) => {
+          event.stopPropagation();
+          item.onBack();
+        });
+        head.append(back);
       }
-      if (item.heading) {
-        const heading = el("div", "ctx-heading", item.heading);
-        heading.setAttribute("role", "presentation");
-        return heading;
+      const title = el("span", "", item.subHead);
+      if (!item.onBack) title.style.padding = "4px 7px";
+      head.append(title);
+      scroll.append(head);
+      continue;
+    }
+    if (item.subWarn) {
+      const warn = el("div", "ctx-sub-warn");
+      warn.append(iconSvg("warn"), el("span", "", item.subWarn));
+      scroll.append(warn);
+      continue;
+    }
+    if (item.actions) {
+      const row = el("div", "ctx-actions");
+      for (const action of item.actions) {
+        if (!action.caret) {
+          row.append(makeContextAction(action));
+          continue;
+        }
+        const split = el("div", "ctx-split");
+        const caret = el("button", "ctx-act ctx-caret");
+        caret.type = "button";
+        caret.setAttribute("role", "menuitem");
+        caret.dataset.act = "choose";
+        caret.disabled = Boolean(action.caret.disabled);
+        caret.setAttribute("aria-label", action.caret.tip);
+        if (!action.caret.disabled) caret.dataset.tip = action.caret.tip;
+        caret.append(iconSvg("caret"));
+        caret.addEventListener("click", (event) => {
+          event.stopPropagation();
+          action.caret.action();
+        });
+        split.append(makeContextAction(action, "ctx-open"), caret);
+        row.append(split);
       }
-      const className = [
-        "ctx-item",
-        item.danger ? "danger" : "",
-        item.active ? "is-active" : "",
-      ].filter(Boolean).join(" ");
-      const btn = el("button", className);
-      btn.type = "button";
-      btn.setAttribute("role", "menuitem");
-      btn.disabled = Boolean(item.disabled);
-      if (item.active) btn.setAttribute("aria-checked", "true");
-      if (item.glyph) {
-        const glyphWrap = el("span", "ctx-glyph");
-        if (item.glyph instanceof Node) {
-          glyphWrap.append(item.glyph.cloneNode(true));
-        } else glyphWrap.textContent = item.glyph;
-        btn.append(glyphWrap);
+      scroll.append(row);
+      continue;
+    }
+    if (item.dest) {
+      scroll.append(renderContextDest(item.dest));
+      continue;
+    }
+    if (item.footer) {
+      const foot = el("div", "ctx-foot");
+      foot.append(el("span", "", item.footer.text));
+      if (item.footer.linkLabel) {
+        const link = el("button", "link-btn", item.footer.linkLabel);
+        link.type = "button";
+        link.addEventListener("click", (event) => {
+          event.stopPropagation();
+          closeContextMenus();
+          item.footer.action();
+        });
+        foot.append(link);
       }
+      scroll.append(foot);
+      continue;
+    }
+    if (item.heading) {
+      const heading = el("div", "ctx-heading", item.heading);
+      heading.setAttribute("role", "presentation");
+      scroll.append(heading);
+      continue;
+    }
+    const className = [
+      "ctx-item",
+      item.danger ? "danger" : "",
+      item.active ? "is-active" : "",
+      item.workspace ? "ctx-ws" : "",
+    ].filter(Boolean).join(" ");
+    const btn = el("button", className);
+    btn.type = "button";
+    btn.setAttribute("role", "menuitem");
+    btn.disabled = Boolean(item.disabled);
+    if (item.active) btn.setAttribute("aria-checked", "true");
+    if (item.dot !== undefined) {
+      btn.append(makeProfileDot(item.dot));
+    } else if (item.glyph) {
+      const glyphWrap = el("span", "ctx-glyph");
+      if (item.glyph instanceof Node) {
+        glyphWrap.append(item.glyph.cloneNode(true));
+      } else glyphWrap.textContent = item.glyph;
+      btn.append(glyphWrap);
+    }
+    if (item.detail) {
+      const two = el("span", "ctx-two");
+      two.append(
+        el("span", "", item.label),
+        el("span", "ctx-detail", item.detail),
+      );
+      btn.append(two);
+    } else {
       btn.append(el("span", "ctx-label", item.label));
-      btn.addEventListener("click", (event) => {
-        event.stopPropagation();
-        closeContextMenus();
-        item.action();
-      });
-      return btn;
-    }),
-  );
+    }
+    if (item.savedBadge) {
+      const saved = el("span", "ctx-saved-badge");
+      saved.append(iconSvg("check"), document.createTextNode("Saved"));
+      btn.append(saved);
+    }
+    btn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      closeContextMenus();
+      item.action();
+    });
+    scroll.append(btn);
+  }
+  menu.replaceChildren(scroll);
   menu.hidden = false;
   const anchorRect = anchor.getBoundingClientRect();
   const menuRect = menu.getBoundingClientRect();
@@ -2938,12 +3410,26 @@ function openContextMenu(anchor, items, { align = "right" } = {}) {
     8,
     Math.min(rawLeft, globalThis.innerWidth - menuRect.width - 8),
   );
-  let top = anchorRect.bottom + 4;
-  if (top + menuRect.height > globalThis.innerHeight - 8) {
-    top = Math.max(8, anchorRect.top - menuRect.height - 4);
-  }
+  const flipAbove = anchorRect.bottom + 4 + menuRect.height >
+      globalThis.innerHeight - 8 &&
+    anchorRect.top - menuRect.height - 4 >= 8;
+  const top = flipAbove
+    ? Math.max(8, anchorRect.top - menuRect.height - 4)
+    : Math.max(
+      8,
+      Math.min(
+        anchorRect.bottom + 4,
+        globalThis.innerHeight - menuRect.height - 8,
+      ),
+    );
+  menu.classList.toggle("is-above", flipAbove);
   menu.style.setProperty("--ctx-left", `${left}px`);
   menu.style.setProperty("--ctx-top", `${top}px`);
+  if (!hover) {
+    const focusTarget = (focusSel && menu.querySelector(focusSel)) ||
+      menu.querySelector("button:not([disabled])");
+    focusTarget?.focus();
+  }
 }
 
 function buildStatusMenuItems() {
@@ -2953,7 +3439,7 @@ function buildStatusMenuItems() {
   if (openable.length) {
     items.push({
       label: `Open all displayed (${openable.length})`,
-      glyph: "↗",
+      glyph: iconSvg("openExternal"),
       action: () => openDisplayedPages({ pinnedOnly: false }),
     });
   }
@@ -2990,16 +3476,25 @@ function buildStatusMenuItems() {
       if (items.length) items.push("sep");
       items.push({
         label: `Edit “${cat}”`,
-        glyph: "✎",
+        glyph: iconSvg("edit"),
         action: () => openEditCategoryDialog(cat, catWsId),
       });
     }
+  }
+  const singleWs = singleEffectiveWorkspace();
+  if (singleWs && !cat) {
+    if (items.length) items.push("sep");
+    items.push({
+      label: `Edit “${singleWs.name}”`,
+      glyph: iconSvg("edit"),
+      action: () => openWorkspaceDialog(singleWs),
+    });
   }
   if (hasSearchFilters()) {
     if (items.length) items.push("sep");
     items.push({
       label: "Clear search filters",
-      glyph: "✕",
+      glyph: iconSvg("clear"),
       action: () => clearSearchFilters(),
     });
   }
@@ -3007,24 +3502,126 @@ function buildStatusMenuItems() {
 }
 
 function renderStatusActions() {
+  const openable = state.visibleTabs.filter((tab) => host(tab.url).openable);
   const items = buildStatusMenuItems();
-  const actionItems = items.filter((item) => item !== "sep");
-  $("status-actions").replaceChildren(
-    ...actionItems.map((item) =>
-      makeIconAction(item.label, item.glyph, item.action)
-    ),
+  const nodes = [];
+  if (openable.length) {
+    const uniqueCount = groupTabsByResolvedTarget(openable, workspaceById, {
+      maxUrls: MAX_OPEN_TABS,
+    }).reduce((n, g) => n + g.tabs.length, 0);
+    if (state.browsers.length) {
+      const split = el("span", "status-split-btn");
+      const openBtn = el("button", "status-split-open");
+      openBtn.type = "button";
+      openBtn.dataset.tip = `Open all displayed in saved profiles (${uniqueCount})`;
+      openBtn.setAttribute(
+        "aria-label",
+        `Open all displayed in saved profiles (${uniqueCount})`,
+      );
+      openBtn.append(iconSvg("openExternal"), el("span", "", "Open all"));
+      openBtn.addEventListener("click", (event) => {
+        event.stopPropagation();
+        openDisplayedPages({ pinnedOnly: false });
+      });
+      const caret = el("button", "status-split-caret");
+      caret.type = "button";
+      caret.dataset.tip = "Open all once in another profile";
+      caret.setAttribute("aria-label", "Open all once in another profile");
+      caret.setAttribute("aria-haspopup", "menu");
+      caret.setAttribute("aria-expanded", "false");
+      caret.append(iconSvg("caret"));
+      caret.addEventListener("click", (event) => {
+        event.stopPropagation();
+        if (!$("ctx-menu").hidden && ctxAnchor === caret) {
+          closeContextMenus({ returnFocus: true });
+          return;
+        }
+        const ws = currentWorkspace();
+        const title = hasSearchFilters()
+          ? "displayed results"
+          : ws
+          ? ws.name
+          : "All libraries";
+        openContextMenu(
+          caret,
+          buildOpenInMenuItems([], null, {
+            heading: `Open ${uniqueCount} ${
+              uniqueCount === 1 ? "page" : "pages"
+            } once in`,
+            onPick: (pickedTarget) =>
+              openUrlsInBrowser(title, openable, {
+                presetTarget: pickedTarget,
+                forceDialog: true,
+              }),
+          }),
+          { isList: true, focusSel: ".ctx-item" },
+        );
+      });
+      split.append(openBtn, caret);
+      nodes.push(split);
+    } else {
+      nodes.push(
+        makeIconAction(
+          `Open all displayed (${uniqueCount})`,
+          iconSvg("openExternal"),
+          () => openDisplayedPages({ pinnedOnly: false }),
+        ),
+      );
+    }
+  }
+  const remaining = items.filter((item) =>
+    item !== "sep" && !item.label.startsWith("Open all displayed")
   );
-  $("status-actions").hidden = !actionItems.length;
+  for (const item of remaining) {
+    nodes.push(makeIconAction(item.label, item.glyph, item.action));
+  }
+  $("status-actions").replaceChildren(...nodes);
+  $("status-actions").hidden = !nodes.length;
   $("status-menu-btn").hidden = !items.length;
 }
 
-$("ctx-menu").addEventListener("click", (event) => event.stopPropagation());
-$("status-menu-btn").addEventListener("click", (event) => {
-  event.stopPropagation();
-  const items = buildStatusMenuItems();
-  if (items.length) {
-    openContextMenu($("status-menu-btn"), items, { align: "right" });
+const ctxMenuEl = $("ctx-menu");
+ctxMenuEl.addEventListener("click", (event) => event.stopPropagation());
+ctxMenuEl.addEventListener("pointerenter", () => {
+  clearTimeout(ctxCloseTimer);
+});
+ctxMenuEl.addEventListener("pointerleave", (event) => {
+  if (event.pointerType === "mouse") scheduleHoverMenuClose();
+});
+ctxMenuEl.addEventListener("pointerdown", () => {
+  ctxHover = false;
+});
+ctxMenuEl.addEventListener("keydown", (event) => {
+  const buttons = [...ctxMenuEl.querySelectorAll("button:not([disabled])")];
+  if (!buttons.length) return;
+  const idx = buttons.indexOf(document.activeElement);
+  const move = (nextIdx) => {
+    event.preventDefault();
+    buttons[(nextIdx + buttons.length) % buttons.length].focus();
+  };
+  if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+    move(idx + 1);
+  } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+    move(idx < 0 ? buttons.length - 1 : idx - 1);
+  } else if (event.key === "Home") {
+    move(0);
+  } else if (event.key === "End") {
+    move(buttons.length - 1);
+  } else if (event.key === "Backspace" && ctxBackAction) {
+    event.preventDefault();
+    ctxBackAction();
+  } else if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    if (ctxBackAction) ctxBackAction();
+    else closeContextMenus({ returnFocus: true });
+  } else if (event.key === "Tab") {
+    event.preventDefault();
+    closeContextMenus({ returnFocus: true });
   }
+});
+bindContextMenuButton($("status-menu-btn"), () => buildStatusMenuItems(), {
+  align: "right",
 });
 document.addEventListener("pointerover", (event) => {
   if (event.pointerType !== "mouse") return;
@@ -3924,6 +4521,7 @@ function selectEditorCategory(name) {
   editorCombo.lastValid = resolved;
   closeEditorCategoryPopover(false);
   updateEditorCategoryField();
+  updateEditorOpenTargetState();
 }
 
 function renderEditorCategoryPopover() {
@@ -4103,7 +4701,93 @@ function openEditorCategoryPopover(filtering = false) {
  * Opens the page editor. With both `tab` and `prefill`, the page was saved
  * again: the editor updates the saved page with the fresh title.
  */
-function openEditor(tab = null, prefill = null) {
+function updateEditorOpenTargetState() {
+  const wrap = $("page-open-target-wrap");
+  if (!wrap) return;
+  const select = $("page-open-target");
+  const wsId = $("page-workspace").value || defaultTargetWorkspaceId();
+  const ws = workspaceById(wsId);
+  const catName = canonicalEditorCategory(wsId, $("page-category").value);
+  const catResolved = resolveCategoryOpenTarget(ws, catName);
+  const inheritSummary = `${
+    formatOpenTargetShort(catResolved.target, state.browsers)
+  } (${catResolved.from === "library" ? "from library" : "from category"})`;
+  const inheritOpt = select.querySelector(
+    `option[value="${INHERIT_TARGET_VALUE}"]`,
+  );
+  if (inheritOpt) inheritOpt.textContent = `Inherit · ${inheritSummary}`;
+
+  const setting = decodeOpenSetting(select.value);
+  const libTarget = normalizeOpenTarget(ws?.openTarget);
+  const catOwn = getCategoryOpenSetting(ws, catName);
+  const catTarget = catOwn === SYSTEM_TARGET_VALUE ? null : catOwn;
+  const pageTarget = setting === SYSTEM_TARGET_VALUE ? null : setting;
+
+  const fromPage = setting !== null;
+  const fromCat = !fromPage && catOwn !== null;
+  const fromLib = !fromPage && !fromCat;
+
+  const libMissing = !isOpenTargetAvailable(
+    libTarget,
+    state.browsers,
+    state.browsersLoaded,
+  );
+  const catMissing = catOwn !== null &&
+    !isOpenTargetAvailable(catTarget, state.browsers, state.browsersLoaded);
+  const pageMissing = setting !== null &&
+    !isOpenTargetAvailable(pageTarget, state.browsers, state.browsersLoaded);
+
+  renderOpenChain($("page-open-chain"), [
+    {
+      label: "Library",
+      value: formatOpenTargetShort(libTarget, state.browsers) +
+        (libMissing ? " (not found)" : ""),
+      target: libTarget,
+      showDot: true,
+      active: fromLib,
+      warn: libMissing,
+    },
+    {
+      label: "Category",
+      value: catOwn === null
+        ? "Inherit"
+        : formatOpenTargetShort(catTarget, state.browsers) +
+          (catMissing ? " (not found)" : ""),
+      target: catTarget,
+      showDot: catOwn !== null,
+      active: fromCat,
+      warn: catMissing,
+    },
+    {
+      label: "Page",
+      value: setting === null
+        ? "Inherit"
+        : formatOpenTargetShort(pageTarget, state.browsers) +
+          (pageMissing ? " (not found)" : ""),
+      target: pageTarget,
+      showDot: setting !== null,
+      active: fromPage,
+      warn: pageMissing,
+    },
+  ]);
+
+  wrap.classList.toggle("is-warn", pageMissing);
+  const help = $("page-open-help");
+  if (setting === null) {
+    help.textContent =
+      `Follows the category, then the library. Opens in ${inheritSummary}.`;
+  } else if (pageMissing) {
+    help.textContent = `${
+      formatOpenTargetShort(pageTarget, state.browsers)
+    } isn't available. Choose another profile or Inherit.`;
+  } else {
+    help.textContent = `Always opens in ${
+      formatOpenTarget(pageTarget, state.browsers)
+    }, regardless of category or library setting.`;
+  }
+}
+
+function openEditor(tab = null, prefill = null, { focusOpensIn = false } = {}) {
   state.editing = tab?.libraryId ?? null;
   state.resaving = Boolean(tab && prefill);
   const targetWsId = tab?.workspaceId ?? defaultTargetWorkspaceId();
@@ -4135,16 +4819,40 @@ function openEditor(tab = null, prefill = null) {
   $("page-category").value = initialCat;
   editorCombo.lastValid = initialCat;
   $("page-tags").value = tab?.tags?.join(", ") || "";
+  const pageSetting = normalizeOpenSetting(tab?.openTarget);
+  populateOpenSettingSelect($("page-open-target"), pageSetting, {
+    inheritLabel: "Inherit",
+  });
+  const wsTarget = normalizeOpenTarget(workspaceById(targetWsId)?.openTarget);
+  const catOwn = getCategoryOpenSetting(workspaceById(targetWsId), initialCat);
+  $("page-open-target-wrap").hidden = !state.browsers.length &&
+    pageSetting === null && !wsTarget && catOwn === null;
+  $("page-manage-profiles").hidden = !state.browsers.some((b) =>
+    b.id !== "safari"
+  );
+  renderBrowserPermissionNote($("page-open-target-note"));
   $("page-remove-btn").hidden = !tab;
   $("editor-error").textContent = "";
   closeEditorCategoryPopover(false);
   updateEditorCategoryField();
+  updateEditorOpenTargetState();
   showDialog("editor");
+  if (focusOpensIn && !$("page-open-target-wrap").hidden) {
+    $("page-open-target").focus();
+  }
 }
 
 $("page-workspace").addEventListener("change", () => {
   if (editorCombo.open) renderEditorCategoryPopover();
   updateEditorCategoryField();
+  updateEditorOpenTargetState();
+});
+$("page-open-target").addEventListener("change", () => {
+  $("editor-error").textContent = "";
+  updateEditorOpenTargetState();
+});
+$("page-manage-profiles").addEventListener("click", () => {
+  openBrowserProfilesDialog();
 });
 $("page-category").addEventListener("focus", () => {
   $("page-category").select();
@@ -4158,6 +4866,7 @@ $("page-category").addEventListener("click", () => {
 });
 $("page-category").addEventListener("input", () => {
   openEditorCategoryPopover(true);
+  updateEditorOpenTargetState();
 });
 $("page-category").addEventListener("keydown", (event) => {
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -4182,6 +4891,7 @@ $("page-category").addEventListener("keydown", (event) => {
       editorCombo.options[0];
     if (picked) {
       selectEditorCategory(picked.value);
+      updateEditorOpenTargetState();
     } else {
       closeEditorCategoryPopover(true);
     }
@@ -4278,6 +4988,19 @@ handleForm("editor-form", "editor", "editor-error", async () => {
   };
   const formTags = $("page-tags").value.split(",").map((tag) => tag.trim())
     .filter(Boolean);
+  const nextPageSetting = !$("page-open-target-wrap").hidden
+    ? decodeOpenSetting($("page-open-target").value)
+    : normalizeOpenSetting(existing?.openTarget);
+  if (
+    nextPageSetting !== null &&
+    nextPageSetting !== SYSTEM_TARGET_VALUE &&
+    !isOpenTargetAvailable(nextPageSetting, state.browsers, state.browsersLoaded)
+  ) {
+    $("page-open-target").focus();
+    throw new Error(
+      "Choose an available profile or switch to Inherit before saving.",
+    );
+  }
   Object.assign(page, {
     workspaceId,
     title,
@@ -4285,6 +5008,8 @@ handleForm("editor-form", "editor", "editor-error", async () => {
     category,
     tags: [...new Set([...(alreadySaved ? page.tags || [] : []), ...formTags])],
   });
+  if (nextPageSetting === null) delete page.openTarget;
+  else page.openTarget = nextPageSetting;
   delete page.pinned;
   if (!existing) next.tabs.push(page);
   const ws = workspaceById(workspaceId);
@@ -4380,9 +5105,119 @@ function updateRenameDialogState() {
     note.textContent =
       "Rename this category or move all its pages to another library. Using an existing category name merges the two.";
   }
+
+  const catOpenWrap = $("cat-open-target-wrap");
+  if (catOpenWrap && !catOpenWrap.hidden) {
+    const catSelect = $("cat-open-target");
+    const targetLib = isNewWs ? null : (destWs || sourceWs);
+    const libTarget = normalizeOpenTarget(targetLib?.openTarget);
+    const libLabel = targetLib?.name ||
+      ($("category-new-ws-name").value.trim() || "new library");
+    const inheritOpt = catSelect.querySelector(
+      `option[value="${INHERIT_TARGET_VALUE}"]`,
+    );
+    if (inheritOpt) {
+      inheritOpt.textContent = `Inherit · ${
+        formatOpenTargetShort(libTarget, state.browsers)
+      } (from ${libLabel} library)`;
+    }
+    const libMissing = !isOpenTargetAvailable(
+      libTarget,
+      state.browsers,
+      state.browsersLoaded,
+    );
+    const help = $("cat-open-help");
+    catSelect.disabled = destHasCat;
+    if (destHasCat && targetLib) {
+      const destCatSetting = getCategoryOpenSetting(targetLib, name);
+      const destCatTarget = destCatSetting === SYSTEM_TARGET_VALUE
+        ? null
+        : destCatSetting;
+      const destCatMissing = destCatSetting !== null &&
+        !isOpenTargetAvailable(
+          destCatTarget,
+          state.browsers,
+          state.browsersLoaded,
+        );
+      renderOpenChain($("cat-open-chain"), [
+        {
+          label: "Library",
+          value: formatOpenTargetShort(libTarget, state.browsers) +
+            (libMissing ? " (not found)" : ""),
+          target: libTarget,
+          showDot: true,
+          active: destCatSetting === null,
+          warn: libMissing,
+        },
+        {
+          label: `“${name}”`,
+          value: destCatSetting === null
+            ? "Inherit"
+            : formatOpenTargetShort(destCatTarget, state.browsers) +
+              (destCatMissing ? " (not found)" : ""),
+          target: destCatTarget,
+          showDot: destCatSetting !== null,
+          active: destCatSetting !== null,
+          warn: destCatMissing,
+        },
+      ]);
+      catOpenWrap.classList.toggle("is-warn", destCatMissing);
+      help.textContent =
+        `Merging keeps “${name}”’s existing setting. Pages with their own setting keep it.`;
+    } else {
+      const setting = decodeOpenSetting(catSelect.value);
+      const catTarget = setting === SYSTEM_TARGET_VALUE ? null : setting;
+      const catMissing = setting !== null &&
+        !isOpenTargetAvailable(catTarget, state.browsers, state.browsersLoaded);
+      renderOpenChain($("cat-open-chain"), [
+        {
+          label: "Library",
+          value: formatOpenTargetShort(libTarget, state.browsers) +
+            (libMissing ? " (not found)" : ""),
+          target: libTarget,
+          showDot: true,
+          active: setting === null,
+          warn: libMissing,
+        },
+        {
+          label: "Category",
+          value: setting === null
+            ? "Inherit"
+            : formatOpenTargetShort(catTarget, state.browsers) +
+              (catMissing ? " (not found)" : ""),
+          target: catTarget,
+          showDot: setting !== null,
+          active: setting !== null,
+          warn: catMissing,
+        },
+      ]);
+      catOpenWrap.classList.toggle("is-warn", catMissing);
+      const catTabs = state.allTabs.filter((tab) =>
+        tab.workspaceId === sourceWsId && tab.category === from
+      );
+      const following = catTabs.filter((t) =>
+        normalizeOpenSetting(t.openTarget) === null
+      ).length;
+      const own = catTabs.length - following;
+      const effectiveTarget = setting === null ? libTarget : catTarget;
+      help.textContent = `${following} ${
+        following === 1 ? "page" : "pages"
+      } will open in ${
+        formatOpenTargetShort(effectiveTarget, state.browsers)
+      }.${
+        own
+          ? ` ${own === 1 ? "1 page keeps its" : `${own} pages keep their`} own setting.`
+          : ""
+      } Renaming or moving keeps this setting.`;
+    }
+  }
 }
 
-function openEditCategoryDialog(name = currentCategory(), workspaceId = null) {
+function openEditCategoryDialog(
+  name = currentCategory(),
+  workspaceId = null,
+  { focusOpensIn = false } = {},
+) {
   const targetWsId = workspaceId || singleEffectiveWorkspace()?.id;
   if (!name || !targetWsId) return;
   const ws = workspaceById(targetWsId);
@@ -4412,9 +5247,22 @@ function openEditCategoryDialog(name = currentCategory(), workspaceId = null) {
   $("category-workspace").replaceChildren(...wsOptions);
   $("category-workspace").value = targetWsId;
   $("category-new-ws-name").value = "";
+  const currentCatSetting = getCategoryOpenSetting(ws, name);
+  populateOpenSettingSelect($("cat-open-target"), currentCatSetting, {
+    inheritLabel: "Inherit",
+  });
+  $("cat-open-target-wrap").hidden = !state.browsers.length &&
+    currentCatSetting === null && !normalizeOpenTarget(ws?.openTarget);
+  $("cat-manage-profiles").hidden = !state.browsers.some((b) =>
+    b.id !== "safari"
+  );
+  renderBrowserPermissionNote($("cat-open-target-note"));
   $("rename-error").textContent = "";
   updateRenameDialogState();
   showDialog("rename-dialog");
+  if (focusOpensIn && !$("cat-open-target-wrap").hidden) {
+    $("cat-open-target").focus();
+  }
 }
 
 $("category-name").addEventListener("input", updateRenameDialogState);
@@ -4425,6 +5273,10 @@ $("category-workspace").addEventListener("change", () => {
   }
 });
 $("category-new-ws-name").addEventListener("input", updateRenameDialogState);
+$("cat-open-target").addEventListener("change", updateRenameDialogState);
+$("cat-manage-profiles").addEventListener("click", () => {
+  openBrowserProfilesDialog();
+});
 
 handleForm("rename-form", "rename-dialog", "rename-error", async () => {
   const from = state.renamingCategory || currentCategory();
@@ -4441,7 +5293,15 @@ handleForm("rename-form", "rename-dialog", "rename-error", async () => {
   const isNewWs = destVal === NEW_WORKSPACE_OPTION;
   const movingLib = Boolean(destVal) && destVal !== sourceWsId;
   const renamingCat = name !== from;
-  if (!movingLib && !renamingCat) {
+  const srcWsCurrent = sourceWsId ? workspaceById(sourceWsId) : null;
+  const prevCatSetting = getCategoryOpenSetting(srcWsCurrent, from);
+  const nextCatSetting = !$("cat-open-target-wrap").hidden &&
+      !$("cat-open-target").disabled
+    ? decodeOpenSetting($("cat-open-target").value)
+    : prevCatSetting;
+  const targetChanged = encodeOpenSetting(nextCatSetting) !==
+    encodeOpenSetting(prevCatSetting);
+  if (!movingLib && !renamingCat && !targetChanged) {
     state.renamingCategory = "";
     state.renamingWorkspaceId = null;
     return;
@@ -4476,6 +5336,11 @@ handleForm("rename-form", "rename-dialog", "rename-error", async () => {
     destWsName = destWs.name;
   }
 
+  const mergedIntoExisting = !isNewWs && (movingLib || renamingCat) &&
+    next.tabs.some((tab) =>
+      tab.workspaceId === destWsId && tab.category === name
+    );
+
   let movedCount = 0;
   for (const tab of next.tabs) {
     if (sourceWsId && tab.workspaceId === sourceWsId && tab.category === from) {
@@ -4490,6 +5355,10 @@ handleForm("rename-form", "rename-dialog", "rename-error", async () => {
 
   const srcWsObj = next.workspaces.find((ws) => ws.id === sourceWsId);
   const dstWsObj = next.workspaces.find((ws) => ws.id === destWsId);
+  transferCategoryOpenTarget(srcWsObj, dstWsObj, from, name, {
+    mergedIntoExisting,
+    nextSetting: nextCatSetting,
+  });
   if (srcWsObj && Array.isArray(srcWsObj.categoryOrder)) {
     if (!movingLib) {
       srcWsObj.categoryOrder = [
@@ -4512,14 +5381,18 @@ handleForm("rename-form", "rename-dialog", "rename-error", async () => {
     ? `Created “${destWsName}” and moved “${name}” (${countText})`
     : movingLib
     ? `Moved “${name}” to “${destWsName}” (${countText})`
-    : `Renamed to ${name}`;
+    : renamingCat
+    ? `Renamed to ${name}`
+    : `Updated “${name}”`;
   const snapshotLabel = movingLib
     ? truncateSnapshotLabel(
       renamingCat
         ? `Before moving “${from}” → “${name}” in ${destWsName}`
         : `Before moving “${from}” → ${destWsName}`,
     )
-    : truncateSnapshotLabel(`Before renaming “${from}” → “${name}”`);
+    : renamingCat
+    ? truncateSnapshotLabel(`Before renaming “${from}” → “${name}”`)
+    : truncateSnapshotLabel(`Before updating “${from}”`);
 
   await save(next, toastMsg, { snapshotLabel, undoable: true });
   state.renamingCategory = "";
@@ -4587,8 +5460,11 @@ handleForm(
     );
     next.tabs = keptTabs;
     const wsObj = next.workspaces.find((ws) => ws.id === targetWsId);
-    if (wsObj && Array.isArray(wsObj.categoryOrder)) {
-      wsObj.categoryOrder = wsObj.categoryOrder.filter((c) => c !== from);
+    if (wsObj) {
+      setCategoryOpenSetting(wsObj, from, null);
+      if (Array.isArray(wsObj.categoryOrder)) {
+        wsObj.categoryOrder = wsObj.categoryOrder.filter((c) => c !== from);
+      }
     }
     const wasFiltered = state.categories.includes(from);
     await save(
@@ -5058,93 +5934,7 @@ async function requestChromeTabs(id) {
   return response.snapshot;
 }
 
-function normalizeOpenTarget(raw) {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const browserId = typeof raw.browserId === "string" ? raw.browserId.trim() : "";
-  if (!["chrome", "edge", "safari"].includes(browserId)) return null;
-  const profileId =
-    browserId !== "safari" && typeof raw.profileId === "string" &&
-      raw.profileId.trim()
-      ? raw.profileId.trim()
-      : null;
-  const workspaceId =
-    browserId === "edge" && typeof raw.workspaceId === "string" &&
-      raw.workspaceId.trim()
-      ? raw.workspaceId.trim()
-      : null;
-  return {
-    browserId,
-    ...(profileId ? { profileId } : {}),
-    ...(workspaceId ? { workspaceId } : {}),
-  };
-}
-
-function encodeOpenTarget(target) {
-  const norm = normalizeOpenTarget(target);
-  return norm ? JSON.stringify(norm) : "";
-}
-
-function decodeOpenTarget(encoded) {
-  if (!encoded) return null;
-  try {
-    return normalizeOpenTarget(JSON.parse(encoded));
-  } catch {
-    return null;
-  }
-}
-
-function sameOpenTarget(a, b) {
-  const na = normalizeOpenTarget(a);
-  const nb = normalizeOpenTarget(b);
-  if (!na && !nb) return true;
-  if (!na || !nb) return false;
-  return (
-    na.browserId === nb.browserId &&
-    (na.profileId || "") === (nb.profileId || "") &&
-    (na.workspaceId || "") === (nb.workspaceId || "")
-  );
-}
-
-function fallbackBrowserName(id) {
-  if (id === "chrome") return "Google Chrome";
-  if (id === "edge") return "Microsoft Edge";
-  if (id === "safari") return "Safari";
-  return id;
-}
-
-function formatOpenTarget(raw) {
-  const target = normalizeOpenTarget(raw);
-  if (!target) return "System default";
-  const browser = state.browsers.find((b) => b.id === target.browserId);
-  const browserName = browser?.name || fallbackBrowserName(target.browserId);
-  if (
-    target.browserId === "safari" || (!target.profileId && !target.workspaceId)
-  ) {
-    return browserName;
-  }
-  const profile = browser?.profiles?.find((p) => p.id === target.profileId) ||
-    browser?.profiles?.find((p) => p.id === "Default");
-  const profileName = profile?.name || target.profileId || "Default";
-  if (target.workspaceId) {
-    const ws = profile?.workspaces?.find((w) => w.id === target.workspaceId);
-    return `${browserName} · ${profileName} · ${ws?.name || target.workspaceId}`;
-  }
-  return `${browserName} · ${profileName}`;
-}
-
-function populateOpenTargetSelect(
-  select,
-  currentTarget,
-  { defaultLabel = "System default" } = {},
-) {
-  const normalized = normalizeOpenTarget(currentTarget);
-  const selectedVal = encodeOpenTarget(normalized);
-  const nodes = [];
-  const defaultOpt = el("option", "", defaultLabel);
-  defaultOpt.value = "";
-  nodes.push(defaultOpt);
-
-  const knownValues = new Set([""]);
+function appendBrowserTargetOptions(nodes, knownValues) {
   for (const browser of state.browsers) {
     const group = el("optgroup");
     group.label = browser.name;
@@ -5177,7 +5967,7 @@ function populateOpenTargetSelect(
           const wOpt = el(
             "option",
             "",
-            `${profile.name} → ${ws.name} (Workspace)`,
+            `${profile.name} › ${ws.name} (workspace)`,
           );
           wOpt.value = wVal;
           knownValues.add(wVal);
@@ -5187,15 +5977,88 @@ function populateOpenTargetSelect(
     }
     nodes.push(group);
   }
+}
+
+function populateOpenTargetSelect(
+  select,
+  currentTarget,
+  {
+    defaultLabel = "System default",
+    defaultValue = "",
+    extraLeadingOption = null,
+    placeholderOption = null,
+  } = {},
+) {
+  const normalized = normalizeOpenTarget(currentTarget);
+  const selectedVal = normalized ? encodeOpenTarget(normalized) : defaultValue;
+  const nodes = [];
+  const knownValues = new Set();
+
+  if (placeholderOption) {
+    const ph = el("option", "", placeholderOption.label);
+    ph.value = placeholderOption.value;
+    knownValues.add(ph.value);
+    nodes.push(ph);
+  }
+  if (extraLeadingOption) {
+    const lead = el("option", "", extraLeadingOption.label);
+    lead.value = extraLeadingOption.value;
+    knownValues.add(lead.value);
+    nodes.push(lead);
+  }
+  const defaultOpt = el("option", "", defaultLabel);
+  defaultOpt.value = defaultValue;
+  knownValues.add(defaultValue);
+  nodes.push(defaultOpt);
+
+  appendBrowserTargetOptions(nodes, knownValues);
 
   if (normalized && !knownValues.has(selectedVal)) {
     const fallbackOpt = el(
       "option",
       "",
-      `${formatOpenTarget(normalized)} (unavailable)`,
+      `${formatOpenTarget(normalized, state.browsers)} (not found)`,
     );
     fallbackOpt.value = selectedVal;
     nodes.push(fallbackOpt);
+  }
+
+  select.replaceChildren(...nodes);
+  select.value = selectedVal;
+}
+
+function populateOpenSettingSelect(
+  select,
+  currentSetting,
+  { inheritLabel = "Inherit" } = {},
+) {
+  const norm = normalizeOpenSetting(currentSetting);
+  const selectedVal = encodeOpenSetting(norm);
+  const nodes = [];
+  const knownValues = new Set([INHERIT_TARGET_VALUE, SYSTEM_TARGET_VALUE]);
+
+  const inheritOpt = el("option", "", inheritLabel);
+  inheritOpt.value = INHERIT_TARGET_VALUE;
+  nodes.push(inheritOpt);
+
+  const systemOpt = el("option", "", "System default");
+  systemOpt.value = SYSTEM_TARGET_VALUE;
+  nodes.push(systemOpt);
+
+  appendBrowserTargetOptions(nodes, knownValues);
+
+  if (
+    norm !== null &&
+    norm !== SYSTEM_TARGET_VALUE &&
+    !knownValues.has(selectedVal)
+  ) {
+    const fallbackOpt = el(
+      "option",
+      "",
+      `${formatOpenTarget(norm, state.browsers)} (not found)`,
+    );
+    fallbackOpt.value = selectedVal;
+    nodes.splice(0, 0, fallbackOpt);
   }
 
   select.replaceChildren(...nodes);
@@ -5206,49 +6069,86 @@ function runTargetedOpen(urls, target, { newWindow = false, label = "" } = {}) {
   openUrlsViaServer(urls, {
     newWindow,
     target,
-    targetLabel: label || formatOpenTarget(target),
+    targetLabel: label || formatOpenTarget(target, state.browsers),
   }).catch((error) => {
     console.error(error);
     toast(error.message || "Could not open page in target browser");
   });
 }
 
-function buildOpenInMenuItems(urls, defaultTarget = null) {
+function buildOpenInMenuItems(
+  urls,
+  defaultTarget = null,
+  {
+    heading = "Open once in",
+    onBack = null,
+    onPick = null,
+    showSaved = false,
+  } = {},
+) {
   const normDefault = normalizeOpenTarget(defaultTarget);
-  const items = [
-    { heading: "Open in" },
-    {
-      label: "System default",
-      glyph: !normDefault ? "✓" : "\u00a0",
-      active: !normDefault,
-      action: () =>
-        runTargetedOpen(urls, null, {
-          newWindow: false,
-          label: "System default",
-        }),
-    },
-  ];
+  const pick = (target, label = "") => () => {
+    if (onPick) {
+      onPick(target);
+      return;
+    }
+    if (!target) {
+      runTargetedOpen(urls, null, {
+        newWindow: false,
+        label: label || "System default",
+      });
+    } else {
+      runTargetedOpen(urls, target, {
+        newWindow: false,
+        label: label || formatOpenTarget(target, state.browsers),
+      });
+    }
+  };
+  const items = [{ subHead: heading, onBack }];
+  if (
+    showSaved &&
+    normDefault &&
+    !isOpenTargetAvailable(normDefault, state.browsers, state.browsersLoaded)
+  ) {
+    items.push({
+      subWarn: `Saved profile “${
+        formatOpenTargetShort(normDefault, state.browsers)
+      }” isn't available.`,
+    });
+  }
+  const sysSaved = showSaved && !normDefault;
+  items.push({
+    label: "System default",
+    detail: "Default OS browser",
+    dot: null,
+    active: sysSaved,
+    savedBadge: sysSaved,
+    action: pick(null, "System default"),
+  });
   for (const browser of state.browsers) {
-    items.push("sep", { heading: browser.name });
+    items.push({ heading: browser.name });
     if (!browser.profiles?.length) {
       const target = { browserId: browser.id };
-      const active = sameOpenTarget(normDefault, target);
+      const saved = showSaved && sameOpenTarget(normDefault, target);
       items.push({
         label: browser.name,
-        glyph: active ? "✓" : "\u00a0",
-        active,
-        action: () => runTargetedOpen(urls, target),
+        dot: target,
+        active: saved,
+        savedBadge: saved,
+        action: pick(target),
       });
       continue;
     }
     for (const profile of browser.profiles) {
       const pTarget = { browserId: browser.id, profileId: profile.id };
-      const pActive = sameOpenTarget(normDefault, pTarget);
+      const pSaved = showSaved && sameOpenTarget(normDefault, pTarget);
       items.push({
-        label: profile.email ? `${profile.name} (${profile.email})` : profile.name,
-        glyph: pActive ? "✓" : "\u00a0",
-        active: pActive,
-        action: () => runTargetedOpen(urls, pTarget),
+        label: profile.name,
+        detail: profile.email || "",
+        dot: pTarget,
+        active: pSaved,
+        savedBadge: pSaved,
+        action: pick(pTarget),
       });
       for (const ws of profile.workspaces || []) {
         const wTarget = {
@@ -5256,16 +6156,28 @@ function buildOpenInMenuItems(urls, defaultTarget = null) {
           profileId: profile.id,
           workspaceId: ws.id,
         };
-        const wActive = sameOpenTarget(normDefault, wTarget);
+        const wSaved = showSaved && sameOpenTarget(normDefault, wTarget);
         items.push({
-          label: `${profile.name} → ${ws.name}`,
-          glyph: wActive ? "✓" : "\u00a0",
-          active: wActive,
-          action: () => runTargetedOpen(urls, wTarget),
+          label: ws.name,
+          detail: `${profile.name} workspace`,
+          dot: wTarget,
+          workspace: true,
+          active: wSaved,
+          savedBadge: wSaved,
+          action: pick(wTarget),
         });
       }
     }
   }
+  items.push({
+    footer: {
+      text: "Saved setting stays the same.",
+      linkLabel: state.browsers.some((b) => b.id !== "safari")
+        ? "Manage profiles…"
+        : "",
+      action: () => openBrowserProfilesDialog(),
+    },
+  });
   return items;
 }
 
@@ -5297,10 +6209,12 @@ function applyBrowsersPayload(result) {
     configPath: state.configPath,
     serviceExecutable: state.serviceExecutable,
   });
+  const prevLoaded = state.browsersLoaded;
+  state.browsersLoaded = true;
   state.configuredProfiles = configured;
   state.configPath = configPath;
   state.serviceExecutable = exe;
-  if (nextSnapshot !== prevSnapshot) {
+  if (nextSnapshot !== prevSnapshot || !prevLoaded) {
     state.browsers = list;
     if (state.data) render();
   }
@@ -5444,11 +6358,47 @@ function syncOpenTargetDialogsAfterRefresh() {
     const selected = decodeOpenTarget($("ws-open-target").value);
     populateOpenTargetSelect($("ws-open-target"), selected);
     renderBrowserPermissionNote($("ws-open-target-note"));
+    updateWorkspaceOpenHelp();
   }
-  if ($("open-set-dialog").open) {
-    const selected = decodeOpenTarget($("open-set-target").value);
-    populateOpenTargetSelect($("open-set-target"), selected);
+  if ($("editor").open) {
+    const selected = decodeOpenSetting($("page-open-target").value);
+    populateOpenSettingSelect($("page-open-target"), selected);
+    renderBrowserPermissionNote($("page-open-target-note"));
+    updateEditorOpenTargetState();
+  }
+  if ($("rename-dialog").open) {
+    const selected = decodeOpenSetting($("cat-open-target").value);
+    populateOpenSettingSelect($("cat-open-target"), selected);
+    renderBrowserPermissionNote($("cat-open-target-note"));
+    updateRenameDialogState();
+  }
+  if ($("open-set-dialog").open && pendingOpenSet) {
+    const prevVal = $("open-set-target").value;
+    populateOpenTargetSelect($("open-set-target"), decodeOpenTarget(prevVal), {
+      defaultValue: SYSTEM_TARGET_VALUE,
+      extraLeadingOption: {
+        value: "saved",
+        label: "Each page’s saved profile",
+      },
+    });
+    if (prevVal === "saved" || prevVal === SYSTEM_TARGET_VALUE) {
+      $("open-set-target").value = prevVal;
+    }
     renderBrowserPermissionNote($("open-set-target-note"));
+    renderOpenSetPreview();
+  }
+  if ($("missing-target-dialog").open && pendingMissingTab) {
+    const prevVal = $("missing-target-select").value;
+    populateOpenTargetSelect(
+      $("missing-target-select"),
+      decodeOpenTarget(prevVal),
+      {
+        defaultValue: SYSTEM_TARGET_VALUE,
+        placeholderOption: { value: "", label: "Choose where to open…" },
+      },
+    );
+    $("missing-target-select").value = prevVal;
+    $("missing-target-submit").disabled = !$("missing-target-select").value;
   }
 }
 
@@ -5719,37 +6669,84 @@ async function openUrlsViaServer(
   return { opened: count, newWindow: openedInNewWindow };
 }
 
-function openSingleTab(tab, explicitTarget = null) {
-  const target = normalizeOpenTarget(
-    explicitTarget ?? workspaceById(tab.workspaceId)?.openTarget,
-  );
+let pendingMissingTab = null;
+
+function openMissingTargetDialog(tab, missingTarget) {
+  pendingMissingTab = tab;
+  const missingName = formatOpenTargetShort(missingTarget, state.browsers);
+  $("missing-target-title").textContent = `${missingName} isn’t available`;
+  $("missing-target-desc").textContent =
+    `“${tab.title || tab.url}” is saved to open in ${missingName}, which TabLibrary can’t find. It won’t open anywhere else unless you choose.`;
+  populateOpenTargetSelect($("missing-target-select"), null, {
+    defaultValue: SYSTEM_TARGET_VALUE,
+    placeholderOption: { value: "", label: "Choose where to open…" },
+  });
+  $("missing-target-select").value = "";
+  $("missing-target-submit").disabled = true;
+  $("missing-target-error").textContent = "";
+  showDialog("missing-target-dialog");
+  $("missing-target-select").focus();
+}
+
+$("missing-target-select").addEventListener("change", () => {
+  $("missing-target-submit").disabled = !$("missing-target-select").value;
+});
+
+$("missing-target-edit-btn").addEventListener("click", () => {
+  const tab = pendingMissingTab;
+  if ($("missing-target-dialog").open) $("missing-target-dialog").close();
+  if (tab) openEditor(tab, null, { focusOpensIn: true });
+});
+
+handleForm(
+  "missing-target-form",
+  "missing-target-dialog",
+  "missing-target-error",
+  async () => {
+    const tab = pendingMissingTab;
+    const rawVal = $("missing-target-select").value;
+    if (!tab || !rawVal) {
+      throw new Error("Choose where to open this page.");
+    }
+    const chosenTarget = rawVal === SYSTEM_TARGET_VALUE
+      ? null
+      : decodeOpenTarget(rawVal);
+    if (!chosenTarget) {
+      await openUrlsViaServer([tab.url], {
+        newWindow: false,
+        target: null,
+        targetLabel: "System default (one time)",
+      });
+      return;
+    }
+    await openUrlsViaServer([tab.url], {
+      newWindow: false,
+      target: chosenTarget,
+      targetLabel: `${formatOpenTarget(chosenTarget, state.browsers)} (one time)`,
+    });
+  },
+);
+
+function openSingleTab(tab, explicitTarget = undefined) {
+  const target = explicitTarget !== undefined
+    ? normalizeOpenTarget(explicitTarget)
+    : resolvePageOpenTarget(tab, workspaceById(tab.workspaceId)).target;
+  if (
+    explicitTarget === undefined &&
+    target &&
+    !isOpenTargetAvailable(target, state.browsers, state.browsersLoaded)
+  ) {
+    openMissingTargetDialog(tab, target);
+    return;
+  }
   if (!target) {
     globalThis.open(tab.url, "_blank", "noopener,noreferrer");
     return;
   }
   runTargetedOpen([tab.url], target, {
     newWindow: false,
-    label: formatOpenTarget(target),
+    label: formatOpenTarget(target, state.browsers),
   });
-}
-
-function openUrlsDirectly(urls) {
-  let opened = 0;
-  for (const url of urls) {
-    const win = globalThis.open(url, "_blank", "noopener,noreferrer");
-    if (win) opened++;
-  }
-  if (opened === urls.length) {
-    toast(`Opened ${opened} ${opened === 1 ? "page" : "pages"}`);
-  } else if (opened > 0) {
-    toast(
-      `Opened ${opened} of ${urls.length} pages — allow pop-ups for ${location.host} to open all at once`,
-    );
-  } else {
-    toast(
-      `Pop-ups blocked — allow pop-ups for ${location.host} to open pages in browser`,
-    );
-  }
 }
 
 function savedExtensionId() {
@@ -5785,110 +6782,338 @@ async function dispatchOpenSet({ title, urls, newWindow, group }) {
   }
 }
 
-function resolveDefaultTargetForTabs(tabs) {
-  const wsIds = [...new Set(tabs.map((t) => t.workspaceId).filter(Boolean))];
-  if (wsIds.length === 1) {
-    return normalizeOpenTarget(workspaceById(wsIds[0])?.openTarget);
+function activeOpenSetGroups() {
+  if (!pendingOpenSet) return [];
+  const mode = $("open-set-target").value || "saved";
+  if (mode === "saved") return pendingOpenSet.savedGroups;
+  const target = mode === SYSTEM_TARGET_VALUE ? null : decodeOpenTarget(mode);
+  return [{
+    key: targetKey(target),
+    target,
+    tabs: pendingOpenSet.tabs,
+  }];
+}
+
+function resolvedOpenSetGroups() {
+  const rawGroups = activeOpenSetGroups();
+  const merged = new Map();
+  for (const group of rawGroups) {
+    const avail = isOpenTargetAvailable(
+      group.target,
+      state.browsers,
+      state.browsersLoaded,
+    );
+    let destTarget = group.target;
+    let destKey = group.key;
+    if (!avail) {
+      const fixVal = pendingOpenSet?.fixes?.get(group.key);
+      if (!fixVal) return null;
+      destTarget = fixVal === SYSTEM_TARGET_VALUE
+        ? null
+        : decodeOpenTarget(fixVal);
+      destKey = targetKey(destTarget);
+    }
+    let entry = merged.get(destKey);
+    if (!entry) {
+      entry = { key: destKey, target: destTarget, tabs: [] };
+      merged.set(destKey, entry);
+    }
+    entry.tabs.push(...group.tabs);
   }
-  return normalizeOpenTarget(singleEffectiveWorkspace()?.openTarget);
+  return [...merged.values()];
 }
 
 function syncOpenSetControls() {
-  const target = decodeOpenTarget($("open-set-target").value);
-  const isEdgeWorkspace = Boolean(target?.workspaceId);
-  const hasCustomTarget = Boolean(target);
+  if (!pendingOpenSet) return;
+  const groups = activeOpenSetGroups();
+  const resolved = resolvedOpenSetGroups();
+  const unresolved = resolved === null;
+  const effectiveGroups = resolved || groups;
+  const totalPages = pendingOpenSet.tabs.length;
+
+  const submitBtn = $("open-set-submit");
+  if (submitBtn) {
+    submitBtn.disabled = unresolved;
+    submitBtn.textContent = `Open ${totalPages} ${
+      totalPages === 1 ? "page" : "pages"
+    }`;
+  }
+
+  const allEdgeWorkspaces = effectiveGroups.length > 0 &&
+    effectiveGroups.every((g) => Boolean(g.target?.workspaceId));
+  const anyCustomTarget = effectiveGroups.some((g) => Boolean(g.target));
   const hasChromeRuntime = Boolean(globalThis.chrome?.runtime?.sendMessage);
   const groupWrap = $("open-set-group").closest("label");
-  groupWrap.hidden = isEdgeWorkspace;
-  $("open-set-group-label").textContent = !hasCustomTarget && hasChromeRuntime
-    ? "Group tabs in a new window"
-    : "Open in a new window";
-  $("open-set-note").hidden = hasCustomTarget || hasChromeRuntime;
-  if (!hasCustomTarget && !hasChromeRuntime) {
+  groupWrap.hidden = allEdgeWorkspaces;
+
+  if (effectiveGroups.length > 1) {
+    $("open-set-group-label").textContent =
+      `Group tabs in a new window for each profile (${effectiveGroups.length} windows)`;
+  } else {
+    $("open-set-group-label").textContent = !anyCustomTarget && hasChromeRuntime
+      ? "Group tabs in a new window"
+      : "Open in a new window";
+  }
+
+  $("open-set-note").hidden = anyCustomTarget || hasChromeRuntime;
+  if (!anyCustomTarget && !hasChromeRuntime) {
     $("open-set-note").textContent =
       "Native Chrome tab groups require opening TabLibrary in Chrome with the extension connected.";
   }
 }
 
-$("open-set-target").addEventListener("change", syncOpenSetControls);
+function renderOpenSetPreview() {
+  if (!pendingOpenSet) return;
+  const mode = $("open-set-target").value || "saved";
+  const groups = activeOpenSetGroups();
+  const help = $("open-set-target-help");
+  if (help) {
+    if (mode === "saved") {
+      help.textContent =
+        "Pages open where they are saved to open. Choose a profile to send them all to one place this time.";
+    } else {
+      const target = mode === SYSTEM_TARGET_VALUE ? null : decodeOpenTarget(mode);
+      help.textContent = `All pages open in ${
+        formatOpenTarget(target, state.browsers)
+      } this time. Saved settings don’t change.`;
+    }
+  }
 
-function openUrlsInBrowser(title, tabs, { forceDialog = false } = {}) {
+  const preview = $("open-set-groups");
+  const showGroups = state.browsers.length > 0 ||
+    groups.some((g) => Boolean(g.target));
+  preview.hidden = !showGroups;
+  if (!showGroups) {
+    preview.replaceChildren();
+    syncOpenSetControls();
+    return;
+  }
+
+  const cards = groups.map((group) => {
+    const avail = isOpenTargetAvailable(
+      group.target,
+      state.browsers,
+      state.browsersLoaded,
+    );
+    const box = el("div", avail ? "open-group" : "open-group warn");
+    const heading = el("h4");
+    heading.append(
+      avail ? makeProfileDot(group.target) : iconSvg("warn"),
+      el(
+        "span",
+        "",
+        formatOpenTarget(group.target, state.browsers) +
+          (avail ? "" : " (not found)"),
+      ),
+      el("span", "open-group-count", String(group.tabs.length)),
+    );
+    const list = el("ul");
+    const shown = group.tabs.slice(0, 6);
+    for (const tab of shown) {
+      list.append(el("li", "", tab.title || tab.url));
+    }
+    if (group.tabs.length > shown.length) {
+      list.append(
+        el("li", "", `and ${group.tabs.length - shown.length} more…`),
+      );
+    }
+    box.append(heading, list);
+
+    if (!avail) {
+      const missingName = formatOpenTargetShort(group.target, state.browsers);
+      box.append(
+        el(
+          "p",
+          "field-note",
+          `${missingName} isn’t available. Choose where to open ${
+            group.tabs.length === 1 ? "this page" : "these pages"
+          } this time.`,
+        ),
+      );
+      const fixSelect = el("select");
+      fixSelect.setAttribute(
+        "aria-label",
+        `Where to open pages saved to ${missingName}`,
+      );
+      populateOpenTargetSelect(fixSelect, null, {
+        defaultValue: SYSTEM_TARGET_VALUE,
+        placeholderOption: {
+          value: "",
+          label: group.tabs.length === 1
+            ? "Choose where to open it…"
+            : "Choose where to open these…",
+        },
+      });
+      fixSelect.value = pendingOpenSet.fixes.get(group.key) || "";
+      fixSelect.addEventListener("change", () => {
+        if (fixSelect.value) pendingOpenSet.fixes.set(group.key, fixSelect.value);
+        else pendingOpenSet.fixes.delete(group.key);
+        syncOpenSetControls();
+      });
+      box.append(fixSelect);
+    }
+    return box;
+  });
+  preview.replaceChildren(...cards);
+  syncOpenSetControls();
+}
+
+$("open-set-target").addEventListener("change", renderOpenSetPreview);
+
+function openUrlsInBrowser(
+  title,
+  tabs,
+  { forceDialog = false, presetTarget = undefined } = {},
+) {
   const openableTabs = tabs.filter((t) => host(t.url).openable);
-  const urls = [...new Set(openableTabs.map((t) => t.url))];
-  if (!urls.length) {
+  const allUniqueCount = new Set(openableTabs.map((t) => t.url)).size;
+  if (!allUniqueCount) {
     toast("No HTTP(S) pages to open");
     return;
   }
-  const defaultTarget = resolveDefaultTargetForTabs(openableTabs);
-  const capped = urls.slice(0, MAX_OPEN_TABS);
-  if (capped.length === 1 && !forceDialog) {
-    if (defaultTarget) {
-      openSingleTab(openableTabs[0], defaultTarget);
-    } else {
-      openUrlsDirectly(capped);
-    }
+  const savedGroups = groupTabsByResolvedTarget(openableTabs, workspaceById, {
+    maxUrls: MAX_OPEN_TABS,
+  });
+  const cappedTabs = savedGroups.flatMap((g) => g.tabs);
+  if (cappedTabs.length === 1 && !forceDialog && presetTarget === undefined) {
+    openSingleTab(cappedTabs[0]);
     return;
   }
-  pendingOpenSet = { title, urls: capped };
-  $("open-set-title").textContent = capped.length === 1
-    ? "Open page in browser"
-    : `Open ${capped.length} pages in browser?`;
-  $("open-set-desc").textContent = capped.length === 1
-    ? title
-    : urls.length > MAX_OPEN_TABS
-    ? `Opening the first ${MAX_OPEN_TABS} of ${urls.length} HTTP(S) pages from “${title}”.`
-    : `Opening ${capped.length} HTTP(S) pages from “${title}”.`;
 
-  populateOpenTargetSelect($("open-set-target"), defaultTarget);
-  $("open-set-target-wrap").hidden = !state.browsers.length && !defaultTarget;
+  pendingOpenSet = {
+    title,
+    tabs: cappedTabs,
+    savedGroups,
+    fixes: new Map(),
+  };
+  $("open-set-title").textContent = cappedTabs.length === 1
+    ? "Open 1 page"
+    : `Open ${cappedTabs.length} pages`;
+  $("open-set-desc").textContent = cappedTabs.length === 1
+    ? title
+    : allUniqueCount > MAX_OPEN_TABS
+    ? `Opening the first ${MAX_OPEN_TABS} of ${allUniqueCount} HTTP(S) pages from “${title}”.`
+    : `From “${title}”.`;
+
+  const hasTargets = state.browsers.length > 0 ||
+    savedGroups.some((g) => Boolean(g.target)) ||
+    Boolean(presetTarget);
+  populateOpenTargetSelect($("open-set-target"), presetTarget || null, {
+    defaultValue: SYSTEM_TARGET_VALUE,
+    extraLeadingOption: {
+      value: "saved",
+      label: "Each page’s saved profile",
+    },
+  });
+  if (presetTarget === undefined) {
+    $("open-set-target").value = "saved";
+  } else if (presetTarget === null) {
+    $("open-set-target").value = SYSTEM_TARGET_VALUE;
+  }
+  $("open-set-target-wrap").hidden = !hasTargets;
   $("open-set-manage-profiles").hidden = !state.browsers.some((b) =>
     b.id !== "safari"
   );
   renderBrowserPermissionNote($("open-set-target-note"));
-  $("open-set-group").checked = capped.length > 1;
-  syncOpenSetControls();
+  $("open-set-group").checked = cappedTabs.length > 1;
   $("open-set-error").textContent = "";
+  renderOpenSetPreview();
   showDialog("open-set-dialog");
+  const missingSelect = $("open-set-groups").querySelector("select");
+  if (missingSelect) missingSelect.focus();
 }
 
 handleForm("open-set-form", "open-set-dialog", "open-set-error", async () => {
   if (!pendingOpenSet) return;
-  const target = decodeOpenTarget($("open-set-target").value);
-  const grouped = $("open-set-group").checked && !target?.workspaceId;
-  if (target) {
-    await openUrlsViaServer(pendingOpenSet.urls, {
+  const groups = resolvedOpenSetGroups();
+  if (!groups) {
+    throw new Error("Choose where to open pages with unavailable profiles.");
+  }
+  const wantGrouped = $("open-set-group").checked;
+  const isOneTimeOverride = $("open-set-target").value !== "saved";
+
+  if (groups.length === 1) {
+    const only = groups[0];
+    const urls = only.tabs.map((t) => t.url);
+    const grouped = wantGrouped && !only.target?.workspaceId;
+    if (only.target) {
+      await openUrlsViaServer(urls, {
+        newWindow: grouped,
+        target: only.target,
+        targetLabel: formatOpenTarget(only.target, state.browsers) +
+          (isOneTimeOverride ? " (one time)" : ""),
+      });
+      return;
+    }
+    if (globalThis.chrome?.runtime?.sendMessage) {
+      try {
+        await dispatchOpenSet({
+          title: pendingOpenSet.title,
+          urls,
+          newWindow: grouped,
+          group: grouped,
+        });
+        return;
+      } catch (error) {
+        console.error(error);
+        const result = await openUrlsViaServer(urls, {
+          newWindow: grouped,
+          silent: grouped,
+        });
+        if (grouped) {
+          toast(
+            `Opened ${result.opened} pages${
+              result.newWindow ? " in a new window" : ""
+            } (connect Chrome extension to group tabs)`,
+            { label: "Connect…", onClick: () => openConnection() },
+          );
+        }
+        return;
+      }
+    }
+    await openUrlsViaServer(urls, {
       newWindow: grouped,
-      target,
-      targetLabel: formatOpenTarget(target),
+      targetLabel: isOneTimeOverride ? "System default (one time)" : "",
     });
     return;
   }
-  if (globalThis.chrome?.runtime?.sendMessage) {
-    try {
-      await dispatchOpenSet({
-        ...pendingOpenSet,
-        newWindow: grouped,
-        group: grouped,
-      });
-      return;
-    } catch (error) {
-      console.error(error);
-      const result = await openUrlsViaServer(pendingOpenSet.urls, {
-        newWindow: grouped,
-        silent: grouped,
-      });
-      if (grouped) {
-        toast(
-          `Opened ${result.opened} pages${
-            result.newWindow ? " in a new window" : ""
-          } (connect Chrome extension to group tabs)`,
-          { label: "Connect…", onClick: () => openConnection() },
-        );
+
+  const summaryParts = [];
+  let totalOpened = 0;
+  for (const group of groups) {
+    const urls = group.tabs.map((t) => t.url);
+    const grouped = wantGrouped && !group.target?.workspaceId;
+    if (!group.target && globalThis.chrome?.runtime?.sendMessage) {
+      try {
+        await sendExtensionMessage(savedExtensionId(), {
+          type: "TAB_LIBRARY_OPEN_SET",
+          title: pendingOpenSet.title,
+          urls,
+          newWindow: grouped,
+          group: grouped,
+        });
+        totalOpened += urls.length;
+        summaryParts.push(`${urls.length} System default`);
+        continue;
+      } catch (error) {
+        console.error(error);
       }
-      return;
     }
+    await openUrlsViaServer(urls, {
+      newWindow: grouped,
+      target: group.target,
+      silent: true,
+    });
+    totalOpened += urls.length;
+    summaryParts.push(
+      `${urls.length} ${formatOpenTargetShort(group.target, state.browsers)}`,
+    );
   }
-  await openUrlsViaServer(pendingOpenSet.urls, { newWindow: grouped });
+  toast(
+    `Opened ${totalOpened} ${
+      totalOpened === 1 ? "page" : "pages"
+    }: ${summaryParts.join(", ")}`,
+  );
 });
 
 function openDisplayedPages({ pinnedOnly = false } = {}) {
@@ -5995,7 +7220,38 @@ function updateWorkspaceUrlPreview() {
   $("ws-url-preview").textContent = `${location.origin}/ws/${handle}`;
 }
 
-function openWorkspaceDialog(ws = null) {
+function updateWorkspaceOpenHelp() {
+  const help = $("ws-open-help");
+  const wrap = $("ws-open-target-wrap");
+  if (!help || !wrap) return;
+  const ws = state.editingWorkspace
+    ? workspaceById(state.editingWorkspace)
+    : null;
+  const target = decodeOpenTarget($("ws-open-target").value);
+  const missing = target &&
+    !isOpenTargetAvailable(target, state.browsers, state.browsersLoaded);
+  wrap.classList.toggle("is-warn", Boolean(missing));
+  if (!ws) {
+    help.textContent =
+      "Categories and pages in this library inherit this default unless overridden.";
+    return;
+  }
+  const wsTabs = state.allTabs.filter((t) => t.workspaceId === ws.id);
+  const catNames = [...new Set(wsTabs.map((t) => t.category).filter(Boolean))];
+  const inheritingCats = catNames.filter((c) =>
+    getCategoryOpenSetting(ws, c) === null
+  ).length;
+  const inheritingPages = wsTabs.filter((t) =>
+    resolvePageOpenTarget(t, ws).from === "library"
+  ).length;
+  help.textContent = `${inheritingCats} ${
+    inheritingCats === 1 ? "category" : "categories"
+  } and ${inheritingPages} ${
+    inheritingPages === 1 ? "page" : "pages"
+  } inherit this default. Categories and pages can override it.`;
+}
+
+function openWorkspaceDialog(ws = null, { focusOpensIn = false } = {}) {
   state.editingWorkspace = ws?.id ?? null;
   wsHandleTouched = Boolean(ws);
   $("workspace-dialog-title").textContent = ws
@@ -6018,6 +7274,7 @@ function openWorkspaceDialog(ws = null) {
     b.id !== "safari"
   );
   renderBrowserPermissionNote($("ws-open-target-note"));
+  updateWorkspaceOpenHelp();
   $("workspace-error").textContent = "";
 
   const manage = $("ws-manage");
@@ -6040,7 +7297,12 @@ function openWorkspaceDialog(ws = null) {
     deleteBtn.title = deleteBtn.disabled ? "Keep at least one library" : "";
   }
   showDialog("workspace-dialog");
+  if (focusOpensIn && !$("ws-open-target-wrap").hidden) {
+    $("ws-open-target").focus();
+  }
 }
+
+$("ws-open-target").addEventListener("change", updateWorkspaceOpenHelp);
 
 $("ws-name").addEventListener("input", () => {
   if (!state.editingWorkspace && !wsHandleTouched) {
@@ -6586,10 +7848,11 @@ handleForm(
         }
       }
     }
-    if (mergedOrder.length) {
-      const destWs = next.workspaces.find((ws) => ws.id === destId);
-      if (destWs) destWs.categoryOrder = mergedOrder;
+    const destWs = next.workspaces.find((ws) => ws.id === destId);
+    if (mergedOrder.length && destWs) {
+      destWs.categoryOrder = mergedOrder;
     }
+    mergeWorkspaceCategoryOpenTargets(selectedList, destWs);
     const sourceNames = selectedList.map((ws) => `“${ws.name}”`).join(" + ");
     await save(
       next,

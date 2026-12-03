@@ -55,6 +55,7 @@
         hidden><span id="staged-plan-message"></span><button id="review-staged-plan" type="button" class="link-btn">Review plan</button><button id="dismiss-staged-plan" type="button" class="link-btn" data-mutation>Dismiss</button></div>
       <div class="status-bar">
         <div id="lib-chips" class="lib-chips"></div>
+        <span id="lib-default-badge" class="lib-default-slot" hidden></span>
         <p id="status" class="status" role="status">Loading…</p>
         <div id="view-controls" class="view-controls" hidden>
           <button id="order-menu-btn" type="button" class="act view-order-btn"
@@ -133,6 +134,16 @@
         </div>
         <label>Tags<input id="page-tags"
             placeholder="documentation, infrastructure"></label>
+        <div id="page-open-target-wrap" class="field-group opens-well" hidden>
+          <div class="field-label-row">
+            <label class="field-label" for="page-open-target">Opens in</label>
+            <button id="page-manage-profiles" type="button" class="link-btn">Manage profiles…</button>
+          </div>
+          <select id="page-open-target"></select>
+          <div id="page-open-chain" class="open-chain" aria-label="Profile inheritance"></div>
+          <p id="page-open-help" class="field-note"></p>
+          <p id="page-open-target-note" class="field-note" hidden></p>
+        </div>
         <p id="editor-error" class="form-error" role="alert"></p>
         <div class="dialog-actions dialog-actions-split">
           <button type="button" id="page-remove-btn" class="button danger-subtle" data-mutation hidden>Remove</button>
@@ -168,6 +179,16 @@
           <label>New library name<input id="category-new-ws-name" maxlength="80"
               placeholder="e.g. Research, Side Projects"></label>
           <p id="category-new-ws-handle-note" class="field-note"></p>
+        </div>
+        <div id="cat-open-target-wrap" class="field-group opens-well" hidden>
+          <div class="field-label-row">
+            <label class="field-label" for="cat-open-target">Opens in</label>
+            <button id="cat-manage-profiles" type="button" class="link-btn">Manage profiles…</button>
+          </div>
+          <select id="cat-open-target"></select>
+          <div id="cat-open-chain" class="open-chain" aria-label="Profile inheritance"></div>
+          <p id="cat-open-help" class="field-note"></p>
+          <p id="cat-open-target-note" class="field-note" hidden></p>
         </div>
         <p id="rename-note"
           class="field-note">Rename this category or move all its pages to another library. Using an existing category name merges the two.</p>
@@ -253,14 +274,37 @@
             <button id="open-set-manage-profiles" type="button" class="link-btn">Manage profiles…</button>
           </div>
           <select id="open-set-target"></select>
+          <p id="open-set-target-help" class="field-note"></p>
         </div>
         <p id="open-set-target-note" class="field-note" hidden></p>
+        <div id="open-set-groups" class="open-groups" hidden></div>
         <label class="checkbox-label"><input id="open-set-group"
             type="checkbox" checked><span id="open-set-group-label">Group tabs in a new window</span></label>
         <p id="open-set-note" class="field-note" hidden></p>
         <p id="open-set-error" class="form-error" role="alert"></p>
         <div
-          class="dialog-actions"><button type="button" class="button" data-close="open-set-dialog">Cancel</button><button type="submit" class="button primary">Open pages</button></div>
+          class="dialog-actions"><button type="button" class="button" data-close="open-set-dialog">Cancel</button><button id="open-set-submit" type="submit" class="button primary">Open pages</button></div>
+      </form>
+    </dialog>
+
+    <dialog id="missing-target-dialog">
+      <form id="missing-target-form">
+        <div class="dialog-heading">
+          <h2 id="missing-target-title">Profile isn’t available</h2>
+          <button type="button" class="dialog-close" data-close="missing-target-dialog" aria-label="Close">×</button>
+        </div>
+        <p id="missing-target-desc" class="missing-notice"></p>
+        <label>Open this time in<select id="missing-target-select"></select></label>
+        <p id="missing-target-error" class="form-error" role="alert"></p>
+        <div class="dialog-actions dialog-actions-split">
+          <div class="dialog-actions-left">
+            <button id="missing-target-edit-btn" type="button" class="link-btn">Edit page to change its profile</button>
+          </div>
+          <div class="dialog-actions-right">
+            <button type="button" class="button" data-close="missing-target-dialog">Cancel</button>
+            <button id="missing-target-submit" type="submit" class="button primary" disabled>Open</button>
+          </div>
+        </div>
       </form>
     </dialog>
 
@@ -306,14 +350,15 @@
           <legend>Color</legend>
           <div id="ws-colors" class="color-swatches"></div>
         </fieldset>
-        <div id="ws-open-target-wrap" class="field-group" hidden>
+        <div id="ws-open-target-wrap" class="field-group opens-well" hidden>
           <div class="field-label-row">
-            <label class="field-label" for="ws-open-target">Default browser / profile</label>
+            <label class="field-label" for="ws-open-target">Opens in</label>
             <button id="ws-manage-profiles" type="button" class="link-btn">Manage profiles…</button>
           </div>
           <select id="ws-open-target"></select>
+          <p id="ws-open-help" class="field-note"></p>
+          <p id="ws-open-target-note" class="field-note" hidden></p>
         </div>
-        <p id="ws-open-target-note" class="field-note" hidden></p>
         <p id="workspace-error" class="form-error" role="alert"></p>
         <div class="dialog-actions dialog-actions-split">
           <div id="ws-manage" class="dialog-actions-left" hidden>

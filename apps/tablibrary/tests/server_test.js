@@ -602,6 +602,10 @@ Deno.test("site icons API saves validated icons without changing the library rev
       const signals = await fetch(origin + "/page-signals.js");
       assert.equal(signals.status, 200);
       assert.match(await signals.text(), /export function cleanTitle/);
+
+      const openTargets = await fetch(origin + "/open-targets.js");
+      assert.equal(openTargets.status, 200);
+      assert.match(await openTargets.text(), /export function resolvePageOpenTarget/);
     } finally {
       await server.shutdown();
       await server.finished;

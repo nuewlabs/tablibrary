@@ -129,9 +129,15 @@ hidden until you ask for it.
 - **Launcher & PWA:** bookmark or trigger `http://localhost:8765/ws/<handle>?q=<query>`
   from Raycast/Alfred/Shortcuts, or install TabLibrary as a per-profile app
   window in Chrome/Edge via its web app manifest (`/manifest.webmanifest`).
-- **Page actions:** hover a row (or highlight it with the arrow keys) for **Copy
-  URL**, **Move to category** (also moves across workspaces), **Edit**, and
-  **Remove**. Chrome-only, file, and `about:` URLs are copied instead of opened,
+- **Page & category actions:** clicking a page title opens it in its resolved
+  browser profile (inheriting `Page → Category → Library → System default`).
+  Every page row and category header displays **⋯**; resting a mouse on **⋯**
+  opens its action menu without taking focus, and clicking **⋯** pins it open.
+  Page actions offer **Open in…** (one-time profile picker), **Copy**, **Edit**,
+  and **Remove**; category actions offer split **Open all | ▾**, **Filter**,
+  **Edit**, and **Order**. Override badges appear only where a category or page
+  sets its own profile, and each level's **Edit** dialog controls its saved
+  default. Chrome-only, file, and `about:` URLs are copied instead of opened,
   because ordinary web pages cannot open those schemes.
 - **Rename category:** filter to a category and use the link next to the page
   count. Using an existing name merges the two categories within the active
@@ -208,9 +214,10 @@ sqlite3 "$HOME/Library/Application Support/TabLibrary/tablibrary.db" "SELECT wor
    save. Existing categories and tags from JSON imports are retained.
 
 You can also use **Save this page…** from the extension popup (a page already
-in the library opens as an update), or open a saved
-category/workspace back into the browser using the **↗** button on any category
-card (**Open in browser**).
+in the library opens as an update), or open a saved category, library, or search
+result back into the browser using **Open all | ▾** in the status bar or any
+category's **⋯** menu—respecting each page's saved profile or choosing a
+one-time profile without changing saved defaults.
 
 The connection ID is remembered in each browser profile's local storage; tab
 data is not. Incognito is excluded unless the extension is explicitly allowed in
