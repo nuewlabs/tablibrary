@@ -51,6 +51,7 @@ import {
   normalizeOpenSetting,
   normalizeOpenTarget,
   openTargetColor,
+  openTargetLabelParts,
   resolveCategoryOpenTarget,
   resolveEffectiveOpenTarget,
   resolveLibraryOpenTarget,
@@ -2156,9 +2157,8 @@ function row(
         dest: {
           target: fallbackTarget,
           nodes: [
-            "Name opens in ",
-            el("b", "", formatOpenTargetShort(fallbackTarget, state.browsers)),
-            ` · ${formatOpenTargetShort(defaultTarget, state.browsers)} unavailable`,
+            ...openTargetLabelNodes(fallbackTarget),
+            ` · ${openTargetLabelText(defaultTarget)} unavailable`,
           ],
         },
       });
@@ -2167,16 +2167,15 @@ function row(
         ? "set here"
         : resolved.from === "category"
         ? `from “${resolved.sourceName}”`
-        : resolved.sourceName
-        ? `from ${resolved.sourceName} library`
-        : "from library";
+        : currentWorkspace() || !resolved.sourceName
+        ? ""
+        : `from ${resolved.sourceName} library`;
       items.push({
         dest: {
           target: defaultTarget,
           nodes: [
-            "Name opens in ",
-            el("b", "", formatOpenTargetShort(defaultTarget, state.browsers)),
-            ` · ${origin}`,
+            ...openTargetLabelNodes(defaultTarget),
+            ...(origin ? [` · ${origin}`] : []),
           ],
         },
       });
@@ -2647,21 +2646,14 @@ function render() {
             state.browsers,
             state.browsersLoaded,
           );
-          const lead = uniqueCount === 1
-            ? "1 page opens in "
-            : `${uniqueCount} pages open in `;
+          const count = uniqueCount === 1 ? "1 page" : `${uniqueCount} pages`;
           items.push({
             dest: {
               target: only.target,
               warn: !avail,
               nodes: [
-                lead,
-                el(
-                  "b",
-                  "",
-                  formatOpenTargetShort(only.target, state.browsers) +
-                    (avail ? "" : " (not found)"),
-                ),
+                ...openTargetLabelNodes(only.target),
+                avail ? ` · ${count}` : ` not found · ${count}`,
               ],
             },
           });
@@ -3244,6 +3236,16 @@ function makeContextAction(item, extraClass = "") {
     item.action();
   });
   return btn;
+}
+
+function openTargetLabelNodes(target) {
+  const { profile, browser } = openTargetLabelParts(target, state.browsers);
+  return profile ? [el("b", "", profile), ` ${browser}`] : [el("b", "", browser)];
+}
+
+function openTargetLabelText(target) {
+  const { profile, browser } = openTargetLabelParts(target, state.browsers);
+  return profile ? `${profile} ${browser}` : browser;
 }
 
 function renderContextDest(dest) {
