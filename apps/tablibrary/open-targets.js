@@ -164,15 +164,20 @@ export function formatOpenTarget(raw, browsers = []) {
   return `${browserName} · ${profileName}`;
 }
 
-export function formatOpenTargetShort(raw, browsers = []) {
+/**
+ * Splits a target into display parts. `profile` is empty when the target has
+ * no profile (System default, Safari, or a browser without a chosen profile).
+ */
+export function openTargetLabelParts(raw, browsers = []) {
   const target = normalizeOpenTarget(raw);
-  if (!target) return "System default";
-  const browser = browsers.find((b) => b.id === target.browserId);
+  if (!target) return { profile: "", browser: "System default" };
+  const browserName = shortBrowserName(target.browserId, browsers);
   if (
     target.browserId === "safari" || (!target.profileId && !target.workspaceId)
   ) {
-    return shortBrowserName(target.browserId, browsers);
+    return { profile: "", browser: browserName };
   }
+  const browser = browsers.find((b) => b.id === target.browserId);
   const profile = browser?.profiles?.find((p) => p.id === target.profileId) ||
     (!target.profileId
       ? browser?.profiles?.find((p) => p.id === "Default")
@@ -180,9 +185,17 @@ export function formatOpenTargetShort(raw, browsers = []) {
   const profileName = profile?.name || target.profileId || "Default";
   if (target.workspaceId) {
     const ws = profile?.workspaces?.find((w) => w.id === target.workspaceId);
-    return `${profileName} › ${ws?.name || target.workspaceId}`;
+    return {
+      profile: `${profileName} › ${ws?.name || target.workspaceId}`,
+      browser: browserName,
+    };
   }
-  return profileName;
+  return { profile: profileName, browser: browserName };
+}
+
+export function formatOpenTargetShort(raw, browsers = []) {
+  const { profile, browser } = openTargetLabelParts(raw, browsers);
+  return profile || browser;
 }
 
 export function getCategoryOpenSetting(workspace, categoryName) {

@@ -14,6 +14,7 @@ import {
   mergeWorkspaceCategoryOpenTargets,
   normalizeOpenSetting,
   normalizeOpenTarget,
+  openTargetLabelParts,
   resolveCategoryOpenTarget,
   resolveEffectiveOpenTarget,
   resolvePageOpenTarget,
@@ -200,6 +201,24 @@ Deno.test("isOpenTargetAvailable checks profiles and workspaces only after brows
   assert.equal(
     formatOpenTargetShort(validWorkspace, BROWSERS),
     "Client A › Project X",
+  );
+});
+
+Deno.test("label parts name the profile first and the browser without its vendor", () => {
+  assert.deepEqual(
+    openTargetLabelParts(
+      { browserId: "chrome", profileId: "Default" },
+      BROWSERS,
+    ),
+    { profile: "Personal", browser: "Chrome" },
+  );
+  assert.deepEqual(
+    openTargetLabelParts({ browserId: "safari" }, BROWSERS),
+    { profile: "", browser: "Safari" },
+  );
+  assert.deepEqual(
+    openTargetLabelParts(null, BROWSERS),
+    { profile: "", browser: "System default" },
   );
 });
 
