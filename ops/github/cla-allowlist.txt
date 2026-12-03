@@ -1,0 +1,9 @@
+# GitHub logins that do not accept the individual CLA on pull requests.
+# Bots are skipped automatically.
+#
+# NuewLabs founder: contributions reach NuewLabs, Inc. through the founder IP
+# assignment.
+rabadiw
+#
+# Designated Employees under a signed entity CLA (CLA-ENTITY.md Schedule A):
+# one login per line, with the entity name in a comment.

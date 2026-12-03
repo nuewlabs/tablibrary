@@ -306,7 +306,7 @@ commercial licenses available.
 ## 5. Phased Rollout
 
 1. **Developer path:** `LICENSE`, CLA, root README developer section. Ships
-   when the repository goes public, after the legal review in
+   when the repository goes public, after the going-public gate in
    [and.261127.browsing-memory-positioning.md](./and.261127.browsing-memory-positioning.md)
    §4.5.
 2. **Extension in stores:** Chrome Web Store listing, key alignment,

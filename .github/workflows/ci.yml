@@ -1,0 +1,61 @@
+# SPDX-FileCopyrightText: 2026 NuewLabs, Inc.
+# SPDX-License-Identifier: AGPL-3.0-only
+# Runs the checks in CONTRIBUTING.md. The job names are required status
+# checks in ops/github/rulesets/main.json; rename them in both places.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  MANIFEST: apps/tablibrary/Cargo.toml
+
+jobs:
+  test:
+    name: Test
+    # macOS is the only supported platform; service and browser code is
+    # macOS-specific.
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps/tablibrary
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: v2.x
+      - run: cargo fmt --manifest-path "$MANIFEST" --check
+      - run: cargo clippy --manifest-path "$MANIFEST" --all-targets -- -D warnings
+      - run: cargo build --release --manifest-path "$MANIFEST"
+      - run: cargo test --manifest-path "$MANIFEST"
+      - run: deno test --allow-read --allow-write --allow-net=127.0.0.1 --allow-run=/bin/bash --allow-env apps/tablibrary/tests
+      - run: deno test --allow-read --allow-write --allow-run=/bin/bash --allow-env apps/browser-extension/tests
+      - run: deno test ops/github/tests
+
+  repository:
+    name: Repository checks
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          install_args: cargo-deny
+      - run: cargo deny check licenses bans sources
+        working-directory: apps/tablibrary
+      - run: ops/checks/name-check.sh
+      - run: ops/checks/license-headers.sh

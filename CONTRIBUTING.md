@@ -60,6 +60,7 @@ cargo build --release --manifest-path apps/tablibrary/Cargo.toml
 cargo test --manifest-path apps/tablibrary/Cargo.toml
 deno test --allow-read --allow-write --allow-net=127.0.0.1 --allow-run=/bin/bash --allow-env apps/tablibrary/tests
 deno test --allow-read --allow-write --allow-run=/bin/bash --allow-env apps/browser-extension/tests
+deno test ops/github/tests
 (cd apps/tablibrary && cargo deny check licenses bans sources)
 ops/checks/name-check.sh
 ops/checks/license-headers.sh
@@ -68,6 +69,20 @@ ops/checks/license-headers.sh
 A new dependency must use a license on the allow list in
 `apps/tablibrary/deny.toml`; adding a license to that list needs a decision
 record.
+
+## Open a pull request
+
+- **Branch from `main`** in your fork. `main` accepts changes only through
+  pull requests.
+- **CI runs the checks above** on every pull request. Both the **Test** and
+  **Repository checks** jobs must pass.
+- **The CLA check** asks each commit author who has not yet accepted the CLA
+  to reply with the exact sentence it gives. Commits must use an email linked
+  to your GitHub account.
+- **A maintainer reviews** every pull request. A new push after approval
+  needs a fresh approval, and every review thread must be resolved.
+- **Pull requests merge by squash.** The pull request title becomes the
+  commit title on `main`, so write it as one imperative line.
 
 ## Rules
 

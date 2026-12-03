@@ -189,10 +189,13 @@ spec/
 - **Dependencies:** `cargo deny` holds every dependency license to an allow
   list compatible with AGPL and commercial distribution; each release ships
   `THIRD-PARTY-NOTICES.md`.
-- A lawyer reviews the licensing, CLA, trademark, privacy, and security
-  documents, the commercial license terms, the founder IP assignment, and the
-  copyright status of AI-assisted code. The repository stays private until
-  that review is complete.
+- **Going public:** the repository goes public once three things are done:
+  - the founder IP assignment is signed;
+  - the CLA check runs on pull requests;
+  - a lawyer has reviewed the CLA.
+- **After going public:** a lawyer reviews the licensing, trademark, privacy,
+  and security documents, the commercial license terms, and the copyright
+  status of AI-assisted code.
 
 ### 4.6 Platform trajectory
 
@@ -251,7 +254,8 @@ never report usage.
 - Organizations adopt freely, and closed products that embed the engine pay.
 
 ### Negative
-- A CLA and a lawyer review before going public.
+- A signed IP assignment, a CLA check, and a lawyer's CLA review before going
+  public.
 - Two MCP transports to build, secure, and test.
 - Published contracts limit how freely the format and tools can change.
 - Windows and Linux service adapters add platform code to maintain.
@@ -265,6 +269,7 @@ never report usage.
 | A local HTTP endpoint is attacked from a web page | Medium | Bearer token, loopback `Origin` checks, `127.0.0.1` binding, reviewed writes. |
 | A competing local memory server becomes the standard first | Medium | Publish the contracts and Registry listing in the first public release. |
 | "TabLibrary" is generic, so it is hard to search for and to protect as a trademark | Medium | Use the brand line "TabLibrary by NuewLabs" in stores, the MCP Registry, and the README; revisit the name before 1.0, when a rename still allows migrating installs. |
+| The review after going public finds a defect in the licensing, trademark, or privacy documents | Medium | These documents can be revised for later versions. The CLA, which binds every past contribution, is reviewed before going public. |
 | Commercial revenue stays small | High | License revenue is a bonus in the base case; team features and support for organizations remain open later. |
 
 ## 8. Related Records
