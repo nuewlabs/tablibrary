@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-FileCopyrightText: 2026 NuewLabs, Inc.
+# SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 # Fails when a source file lacks its SPDX license header in the first lines.
 set -euo pipefail

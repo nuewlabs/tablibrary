@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 NuewLabs, Inc.
+// SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::model::LibraryError;
@@ -88,7 +88,7 @@ pub fn stage_extension(extension_dir: &Path, port: u16) -> Result<(), LibraryErr
         fs::write(extension_dir.join(rel_path), bytes)?;
     }
     let config_js = format!(
-        "// SPDX-FileCopyrightText: 2026 NuewLabs, Inc.\n\
+        "// SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors\n\
          // SPDX-License-Identifier: AGPL-3.0-only\n\
          \n\
          export const DEFAULT_PORT = {port};\n"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-FileCopyrightText: 2026 NuewLabs, Inc.
+# SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 # Applies the repository's merge and security settings and every ruleset in
 # ops/github/rulesets/. Safe to rerun.

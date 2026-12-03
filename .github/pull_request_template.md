@@ -6,7 +6,8 @@ Link the issue or decision record.
 
 ## Checklist
 
-- [ ] Signed the CLA (`CLA.md`).
+- [ ] Accepted the CLA (`CLA.md`) through the CLA check on this pull request.
+- [ ] Marked which parts, if any, an AI tool generated (CLA section 5).
 - [ ] Recorded any architecture, data, privacy, or UX decision in `product/decisions/`.
 - [ ] Ran the checks in `CONTRIBUTING.md` → Check your change.
 - [ ] No personal data in code, tests, or screenshots.

@@ -164,9 +164,12 @@ spec/
 | `spec/**` (contracts) | `Apache-2.0` |
 | Distributing a combined work without releasing its source, or organizations that need non-AGPL terms | Commercial license |
 
-- **Copyright holder:** NuewLabs, Inc., a Texas corporation. The founder's
-  work reaches the company through a written IP assignment. Every source file
-  carries an SPDX header, enforced by `ops/checks/license-headers.sh`.
+- **Copyright:** NuewLabs, Inc., a Texas corporation, and contributors.
+  - The founder's work reaches the company through a written IP assignment.
+  - Contributors keep their copyright and license it to NuewLabs through the
+    CLA.
+  - Every source file carries an SPDX header naming "NuewLabs, Inc. and
+    contributors", enforced by `ops/checks/license-headers.sh`.
 - **`LICENSING.md`** states the model in plain language:
   - Anyone may use TabLibrary for free, including at work and inside
     organizations.

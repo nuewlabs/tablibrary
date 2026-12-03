@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 NuewLabs, Inc.
+// SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::model::{LibraryError, MAX_TAG_CHARS, MAX_TAGS, PINNED_CATEGORY, is_pinned_tab};

@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 NuewLabs, Inc.
+// SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use rusqlite::{Connection, OpenFlags};
@@ -833,7 +833,7 @@ fn extension_staging_writes_bundle_and_custom_port() {
     let config_js = fs::read_to_string(ext_dir.join("config.js")).unwrap();
     assert_eq!(
         config_js,
-        "// SPDX-FileCopyrightText: 2026 NuewLabs, Inc.\n\
+        "// SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors\n\
          // SPDX-License-Identifier: AGPL-3.0-only\n\
          \n\
          export const DEFAULT_PORT = 9123;\n"

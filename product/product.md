@@ -182,8 +182,8 @@ On startup, `apps/tablibrary` initializes the library:
 
 ## 7. Licensing
 
-- Code is `AGPL-3.0-only`, copyright NuewLabs, Inc.; commercial licenses
-  cover closed distribution of combined works. See
+- Code is `AGPL-3.0-only`, copyright NuewLabs, Inc. and contributors;
+  commercial licenses cover closed distribution of combined works. See
   [LICENSING.md](../LICENSING.md).
 - Contributions come in under the individual or entity CLA, which license
   them to NuewLabs, Inc. only.

@@ -1,6 +1,6 @@
 # Licensing
 
-Copyright © 2026 NuewLabs, Inc., a Texas corporation.
+Copyright © 2026 NuewLabs, Inc., a Texas corporation, and contributors.
 
 TabLibrary by NuewLabs is open source under the
 [GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`).

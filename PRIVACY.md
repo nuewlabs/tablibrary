@@ -1,7 +1,7 @@
 # Privacy Policy
 
 **Effective:** 2026-11-27\
-**Last updated:** 2026-11-27
+**Last updated:** 2026-12-02
 
 This policy covers the TabLibrary app and the TabLibrary browser extension.
 They are made by NuewLabs, Inc., a Texas corporation ("NuewLabs"),
@@ -62,7 +62,7 @@ the URLs it shares. A connected AI app can request full URLs, including query
 strings, which can contain private tokens. What the AI app does with that
 data is governed by its provider's privacy policy.
 
-## When you contact NuewLabs
+## When you contact or contribute
 
 When you email `contact@nuewlabs.com`, open a GitHub issue, or report a
 security issue, NuewLabs receives what you send, such as your name, email
@@ -71,8 +71,17 @@ based on its legitimate interest in supporting TabLibrary. Emails are kept for
 as long as needed to handle your request and no longer than 24 months. GitHub
 issues are public and governed by GitHub's terms.
 
+When you accept the CLA on a pull request, NuewLabs records your GitHub
+account name and ID, the CLA version, the date, and links to the pull request
+and your comment. The record is kept on the `cla-signatures` branch of the
+public repository for as long as NuewLabs distributes your contribution,
+because it is the record of the license you granted. Commits you contribute
+carry the name and email address set in your Git configuration and stay in
+the public history.
+
 Ask `contact@nuewlabs.com` to see, correct, or delete what NuewLabs holds
-about you, or to object to its use. If you are in the European Economic Area
+about you, or to object to its use. CLA records and commit history are kept
+as described above. If you are in the European Economic Area
 or the United Kingdom, you may also complain to your data protection
 authority.
 

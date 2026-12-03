@@ -12,8 +12,8 @@
 - **Decisions first.** Record a change to architecture, data, privacy, or UX
   in [product/decisions/](product/decisions/README.md) before building it.
   Open an issue first for anything larger than a fix.
-- **Send code only through pull requests.** Code pasted into issues or
-  discussions is not covered by the CLA and cannot be used.
+- **Send code only through pull requests.** Code in an issue or discussion
+  from someone who has not accepted the CLA cannot be used.
 - **Follow the [Code of Conduct](CODE_OF_CONDUCT.md).** Its community leaders
   are the NuewLabs maintainers.
 - **Report security issues privately** as described in
@@ -97,7 +97,7 @@ record.
   style, after any `#!` or `<!doctype html>` line:
 
   ```text
-  SPDX-FileCopyrightText: 2026 NuewLabs, Inc.
+  SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors
   SPDX-License-Identifier: AGPL-3.0-only
   ```
 - **Test behavior.** Name each test after the behavior it proves.
