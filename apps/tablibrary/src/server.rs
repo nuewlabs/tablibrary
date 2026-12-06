@@ -4,8 +4,8 @@
 use crate::browsers;
 use crate::model::{
     DEFAULT_CATEGORY, LibraryError, MAX_BODY_BYTES, MAX_TAGS, PINNED_CATEGORY, find_workspace,
-    is_pinned_tab, new_page_record, normalize_tags_array, validate_site_icons, workspace_groups,
-    workspace_tabs,
+    is_pinned_tab, new_page_record, normalize_tags_array, validate_note_markdown,
+    validate_site_icons, workspace_groups, workspace_tabs,
 };
 use crate::query::{build_url_counts, parse_query, score_tab_with_workspaces};
 use crate::storage::{Library, RestoreOptions, StagedPlan, now_iso_utc, set_private_file_perms};
@@ -35,6 +35,7 @@ const MAX_OPEN_URLS: usize = 50;
 const EMBED_INDEX_HTML: &[u8] = include_bytes!("../index.html");
 const EMBED_APP_JS: &[u8] = include_bytes!("../app.js");
 const EMBED_QUERY_JS: &[u8] = include_bytes!("../query.js");
+const EMBED_NOTES_JS: &[u8] = include_bytes!("../notes.js");
 const EMBED_ORGANIZER_JS: &[u8] = include_bytes!("../organizer.js");
 const EMBED_PAGE_SIGNALS_JS: &[u8] = include_bytes!("../page-signals.js");
 const EMBED_OPEN_TARGETS_JS: &[u8] = include_bytes!("../open-targets.js");
@@ -239,6 +240,17 @@ fn build_router(state: AppState) -> Router {
                     "query.js",
                     "text/javascript; charset=utf-8",
                     EMBED_QUERY_JS,
+                )
+            }),
+        )
+        .route(
+            "/notes.js",
+            get(|State(s): State<AppState>| async move {
+                static_response(
+                    &s,
+                    "notes.js",
+                    "text/javascript; charset=utf-8",
+                    EMBED_NOTES_JS,
                 )
             }),
         )
@@ -1462,6 +1474,19 @@ async fn post_ws_page(
         } else {
             category
         };
+    let notes_markdown = match obj.get("notesMarkdown") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => match validate_note_markdown(s) {
+            Ok(v) => v,
+            Err(err) => return map_library_error("Add page validation failed", err),
+        },
+        Some(_) => {
+            return json_response(
+                StatusCode::BAD_REQUEST,
+                json!({ "error": "notesMarkdown must be text." }),
+            );
+        }
+    };
 
     let result = {
         let mut guard = match state.library.lock() {
@@ -1479,15 +1504,15 @@ async fn post_ws_page(
                 .get_mut("tabs")
                 .and_then(Value::as_array_mut)
                 .ok_or_else(|| LibraryError::Validation("Library is missing tabs array.".into()))?;
-            let (_, new_page) = new_page_record(
-                &ws_id,
-                tabs.len(),
-                raw_url,
-                &title,
-                &category,
-                tags,
-                &now_iso_utc(),
-            );
+            let now = now_iso_utc();
+            let (_, mut new_page) =
+                new_page_record(&ws_id, tabs.len(), raw_url, &title, &category, tags, &now);
+            if let Some(ref note) = notes_markdown
+                && let Some(page_obj) = new_page.as_object_mut()
+            {
+                page_obj.insert("notesMarkdown".into(), json!(note));
+                page_obj.insert("noteUpdatedAt".into(), json!(now));
+            }
             tabs.push(new_page.clone());
             let saved = guard.save_with_label(
                 &next_doc,
@@ -1606,6 +1631,7 @@ async fn patch_ws_page(
         "removeTags",
         "pinned",
         "workspaceId",
+        "notesMarkdown",
     ]
     .iter()
     .any(|k| obj.contains_key(*k));
@@ -1615,6 +1641,16 @@ async fn patch_ws_page(
             json!({ "error": "No updatable page fields were provided." }),
         );
     }
+    let record_snapshot = match obj.get("recordSnapshot") {
+        None | Some(Value::Null) => true,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => {
+            return json_response(
+                StatusCode::BAD_REQUEST,
+                json!({ "error": "recordSnapshot must be a boolean." }),
+            );
+        }
+    };
 
     let result = {
         let mut guard = match state.library.lock() {
@@ -1747,12 +1783,54 @@ async fn patch_ws_page(
                 }
                 tab_obj.insert("tags".into(), json!(current));
             }
+            if let Some(v) = obj.get("notesMarkdown") {
+                match v {
+                    Value::Null => {
+                        tab_obj.remove("notesMarkdown");
+                        tab_obj.remove("noteUpdatedAt");
+                    }
+                    Value::String(s) => match validate_note_markdown(s)? {
+                        Some(note) => {
+                            tab_obj.insert("notesMarkdown".into(), json!(note));
+                            tab_obj.insert("noteUpdatedAt".into(), json!(now_iso_utc()));
+                        }
+                        None => {
+                            tab_obj.remove("notesMarkdown");
+                            tab_obj.remove("noteUpdatedAt");
+                        }
+                    },
+                    _ => {
+                        return Err(LibraryError::Validation(
+                            "notesMarkdown must be text.".into(),
+                        ));
+                    }
+                }
+            }
 
             let updated_page = tabs[idx].clone();
-            let saved = guard.save_with_label(
+            let note_only = obj.contains_key("notesMarkdown")
+                && ![
+                    "title",
+                    "url",
+                    "category",
+                    "tags",
+                    "addTags",
+                    "removeTags",
+                    "pinned",
+                    "workspaceId",
+                ]
+                .iter()
+                .any(|k| obj.contains_key(*k));
+            let label = if note_only {
+                "Before updating page note"
+            } else {
+                "Before API update page"
+            };
+            let saved = guard.save_with_options(
                 &next_doc,
                 &lib_state.version,
-                Some("Before API update page"),
+                Some(label),
+                record_snapshot,
             )?;
             Ok((updated_page, saved))
         })

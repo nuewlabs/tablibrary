@@ -14,6 +14,7 @@ pub enum IsFlag {
     Review,
     Dupe,
     Stale,
+    Note,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -28,6 +29,8 @@ pub struct ParsedQuery {
     pub neg_categories: Vec<Vec<String>>,
     pub states: Vec<Vec<IsFlag>>,
     pub neg_states: Vec<Vec<IsFlag>>,
+    pub notes: Vec<Vec<String>>,
+    pub neg_notes: Vec<Vec<String>>,
     pub words: Vec<String>,
     pub neg_words: Vec<String>,
     pub has_structured: bool,
@@ -39,6 +42,7 @@ fn normalize_is_flag(raw: &str) -> Option<IsFlag> {
         "review" => Some(IsFlag::Review),
         "dupe" | "duplicate" | "duplicates" => Some(IsFlag::Dupe),
         "stale" => Some(IsFlag::Stale),
+        "note" | "notes" => Some(IsFlag::Note),
         _ => None,
     }
 }
@@ -58,6 +62,8 @@ fn is_operator_key(key: &str) -> bool {
             | "cat"
             | "category"
             | "is"
+            | "note"
+            | "notes"
     )
 }
 
@@ -199,6 +205,14 @@ fn apply_operator(parsed: &mut ParsedQuery, key: &str, negated: bool, values: Ve
                 parsed.neg_states.push(flags);
             } else {
                 parsed.states.push(flags);
+            }
+            parsed.has_structured = true;
+        }
+        "note" | "notes" => {
+            if negated {
+                parsed.neg_notes.push(values);
+            } else {
+                parsed.notes.push(values);
             }
             parsed.has_structured = true;
         }
@@ -371,6 +385,10 @@ fn state_matches(tab: &Value, flag: IsFlag, dupes: &HashMap<String, usize>) -> b
                     .filter_map(Value::as_str)
                     .any(|t| t.eq_ignore_ascii_case("stale"))
             }),
+        IsFlag::Note => tab
+            .get("notesMarkdown")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty()),
     }
 }
 
@@ -422,6 +440,12 @@ pub fn matches_filters_with_workspaces(
             || (!tab_ws_name_lower.is_empty() && category_matches(&tab_ws_name_lower, needle))
     };
 
+    let tab_note_lower = tab
+        .get("notesMarkdown")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_lowercase();
+
     if !matches_group_clauses(&parsed.libraries, &parsed.neg_libraries, ws_match)
         || !matches_group_clauses(&parsed.tags, &parsed.neg_tags, |needle| {
             tab_tags_lower.iter().any(|t| t == needle)
@@ -434,6 +458,9 @@ pub fn matches_filters_with_workspaces(
         })
         || !matches_group_clauses(&parsed.states, &parsed.neg_states, |&flag| {
             state_matches(tab, flag, dupes)
+        })
+        || !matches_group_clauses(&parsed.notes, &parsed.neg_notes, |needle| {
+            !needle.is_empty() && tab_note_lower.contains(needle.as_str())
         })
     {
         return false;

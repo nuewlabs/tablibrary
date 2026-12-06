@@ -124,9 +124,22 @@ A standalone Rust background service, CLI, and local web dashboard:
   view so saved pages are never lost across contexts.
 - **Scannable page rows:** locally cached site icons, page-type badges, clean
   titles with identifier tokens, an open-in-browser dot, duplicate and stale
-  badges, steady tag colors, saved age, domain groups inside cards, and a
-  compact layout let a person find a page at a glance
+  badges, a subtle note badge when a page has notes, steady tag colors, saved
+  age, domain groups inside cards, and a compact layout let a person find a
+  page at a glance
   ([and.261126.scannable-page-rows.md](./decisions/and.261126.scannable-page-rows.md)).
+- **Running Markdown notes:** each saved page can keep one running Markdown
+  note (`notesMarkdown` / `noteUpdatedAt` in `pages.extra`, up to 256 KiB
+  UTF-8). The slide-over Notes drawer opens existing notes in sanitized
+  **Read** view (empty notes open straight to **Edit**), supports `Read | Edit
+  | Split` modes (`Cmd/Ctrl+E`), expandable width, clickable `- [ ]` task
+  checkboxes, copyable fenced code blocks, a heading outline, lightweight
+  formatting shortcuts, debounced autosave with session-coalesced history
+  snapshots, **Copy MD** / **Export `.md`**, an optional capture-time note in
+  **Add/Edit page**, and `is:note` / `note:<term>` search filters without
+  altering default search ranking. Notes are plaintext in library exports and
+  excluded from MCP and AI prompts by default
+  ([and.261206.page-notes-and-credentials.md](./decisions/and.261206.page-notes-and-credentials.md)).
 - **Library curation & AI-assisted organization:** Keyboard navigation (`/` search,
   `↑`/`↓` select, `Enter` open, `Esc` clear), inline add/edit/remove, move
   across categories and workspaces, rename or merge categories, live Chrome tab
@@ -194,6 +207,12 @@ On startup, `apps/tablibrary` initializes the library:
 
 ## 8. Future Directions
 
+- **Linked logins & sensitive notes (Proposed, Phase 2):** Separate login
+  panel and optional encrypted sensitive section beside running notes.
+  Existing password-manager links and an opt-in local vault remain alternatives
+  pending bounded prototypes and an acceptance decision. Credentials stay
+  outside `notesMarkdown`, library exports, snapshots, and MCP; see
+  [Page Notes & Linked Login Credentials](./decisions/and.261206.page-notes-and-credentials.md).
 - **Direct LLM provider integrations (Phase 2):** Optional direct API & local
   CLI/Ollama connectors plugging into the existing `schemaVersion: 1` Patch Plan
   contract on top of Phase 1's copy/paste workflow.

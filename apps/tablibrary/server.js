@@ -15,8 +15,21 @@ import {
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const MAX_BODY = 8 * 1024 * 1024;
+const MAX_NOTE_BYTES = 256 * 1024;
 const STARTED_AT = Date.now();
 const encoder = new TextEncoder();
+
+function validateNoteMarkdown(raw) {
+  if (typeof raw !== "string") {
+    throw new ValidationError("Page notes must be text.");
+  }
+  if (encoder.encode(raw).length > MAX_NOTE_BYTES) {
+    throw new ValidationError(
+      `Page note exceeds the ${MAX_NOTE_BYTES / 1024} KiB limit.`,
+    );
+  }
+  return raw.trim() ? raw : null;
+}
 
 export class ValidationError extends Error {}
 export class ConflictError extends Error {
@@ -337,6 +350,18 @@ export function validate(data) {
       throw new ValidationError(
         "Tags must be a list of up to 64 nonempty labels.",
       );
+    }
+    if (tab.notesMarkdown !== undefined && tab.notesMarkdown !== null) {
+      validateNoteMarkdown(tab.notesMarkdown);
+    }
+    if (tab.noteUpdatedAt !== undefined && tab.noteUpdatedAt !== null) {
+      if (
+        typeof tab.noteUpdatedAt !== "string" || tab.noteUpdatedAt.length > 64
+      ) {
+        throw new ValidationError(
+          "noteUpdatedAt must be text of at most 64 characters.",
+        );
+      }
     }
   }
 }
@@ -1650,9 +1675,19 @@ export async function handleRequest(request, library, port, configPath = null) {
           "removeTags",
           "pinned",
           "workspaceId",
+          "notesMarkdown",
         ];
         if (!mutableKeys.some((k) => k in body)) {
           throw new ValidationError("No updatable page fields were provided.");
+        }
+        let recordSnapshot = true;
+        if (
+          body.recordSnapshot !== undefined && body.recordSnapshot !== null
+        ) {
+          if (typeof body.recordSnapshot !== "boolean") {
+            throw new ValidationError("recordSnapshot must be a boolean.");
+          }
+          recordSnapshot = body.recordSnapshot;
         }
 
         const state = library.read();
@@ -1742,9 +1777,37 @@ export async function handleRequest(request, library, port, configPath = null) {
           }
           tab.tags = current;
         }
+        if ("notesMarkdown" in body) {
+          if (body.notesMarkdown === null) {
+            delete tab.notesMarkdown;
+            delete tab.noteUpdatedAt;
+          } else {
+            const note = validateNoteMarkdown(body.notesMarkdown);
+            if (note === null) {
+              delete tab.notesMarkdown;
+              delete tab.noteUpdatedAt;
+            } else {
+              tab.notesMarkdown = note;
+              tab.noteUpdatedAt = new Date().toISOString();
+            }
+          }
+        }
 
+        const noteOnly = "notesMarkdown" in body && ![
+          "title",
+          "url",
+          "category",
+          "tags",
+          "addTags",
+          "removeTags",
+          "pinned",
+          "workspaceId",
+        ].some((k) => k in body);
         const saved = await library.save(nextDoc, state.version, {
-          label: "Before API update page",
+          label: noteOnly
+            ? "Before updating page note"
+            : "Before API update page",
+          recordSnapshot,
         });
         return respond(200, {
           page: tab,
@@ -1827,10 +1890,16 @@ export async function handleRequest(request, library, port, configPath = null) {
       }
       category = storedCategory(category);
 
+      let notesMarkdown = null;
+      if (body.notesMarkdown !== undefined && body.notesMarkdown !== null) {
+        notesMarkdown = validateNoteMarkdown(body.notesMarkdown);
+      }
+
       const state = library.read();
       verifyExpectedVersion(state.version, bodyVer, headerVer);
       const ws = findWorkspaceByHandle(state.data, handle);
       const nextDoc = structuredClone(state.data);
+      const nowIso = new Date().toISOString();
       const page = {
         libraryId: randomUUID(),
         workspaceId: ws.id,
@@ -1843,7 +1912,10 @@ export async function handleRequest(request, library, port, configPath = null) {
         url: rawUrl,
         category,
         tags,
-        savedAt: new Date().toISOString(),
+        savedAt: nowIso,
+        ...(notesMarkdown !== null
+          ? { notesMarkdown, noteUpdatedAt: nowIso }
+          : {}),
       };
       nextDoc.tabs.push(page);
       const saved = await library.save(nextDoc, state.version, {
@@ -1922,6 +1994,7 @@ export async function handleRequest(request, library, port, configPath = null) {
       ["/index.html", ["index.html", "text/html; charset=utf-8"]],
       ["/app.js", ["app.js", "text/javascript; charset=utf-8"]],
       ["/query.js", ["query.js", "text/javascript; charset=utf-8"]],
+      ["/notes.js", ["notes.js", "text/javascript; charset=utf-8"]],
       ["/organizer.js", ["organizer.js", "text/javascript; charset=utf-8"]],
       [
         "/page-signals.js",

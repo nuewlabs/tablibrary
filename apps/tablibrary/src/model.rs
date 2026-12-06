@@ -15,6 +15,7 @@ pub const DEFAULT_WORKSPACE_NAME: &str = "Default";
 pub const DEFAULT_CATEGORY: &str = "Needs Review";
 pub const PINNED_CATEGORY: &str = "Pinned";
 pub const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_NOTE_BYTES: usize = 256 * 1024;
 pub const MAX_SNAPSHOT_LABEL_CHARS: usize = 120;
 pub const MAX_TAGS: usize = 64;
 pub const MAX_TAG_CHARS: usize = 128;
@@ -460,9 +461,44 @@ pub fn validate_value(data: &Value) -> Result<(), LibraryError> {
                 ));
             }
         }
+
+        if let Some(note_val) = tab_obj.get("notesMarkdown")
+            && !note_val.is_null()
+        {
+            let text = note_val
+                .as_str()
+                .ok_or_else(|| LibraryError::Validation("Page notes must be text.".into()))?;
+            validate_note_markdown(text)?;
+        }
+
+        if let Some(updated_val) = tab_obj.get("noteUpdatedAt")
+            && !updated_val.is_null()
+        {
+            let text = updated_val
+                .as_str()
+                .ok_or_else(|| LibraryError::Validation("noteUpdatedAt must be text.".into()))?;
+            if text.chars().count() > 64 {
+                return Err(LibraryError::Validation(
+                    "noteUpdatedAt must be at most 64 characters.".into(),
+                ));
+            }
+        }
     }
 
     Ok(())
+}
+
+pub fn validate_note_markdown(raw: &str) -> Result<Option<String>, LibraryError> {
+    if raw.len() > MAX_NOTE_BYTES {
+        return Err(LibraryError::Validation(format!(
+            "Page note exceeds the {} KiB limit.",
+            MAX_NOTE_BYTES / 1024
+        )));
+    }
+    if raw.trim().is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(raw.to_string()))
 }
 
 pub fn clean_tag(raw: &str) -> Result<String, LibraryError> {

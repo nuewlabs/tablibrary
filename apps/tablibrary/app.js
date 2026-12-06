@@ -37,6 +37,20 @@ import {
   PAGE_KINDS,
 } from "./page-signals.js";
 import {
+  applyMarkdownEdit,
+  continueListOnEnter,
+  detectLikelySecret,
+  formatByteSize,
+  formatRelativeNoteTime,
+  hasNote,
+  MAX_NOTE_BYTES,
+  noteByteLength,
+  noteDownloadFilename,
+  renderSafeMarkdown,
+  toggleTaskLine,
+  wrapUrlPaste,
+} from "./notes.js";
+import {
   decodeOpenSetting,
   decodeOpenTarget,
   encodeOpenSetting,
@@ -437,6 +451,7 @@ function operatorSuggestions(context = operatorContext()) {
           (t.tags || []).some((tag) => String(tag).toLowerCase() === "stale")
         ).length,
       ],
+      ["note", state.tabs.filter(hasNote).length],
     ];
     const chosen = new Set([
       ...parsed.states.flat(),
@@ -455,7 +470,7 @@ function operatorSuggestions(context = operatorContext()) {
   }
 
   if (context.kind === "negate") {
-    return ["-#", "-lib:", "-site:", "-cat:", "-is:"].map((prefix) => ({
+    return ["-#", "-lib:", "-site:", "-cat:", "-is:", "-note:"].map((prefix) => ({
       value: prefix,
       label: prefix,
       count: null,
@@ -976,6 +991,10 @@ function syncUrl({ pushHistory = false } = {}) {
 }
 
 function renderSuggest(dupes, { preserveIndex = false } = {}) {
+  const hasNoteToken = () =>
+    state.filterTokens.some(
+      (tok) => tok.kind === "is" && !tok.negated && tok.raw.toLowerCase() === "is:note",
+    );
   const chip = (filter, label, n) => {
     const button = el("button", "chip-btn");
     button.type = "button";
@@ -990,6 +1009,8 @@ function renderSuggest(dupes, { preserveIndex = false } = {}) {
       ? state.pinnedOnly
       : filter === "dupes"
       ? state.dupesOnly
+      : filter === "note"
+      ? hasNoteToken()
       : false;
     button.setAttribute("aria-pressed", String(active));
     button.addEventListener("click", () => {
@@ -1001,6 +1022,27 @@ function renderSuggest(dupes, { preserveIndex = false } = {}) {
         state.pinnedOnly = !state.pinnedOnly;
       } else if (filter === "dupes") {
         state.dupesOnly = !state.dupesOnly;
+      } else if (filter === "note") {
+        if (active) {
+          state.filterTokens = state.filterTokens.filter(
+            (tok) =>
+              !(tok.kind === "is" && !tok.negated &&
+                tok.raw.toLowerCase() === "is:note"),
+          );
+        } else {
+          state.filterTokens = [
+            ...state.filterTokens,
+            {
+              id: "is-note-quick",
+              kind: "is",
+              negated: false,
+              raw: "is:note",
+              label: "is: note",
+              dot: null,
+            },
+          ];
+        }
+        syncQueryParam();
       }
       state.selected = 0;
       render();
@@ -1018,6 +1060,8 @@ function renderSuggest(dupes, { preserveIndex = false } = {}) {
       ? state.tabs.filter((t) => t.category === REVIEW).length
       : filter === "dupes"
       ? state.tabs.filter((t) => dupes.get(t.url) > 1).length
+      : filter === "note"
+      ? state.tabs.filter(hasNote).length
       : state.tabs.filter((t) => t.category === filter.slice(4)).length;
   const group = (title, chips) => {
     if (!chips.length) return [];
@@ -1031,6 +1075,7 @@ function renderSuggest(dupes, { preserveIndex = false } = {}) {
     quick.push(chip("review", "Needs review", count("review")));
   }
   if (count("dupes")) quick.push(chip("dupes", "Duplicates", count("dupes")));
+  if (count("note")) quick.push(chip("note", "Has note", count("note")));
   $("suggest").replaceChildren(
     ...group(
       "Categories",
@@ -1180,7 +1225,8 @@ function filterHints() {
     ["#", "filter by tag (also supports tag: / t:)"],
     ["site:", "filter by domain"],
     ["cat:", "filter by category"],
-    ["is:", "pinned, review, dupe, stale"],
+    ["is:", "pinned, review, dupe, stale, note"],
+    ["note:", "search inside page notes"],
     ["-", "exclude a filter or term"],
   ];
   const list = el("div", "chips");
@@ -1251,7 +1297,12 @@ const OPERATOR_META = {
   is: {
     title: "States",
     negTitle: "Exclude states",
-    hint: "Tab completes the first state · pinned, review, dupe, or stale · prefix with - to exclude",
+    hint: "Tab completes the first state · pinned, review, dupe, stale, or note · prefix with - to exclude",
+  },
+  note: {
+    title: "Search notes",
+    negTitle: "Exclude notes containing",
+    hint: "Type text to search inside page notes · wrap phrases in quotes",
   },
   negate: {
     title: "Exclude with -",
@@ -2094,6 +2145,18 @@ function row(
       }),
     );
   }
+  if (hasNote(tab)) {
+    const noteInd = el("button", "note-ind");
+    noteInd.type = "button";
+    noteInd.title = "Open running Markdown note";
+    noteInd.setAttribute("aria-label", "Open note");
+    noteInd.append(iconSvg("note"), el("span", "", "Note"));
+    noteInd.addEventListener("click", (event) => {
+      event.stopPropagation();
+      openNotesDrawer(tab, { opener: noteInd });
+    });
+    actions.append(noteInd);
+  }
   actions.append(savedAgeLabel(tab.savedAt));
   const menuBtn = el("button", "ctx-btn row-menu-btn", "⋯");
   const buildPageMenu = () => {
@@ -2118,6 +2181,13 @@ function row(
       });
     }
     pageActions.push(
+      {
+        id: "notes",
+        label: "Notes",
+        tip: hasNote(tab) ? "Open note" : "Add note",
+        glyph: iconSvg("note"),
+        action: () => openNotesDrawer(tab, { opener: menuBtn }),
+      },
       {
         id: "copy",
         label: "Copy",
@@ -2199,13 +2269,13 @@ function row(
   return li;
 }
 
-async function copy(url) {
+async function copy(text, okMessage = "URL copied") {
   try {
-    await navigator.clipboard.writeText(url);
-    toast("URL copied");
+    await navigator.clipboard.writeText(text);
+    toast(okMessage);
   } catch (error) {
     console.error(error);
-    toast("Could not copy the URL");
+    toast("Could not copy to clipboard");
   }
 }
 
@@ -3012,6 +3082,12 @@ const ICON_PATHS = {
     "M5.5 5.5h7v8h-7Z",
     "M3.5 10.5v-8h7",
   ],
+  note: [
+    "M3.2 2.5h9.6v11H3.2Z",
+    "M5.5 6h5",
+    "M5.5 8.6h5",
+    "M5.5 11.2h3",
+  ],
   trash: [
     "M2.5 4.5h11",
     "M6 4.5V2.8h4v1.7",
@@ -3776,6 +3852,26 @@ $("q").addEventListener("input", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
+  if (!$("notes-backdrop").hidden) {
+    if (event.key === "Escape" && !event.isComposing) {
+      event.preventDefault();
+      event.stopPropagation();
+      closeNotesDrawer();
+      return;
+    }
+    const mod = event.metaKey || event.ctrlKey;
+    if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "e") {
+      event.preventDefault();
+      setNotesMode(notesState.mode === "read" ? "edit" : "read");
+      return;
+    }
+    if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "s") {
+      event.preventDefault();
+      saveActiveNote({ immediate: true });
+      return;
+    }
+    return;
+  }
   if (event.key === "Escape" && !event.isComposing) {
     const openDialogs = [...document.querySelectorAll("dialog[open]")];
     if (openDialogs.length) {
@@ -4874,6 +4970,14 @@ function openEditor(tab = null, prefill = null, { focusOpensIn = false } = {}) {
     pageSetting === null && !wsTarget && catOwn === null;
   renderBrowserPermissionNote($("page-open-target-note"));
   $("page-remove-btn").hidden = !tab;
+  const existingNote = typeof tab?.notesMarkdown === "string"
+    ? tab.notesMarkdown
+    : "";
+  $("page-note-input").value = existingNote;
+  $("page-note-details").open = false;
+  $("page-note-summary").textContent = existingNote.trim()
+    ? `Running note (${formatByteSize(noteByteLength(existingNote))})`
+    : "Add a running note… (optional)";
   $("editor-error").textContent = "";
   closeEditorCategoryPopover(false);
   updateEditorCategoryField();
@@ -5049,6 +5153,26 @@ handleForm("editor-form", "editor", "editor-error", async () => {
   });
   if (nextPageSetting === null) delete page.openTarget;
   else page.openTarget = nextPageSetting;
+  const rawNote = $("page-note-input").value;
+  if (noteByteLength(rawNote) > MAX_NOTE_BYTES) {
+    $("page-note-details").open = true;
+    $("page-note-input").focus();
+    throw new Error(
+      `Page note exceeds the ${MAX_NOTE_BYTES / 1024} KiB limit.`,
+    );
+  }
+  const prevNote = typeof existing?.notesMarkdown === "string"
+    ? existing.notesMarkdown
+    : "";
+  if (rawNote !== prevNote) {
+    if (rawNote.trim()) {
+      page.notesMarkdown = rawNote;
+      page.noteUpdatedAt = new Date().toISOString();
+    } else {
+      delete page.notesMarkdown;
+      delete page.noteUpdatedAt;
+    }
+  }
   delete page.pinned;
   if (!existing) next.tabs.push(page);
   const ws = workspaceById(workspaceId);
@@ -5075,6 +5199,489 @@ handleForm("delete-form", "delete-dialog", "delete-error", async () => {
   const next = structuredClone(state.data);
   next.tabs.splice(findIndex(next, state.removing), 1);
   await save(next, "Page removed");
+});
+
+// Running Notes slide-over drawer (debounced coalesced autosave + Read/Edit/Split)
+const notesState = {
+  pageId: null,
+  workspaceId: null,
+  opener: null,
+  mode: "read", // "read" | "edit" | "split"
+  wide: false,
+  lastSavedText: "",
+  updatedAt: null,
+  autosaveTimer: null,
+  saving: false,
+  pendingSave: false,
+  sessionSnapshotRecorded: false,
+  editCount: 0,
+  nudgeDismissed: false,
+  conflict: false,
+  latestServerVersion: null,
+  latestServerNote: null,
+};
+
+function activeNoteTab() {
+  if (!notesState.pageId) return null;
+  return state.allTabs.find((t) => t.libraryId === notesState.pageId) || null;
+}
+
+function setNotesWide(wide) {
+  notesState.wide = Boolean(wide);
+  $("notes-drawer").classList.toggle("is-wide", notesState.wide);
+  $("notes-expand-btn").textContent = notesState.wide ? "Compact ⇥" : "Expand ↔";
+}
+
+function setNotesMode(mode) {
+  notesState.mode = mode;
+  $("notes-mode-read").setAttribute("aria-pressed", String(mode === "read"));
+  $("notes-mode-edit").setAttribute("aria-pressed", String(mode === "edit"));
+  $("notes-mode-split").setAttribute("aria-pressed", String(mode === "split"));
+  $("notes-workspace").classList.toggle("is-split", mode === "split");
+  $("notes-editor").hidden = mode === "read";
+  $("notes-preview").hidden = mode === "edit";
+  $("notes-md-toolbar").hidden = mode === "read";
+  if (mode === "split" && !notesState.wide) {
+    setNotesWide(true);
+  }
+  if (mode === "read" || mode === "split") {
+    renderNotesPreviewAndOutline();
+  }
+  if (mode === "edit" || mode === "split") {
+    $("notes-editor").focus();
+  }
+}
+
+function updateNotesSecretNudge(text) {
+  if (notesState.nudgeDismissed) {
+    $("notes-secret-nudge").hidden = true;
+    return;
+  }
+  $("notes-secret-nudge").hidden = !detectLikelySecret(text);
+}
+
+function updateNotesFooter({ dirty = false } = {}) {
+  const text = $("notes-editor").value;
+  const bytes = noteByteLength(text);
+  const overLimit = bytes > MAX_NOTE_BYTES;
+  const bytesEl = $("notes-bytes");
+  bytesEl.textContent = `${formatByteSize(bytes)} / ${MAX_NOTE_BYTES / 1024} KiB`;
+  bytesEl.classList.toggle("is-over", overLimit);
+  updateNotesSecretNudge(text);
+
+  const stateEl = $("notes-save-state");
+  if (overLimit) {
+    stateEl.className = "notes-save-state is-dirty";
+    stateEl.textContent = `Too large (max ${MAX_NOTE_BYTES / 1024} KiB)`;
+  } else if (notesState.conflict) {
+    stateEl.className = "notes-save-state is-dirty";
+    stateEl.textContent = "Conflict · draft preserved";
+  } else if (notesState.saving) {
+    stateEl.className = "notes-save-state is-dirty";
+    stateEl.textContent = "Saving…";
+  } else if (dirty || text !== notesState.lastSavedText) {
+    stateEl.className = "notes-save-state is-dirty";
+    stateEl.textContent = "Unsaved changes…";
+  } else {
+    stateEl.className = "notes-save-state";
+    const rel = formatRelativeNoteTime(notesState.updatedAt);
+    stateEl.textContent = rel ? `Saved · Updated ${rel}` : "Saved";
+  }
+
+  const snapPill = $("notes-snapshot-pill");
+  if (notesState.editCount > 0) {
+    snapPill.hidden = false;
+    snapPill.textContent = notesState.editCount > 1
+      ? `1 snapshot (${notesState.editCount} edits coalesced)`
+      : "1 snapshot";
+  } else {
+    snapPill.hidden = true;
+  }
+
+  $("notes-save-now").disabled = notesState.saving || overLimit ||
+    (!notesState.conflict && text === notesState.lastSavedText);
+}
+
+function renderNotesPreviewAndOutline() {
+  const text = $("notes-editor").value;
+  const preview = $("notes-preview");
+  const { html, headings } = renderSafeMarkdown(text);
+  if (text.trim()) {
+    preview.innerHTML = html;
+  } else {
+    preview.innerHTML =
+      '<p class="notes-empty-hint">No note yet. Click <strong>Edit</strong> or double-click here to start writing.</p>';
+  }
+
+  for (const cb of preview.querySelectorAll("input[data-task-line]")) {
+    cb.addEventListener("change", () => {
+      const idx = Number(cb.dataset.taskLine);
+      const next = toggleTaskLine($("notes-editor").value, idx, cb.checked);
+      if (next !== $("notes-editor").value) {
+        $("notes-editor").value = next;
+        renderNotesPreviewAndOutline();
+        scheduleNoteAutosave();
+      }
+    });
+  }
+
+  for (const btn of preview.querySelectorAll(".note-code-copy")) {
+    btn.addEventListener("click", () => {
+      const snippet = btn.dataset.copyCode || "";
+      copy(snippet, "Copied code snippet");
+      const prev = btn.textContent;
+      btn.textContent = "Copied ✓";
+      setTimeout(() => {
+        btn.textContent = prev;
+      }, 1200);
+    });
+  }
+
+  const outline = $("notes-outline");
+  if (headings.length >= 3) {
+    outline.hidden = false;
+    const label = el("span", "notes-outline-label", "Outline");
+    const chips = headings.map((h) => {
+      const btn = el("button", "notes-outline-chip", h.text);
+      btn.type = "button";
+      btn.addEventListener("click", () => {
+        if (notesState.mode === "edit") setNotesMode("read");
+        const target = document.getElementById(h.id);
+        target?.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+      return btn;
+    });
+    outline.replaceChildren(label, ...chips);
+  } else {
+    outline.hidden = true;
+    outline.replaceChildren();
+  }
+}
+
+function scheduleNoteAutosave() {
+  updateNotesFooter({ dirty: true });
+  if (notesState.conflict) return;
+  clearTimeout(notesState.autosaveTimer);
+  notesState.autosaveTimer = setTimeout(() => {
+    notesState.autosaveTimer = null;
+    saveActiveNote({ immediate: false });
+  }, 1200);
+}
+
+async function saveActiveNote({ immediate = false } = {}) {
+  clearTimeout(notesState.autosaveTimer);
+  notesState.autosaveTimer = null;
+  if (!notesState.pageId || !notesState.workspaceId) return;
+  const text = $("notes-editor").value;
+  if (!notesState.conflict && text === notesState.lastSavedText) {
+    updateNotesFooter({ dirty: false });
+    return;
+  }
+  if (noteByteLength(text) > MAX_NOTE_BYTES) {
+    $("notes-error").textContent =
+      `Page note exceeds the ${MAX_NOTE_BYTES / 1024} KiB limit.`;
+    updateNotesFooter({ dirty: true });
+    return;
+  }
+  if (notesState.saving) {
+    notesState.pendingSave = true;
+    return;
+  }
+
+  notesState.saving = true;
+  $("notes-error").textContent = "";
+  updateNotesFooter({ dirty: true });
+
+  const expectedVersion = notesState.conflict && notesState.latestServerVersion
+    ? notesState.latestServerVersion
+    : state.version;
+  const recordSnapshot = !notesState.sessionSnapshotRecorded;
+
+  try {
+    const result = await apiRequest(
+      `/api/ws/${encodeURIComponent(notesState.workspaceId)}/pages/${
+        encodeURIComponent(notesState.pageId)
+      }`,
+      {
+        method: "PATCH",
+        auth: true,
+        body: {
+          version: expectedVersion,
+          notesMarkdown: text,
+          recordSnapshot,
+        },
+        fallbackError: "Could not save note.",
+      },
+    );
+
+    const savedPage = result.page;
+    if (result.version) state.version = result.version;
+    const idx = findIndex(state.data, notesState.pageId);
+    if (idx !== -1 && savedPage) {
+      state.data.tabs[idx] = savedPage;
+      state.allTabs = state.data.tabs;
+      syncWorkspaceSelection({ pushHistory: false });
+    }
+    const hadNoteBefore = notesState.lastSavedText.trim().length > 0;
+    const hasNoteNow = text.trim().length > 0;
+    notesState.lastSavedText = typeof savedPage?.notesMarkdown === "string"
+      ? savedPage.notesMarkdown
+      : "";
+    notesState.updatedAt = savedPage?.noteUpdatedAt || null;
+    notesState.sessionSnapshotRecorded = true;
+    notesState.editCount += 1;
+    notesState.conflict = false;
+    notesState.latestServerVersion = null;
+    notesState.latestServerNote = null;
+    $("notes-conflict-banner").hidden = true;
+
+    if (hadNoteBefore !== hasNoteNow) {
+      render();
+    }
+    if (immediate) toast("Note saved");
+  } catch (error) {
+    if (error.status === 409) {
+      notesState.conflict = true;
+      $("notes-conflict-banner").hidden = false;
+      try {
+        const latest = await apiRequest(
+          `/api/ws/${encodeURIComponent(notesState.workspaceId)}/pages/${
+            encodeURIComponent(notesState.pageId)
+          }`,
+        );
+        notesState.latestServerVersion = latest.version || null;
+        notesState.latestServerNote =
+          typeof latest.page?.notesMarkdown === "string"
+            ? latest.page.notesMarkdown
+            : "";
+      } catch {
+        // Keep draft intact even if fetching latest failed.
+      }
+    } else {
+      $("notes-error").textContent = error.message;
+    }
+  } finally {
+    notesState.saving = false;
+    updateNotesFooter({ dirty: $("notes-editor").value !== notesState.lastSavedText });
+    if (notesState.pendingSave && !notesState.conflict) {
+      notesState.pendingSave = false;
+      saveActiveNote({ immediate: false });
+    }
+  }
+}
+
+function openNotesDrawer(tab, { opener = null } = {}) {
+  if (!tab) return;
+  closeContextMenus();
+  closeSuggest();
+  clearTimeout(notesState.autosaveTimer);
+  notesState.pageId = tab.libraryId;
+  notesState.workspaceId = tab.workspaceId;
+  notesState.opener = opener || document.activeElement;
+  notesState.lastSavedText = typeof tab.notesMarkdown === "string"
+    ? tab.notesMarkdown
+    : "";
+  notesState.updatedAt = tab.noteUpdatedAt || null;
+  notesState.sessionSnapshotRecorded = false;
+  notesState.editCount = 0;
+  notesState.nudgeDismissed = false;
+  notesState.conflict = false;
+  notesState.latestServerVersion = null;
+  notesState.latestServerNote = null;
+
+  $("notes-drawer-title").textContent = tab.title || tab.url || "Page note";
+  $("notes-drawer-url").textContent = tab.url || "";
+  $("notes-error").textContent = "";
+  $("notes-conflict-banner").hidden = true;
+  $("notes-editor").value = notesState.lastSavedText;
+
+  const pills = [];
+  const ws = workspaceById(tab.workspaceId);
+  if (ws && state.workspaces.length > 1) {
+    const wsPill = el("span", "notes-meta-pill");
+    wsPill.append(workspaceDot(ws), el("span", "", ws.name));
+    pills.push(wsPill);
+  }
+  if (tab.category) {
+    const catPill = el("span", "notes-meta-pill");
+    catPill.append(dot(tab.category), el("span", "", tab.category));
+    pills.push(catPill);
+  }
+  $("notes-meta-pills").replaceChildren(...pills);
+
+  $("notes-backdrop").hidden = false;
+  updateNotesFooter({ dirty: false });
+  // Read-first for existing notes; direct Edit with focus for empty notes.
+  setNotesMode(notesState.lastSavedText.trim() ? "read" : "edit");
+  if (notesState.mode === "read") {
+    $("notes-mode-edit").focus();
+  }
+}
+
+async function closeNotesDrawer() {
+  if ($("notes-backdrop").hidden) return;
+  if (notesState.autosaveTimer && !notesState.conflict) {
+    await saveActiveNote({ immediate: false });
+  }
+  const opener = notesState.opener;
+  $("notes-backdrop").hidden = true;
+  notesState.pageId = null;
+  notesState.workspaceId = null;
+  notesState.opener = null;
+  render();
+  if (opener && typeof opener.focus === "function" && document.contains(opener)) {
+    opener.focus();
+  }
+}
+
+$("notes-close-btn").addEventListener("click", () => closeNotesDrawer());
+$("notes-backdrop").addEventListener("click", (event) => {
+  if (event.target === $("notes-backdrop")) closeNotesDrawer();
+});
+$("notes-expand-btn").addEventListener("click", () => {
+  setNotesWide(!notesState.wide);
+});
+$("notes-mode-read").addEventListener("click", () => setNotesMode("read"));
+$("notes-mode-edit").addEventListener("click", () => setNotesMode("edit"));
+$("notes-mode-split").addEventListener("click", () => setNotesMode("split"));
+$("notes-preview").addEventListener("dblclick", () => setNotesMode("edit"));
+$("notes-save-now").addEventListener("click", () => {
+  saveActiveNote({ immediate: true });
+});
+$("notes-nudge-dismiss").addEventListener("click", () => {
+  notesState.nudgeDismissed = true;
+  $("notes-secret-nudge").hidden = true;
+});
+$("notes-conflict-keep").addEventListener("click", () => {
+  $("notes-conflict-banner").hidden = true;
+  saveActiveNote({ immediate: true });
+});
+$("notes-conflict-reload").addEventListener("click", () => {
+  if (notesState.latestServerVersion) {
+    state.version = notesState.latestServerVersion;
+  }
+  const nextNote = notesState.latestServerNote ?? "";
+  $("notes-editor").value = nextNote;
+  notesState.lastSavedText = nextNote;
+  notesState.conflict = false;
+  $("notes-conflict-banner").hidden = true;
+  renderNotesPreviewAndOutline();
+  updateNotesFooter({ dirty: false });
+  toast("Reloaded latest saved note");
+});
+$("notes-copy-md").addEventListener("click", () => {
+  copy($("notes-editor").value, "Copied Markdown");
+});
+$("notes-export-md").addEventListener("click", () => {
+  const tab = activeNoteTab();
+  const text = $("notes-editor").value;
+  const blob = new Blob([text], { type: "text/markdown; charset=utf-8" });
+  const blobUrl = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = blobUrl;
+  a.download = noteDownloadFilename(tab);
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+  toast(`Exported ${a.download}`);
+});
+
+for (const btn of document.querySelectorAll("#notes-md-toolbar [data-md]")) {
+  btn.addEventListener("click", () => {
+    const ta = $("notes-editor");
+    const next = applyMarkdownEdit(
+      ta.value,
+      ta.selectionStart,
+      ta.selectionEnd,
+      btn.dataset.md,
+    );
+    ta.value = next.text;
+    ta.focus();
+    ta.setSelectionRange(next.selectionStart, next.selectionEnd);
+    scheduleNoteAutosave();
+    if (notesState.mode === "split") renderNotesPreviewAndOutline();
+  });
+}
+
+$("notes-editor").addEventListener("input", () => {
+  scheduleNoteAutosave();
+  if (notesState.mode === "split") renderNotesPreviewAndOutline();
+});
+$("notes-editor").addEventListener("blur", () => {
+  if (notesState.autosaveTimer && !notesState.conflict) {
+    saveActiveNote({ immediate: false });
+  }
+});
+$("notes-editor").addEventListener("paste", (event) => {
+  const ta = $("notes-editor");
+  const pasted = (event.clipboardData || globalThis.clipboardData)?.getData(
+    "text",
+  );
+  const wrapped = wrapUrlPaste(
+    ta.value,
+    ta.selectionStart,
+    ta.selectionEnd,
+    pasted,
+  );
+  if (wrapped) {
+    event.preventDefault();
+    ta.value = wrapped.text;
+    ta.setSelectionRange(wrapped.cursor, wrapped.cursor);
+    scheduleNoteAutosave();
+    if (notesState.mode === "split") renderNotesPreviewAndOutline();
+  }
+});
+$("notes-editor").addEventListener("keydown", (event) => {
+  const ta = $("notes-editor");
+  const mod = event.metaKey || event.ctrlKey;
+  if (mod && !event.altKey) {
+    const k = event.key.toLowerCase();
+    if (k === "b" || k === "i" || k === "k") {
+      event.preventDefault();
+      const map = { b: "bold", i: "italic", k: "link" };
+      const next = applyMarkdownEdit(
+        ta.value,
+        ta.selectionStart,
+        ta.selectionEnd,
+        map[k],
+      );
+      ta.value = next.text;
+      ta.setSelectionRange(next.selectionStart, next.selectionEnd);
+      scheduleNoteAutosave();
+      if (notesState.mode === "split") renderNotesPreviewAndOutline();
+      return;
+    }
+    if (event.shiftKey && k === "d") {
+      event.preventDefault();
+      const next = applyMarkdownEdit(
+        ta.value,
+        ta.selectionStart,
+        ta.selectionEnd,
+        "dated",
+      );
+      ta.value = next.text;
+      ta.setSelectionRange(next.selectionStart, next.selectionEnd);
+      scheduleNoteAutosave();
+      if (notesState.mode === "split") renderNotesPreviewAndOutline();
+      return;
+    }
+    if (event.key === "Enter" || k === "s") {
+      event.preventDefault();
+      saveActiveNote({ immediate: true });
+      return;
+    }
+  }
+  if (event.key === "Enter" && !mod && !event.shiftKey) {
+    const next = continueListOnEnter(ta.value, ta.selectionStart, ta.selectionEnd);
+    if (next) {
+      event.preventDefault();
+      ta.value = next.text;
+      ta.setSelectionRange(next.cursor, next.cursor);
+      scheduleNoteAutosave();
+      if (notesState.mode === "split") renderNotesPreviewAndOutline();
+    }
+  }
 });
 
 function truncateSnapshotLabel(label, max = 120) {

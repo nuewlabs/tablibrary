@@ -9,7 +9,7 @@ use crate::organizer::{
     CATEGORIZATION_GUIDELINES, apply_validated_plan, detect_domain_clusters,
     detect_exact_duplicates, sanitize_page_for_mcp, validate_mcp_plan,
 };
-use crate::query::{build_url_counts, parse_query, score_tab_with_workspaces};
+use crate::query::{IsFlag, build_url_counts, parse_query, score_tab_with_workspaces};
 use crate::storage::{Library, now_iso_utc};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -522,6 +522,17 @@ impl McpServer {
             .unwrap_or_default();
 
         let mut parsed = parse_query(query);
+        // Notes are excluded from MCP by default; prevent agent queries from probing note contents.
+        parsed.notes.clear();
+        parsed.neg_notes.clear();
+        for group in &mut parsed.states {
+            group.retain(|&flag| flag != IsFlag::Note);
+        }
+        parsed.states.retain(|g| !g.is_empty());
+        for group in &mut parsed.neg_states {
+            group.retain(|&flag| flag != IsFlag::Note);
+        }
+        parsed.neg_states.retain(|g| !g.is_empty());
         if let Some(target_tag) = tag_filter {
             parsed.tags.push(vec![target_tag]);
             parsed.has_structured = true;

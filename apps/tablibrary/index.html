@@ -141,6 +141,13 @@
           <p id="page-open-help" class="field-note"></p>
           <p id="page-open-target-note" class="field-note" hidden></p>
         </div>
+        <details id="page-note-details" class="org-details page-note-details">
+          <summary><span id="page-note-summary">Add a running note… (optional)</span><svg class="details-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="m3 4.5 3 3 3-3" /></svg></summary>
+          <div class="page-note-body">
+            <textarea id="page-note-input" class="page-note-textarea" rows="4" placeholder="Write Markdown notes for this page…"></textarea>
+            <p class="field-note">Unencrypted Markdown (up to 256 KiB). Included in JSON exports; omitted from MCP by default.</p>
+          </div>
+        </details>
         <p id="editor-error" class="form-error" role="alert"></p>
         <div class="dialog-actions dialog-actions-split">
           <button type="button" id="page-remove-btn" class="button danger-subtle" data-mutation hidden>Remove</button>
@@ -631,6 +638,89 @@
         </div>
       </form>
     </dialog>
+
+    <div id="notes-backdrop" class="notes-backdrop" hidden>
+      <aside id="notes-drawer" class="notes-drawer" role="dialog" aria-modal="true" aria-labelledby="notes-drawer-title">
+        <div class="notes-head">
+          <div class="notes-head-top">
+            <div class="notes-title-wrap">
+              <h2 id="notes-drawer-title" class="notes-drawer-title"></h2>
+              <p id="notes-drawer-url" class="notes-drawer-url"></p>
+            </div>
+            <button id="notes-expand-btn" type="button" class="button small" title="Toggle wide drawer">Expand ↔</button>
+            <button id="notes-close-btn" type="button" class="dialog-close" aria-label="Close notes">×</button>
+          </div>
+          <div id="notes-meta-pills" class="notes-meta-pills"></div>
+        </div>
+
+        <div class="notes-body">
+          <div id="notes-secret-nudge" class="notes-banner warn" role="status" hidden>
+            <div class="notes-banner-text">
+              <strong>Looks like a password or key in an unencrypted note.</strong>
+              Notes are plaintext and included in library JSON exports.
+            </div>
+            <button id="notes-nudge-dismiss" type="button" class="button small">Dismiss</button>
+          </div>
+
+          <div id="notes-conflict-banner" class="notes-banner danger" role="alert" hidden>
+            <div class="notes-banner-text">
+              <strong>Save conflict detected.</strong>
+              The library changed elsewhere. Your draft is preserved below.
+            </div>
+            <div class="notes-banner-actions">
+              <button id="notes-conflict-keep" type="button" class="button small">Keep draft</button>
+              <button id="notes-conflict-reload" type="button" class="button small">Reload saved</button>
+            </div>
+          </div>
+
+          <p id="notes-error" class="form-error" role="alert"></p>
+
+          <div class="notes-toolbar">
+            <div class="notes-seg" role="group" aria-label="Note view mode">
+              <button id="notes-mode-read" type="button" aria-pressed="true" title="Reading view (Cmd/Ctrl+E)">Read</button>
+              <button id="notes-mode-edit" type="button" aria-pressed="false" title="Edit Markdown (Cmd/Ctrl+E)">Edit</button>
+              <button id="notes-mode-split" type="button" aria-pressed="false" title="Side-by-side Edit and Preview">Split</button>
+            </div>
+            <div class="notes-toolbar-actions">
+              <button id="notes-copy-md" type="button" class="button small" title="Copy raw Markdown">Copy MD</button>
+              <button id="notes-export-md" type="button" class="button small" title="Download note as .md">Export .md</button>
+            </div>
+          </div>
+
+          <div id="notes-outline" class="notes-outline" aria-label="Note outline" hidden></div>
+
+          <div id="notes-md-toolbar" class="notes-md-toolbar" role="toolbar" aria-label="Markdown formatting" hidden>
+            <button type="button" class="notes-md-tool is-accent" data-md="dated" title="Insert dated running-log heading (Cmd/Ctrl+Shift+D)">+ Dated entry</button>
+            <span class="notes-md-sep" aria-hidden="true"></span>
+            <button type="button" class="notes-md-tool" data-md="bold" title="Bold (Cmd/Ctrl+B)"><strong>B</strong></button>
+            <button type="button" class="notes-md-tool" data-md="italic" title="Italic (Cmd/Ctrl+I)"><em>I</em></button>
+            <button type="button" class="notes-md-tool" data-md="code" title="Code">&lt;/&gt;</button>
+            <button type="button" class="notes-md-tool" data-md="link" title="Link (Cmd/Ctrl+K) · or paste URL onto selection">Link</button>
+            <button type="button" class="notes-md-tool" data-md="task" title="Insert checklist item">☑ Task</button>
+            <button type="button" class="notes-md-tool" data-md="h2" title="Heading 2">H2</button>
+          </div>
+
+          <div id="notes-workspace" class="notes-workspace">
+            <textarea id="notes-editor" class="notes-area" spellcheck="true" aria-label="Running Markdown note" placeholder="Write Markdown notes… (Cmd/Ctrl+B bold, Cmd/Ctrl+K link, Enter continues lists, paste URL over selection)" hidden></textarea>
+            <div id="notes-preview" class="notes-preview" aria-label="Sanitized Markdown preview" title="Double-click to edit"></div>
+          </div>
+
+          <div class="notes-foot">
+            <div class="notes-status-group">
+              <span id="notes-save-state" class="notes-save-state">Saved</span>
+              <span id="notes-snapshot-pill" class="notes-meta-pill" hidden></span>
+              <span id="notes-bytes" class="notes-bytes">0 B / 256 KiB</span>
+            </div>
+            <button id="notes-save-now" type="button" class="button small">Save now</button>
+          </div>
+
+          <div class="notes-plaintext-cue">
+            <span>Unencrypted Markdown · Do not store passwords in notes · Omitted from MCP by default</span>
+            <span class="notes-keys"><kbd>⌘E</kbd> Read/Edit · <kbd>⌘⇧D</kbd> Date · <kbd>⌘S</kbd> Save</span>
+          </div>
+        </div>
+      </aside>
+    </div>
 
     <div id="icon-tip" class="icon-tip" role="tooltip" hidden></div>
     <div id="ctx-menu" class="menu ctx-menu" role="menu" hidden></div>

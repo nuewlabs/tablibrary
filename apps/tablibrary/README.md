@@ -85,14 +85,16 @@ hidden until you ask for it.
   - `site:` / `host:` (hostname or subdomain, e.g. `site:github.com`)
   - `cat:` / `category:` (e.g. `cat:"Needs Review"` or `cat:email`)
   - `is:pinned`, `is:review`, `is:dupe` (`is:duplicate` / `is:duplicates`),
-    `is:stale`
+    `is:stale`, `is:note`
+  - `note:` / `notes:` (explicitly search inside page notes without affecting
+    default title/domain search ranking; omitted from MCP `search_pages`)
   - Prefix any operator or word with `-` to exclude (e.g. `-site:google.com`,
-    `-tag:stale`, `-cat:"Needs Review"`, `-"release candidate"`)
+    `-tag:stale`, `-cat:"Needs Review"`, `-is:note`, `-"release candidate"`)
 - **Categories and quick filters:** click into the empty search box to see every
-  category, plus **Pinned**, **Needs review**, and **Duplicates**, as chips.
-  Picking one shows a chip inside the search box; click its × or press Esc to
-  return to all pages. Each card on the home view shows five pages and a **Show
-  all** link.
+  category, plus **Pinned**, **Needs review**, **Duplicates**, and **Has note**,
+  as chips. Picking one shows a chip inside the search box; click its × or
+  press Esc to return to all pages. Each card on the home view shows five pages
+  and a **Show all** link.
 - **Scannable rows:** each row shows the site's icon (captured from the
   browser's local favicon cache on import; a colored letter otherwise), a
   page-type badge, a clean title with its ID (`#4521`, `PROJ-1182`), a green
@@ -119,8 +121,9 @@ hidden until you ask for it.
   matches found in other active workspaces so nothing gets lost.
 - **REST API endpoints** (`http://127.0.0.1:8765`): `/api/ws`,
   `/api/ws/<handle>`, `/api/ws/<handle>/pages` (`GET` with `?category=`,
-  `?tag=`, `?pinned=`, `?q=`; `POST` to add a single page),
-  `/api/ws/<handle>/pages/<pageId>` (`GET`, `PATCH` with `title`/`url`/`category`/`tags`/`addTags`/`removeTags`/`workspaceId`
+  `?tag=`, `?pinned=`, `?q=`; `POST` to add a single page with optional
+  `notesMarkdown`),
+  `/api/ws/<handle>/pages/<pageId>` (`GET`, `PATCH` with `title`/`url`/`category`/`tags`/`addTags`/`removeTags`/`workspaceId`/`notesMarkdown`/`recordSnapshot`
   and optional `If-Match` / `version` check, `DELETE`),
   `/api/ws/<handle>/export`, `/api/ws/<handle>/plans`, `/api/icons` (`GET`;
   token-protected `PUT` merging `{ "icons": { "<host>": "data:image/…" } }`),
@@ -129,17 +132,29 @@ hidden until you ask for it.
 - **Launcher & PWA:** bookmark or trigger `http://localhost:8765/ws/<handle>?q=<query>`
   from Raycast/Alfred/Shortcuts, or install TabLibrary as a per-profile app
   window in Chrome/Edge via its web app manifest (`/manifest.webmanifest`).
+- **Running Markdown notes:** open a page's note from the subtle **Note** row
+  badge or its **⋯ → Notes** action (or attach an optional note while saving in
+  **Add/Edit page**). Existing notes open in sanitized **Read** view (raw HTML
+  and remote images blocked, validated `http:`/`https:` links only) with
+  clickable `- [ ]` checkboxes, copyable fenced code blocks, and an automatic
+  **Outline** for 3+ headings; empty notes open straight to **Edit**. Switch
+  between **Read**, **Edit**, and **Split** (`⌘E` / `Ctrl+E`), widen the drawer,
+  insert dated entries (`⌘⇧D` / `Ctrl+Shift+D`), paste URLs onto selected text,
+  or export with **Copy MD** / **Export .md**. Edits autosave with
+  session-coalesced history snapshots and optimistic conflict detection. Notes
+  are unencrypted (included in library JSON exports; excluded from MCP and AI
+  prompts by default; max 256 KiB UTF-8 per page).
 - **Page & category actions:** clicking a page title opens it in its resolved
   browser profile (inheriting `Page → Category → Library → System default`).
   Every page row and category header displays **⋯**; resting a mouse on **⋯**
   opens its action menu without taking focus, and clicking **⋯** pins it open.
-  Page actions offer **`👤 ▾`** (one-time profile picker), **Copy**, **Edit**,
-  and **Remove**; category actions offer **`↗ ▾`** (profile dropdown with
-  new-window grouping), **Filter**, **Edit**, and **Order**. Override badges
-  appear only where a category or page sets its own profile, and each level's
-  **Edit** dialog controls its saved default. Chrome-only, file, and `about:`
-  URLs are copied instead of opened, because ordinary web pages cannot open
-  those schemes.
+  Page actions offer **`👤 ▾`** (one-time profile picker), **Notes**, **Copy**,
+  **Edit**, and **Remove**; category actions offer **`↗ ▾`** (profile dropdown
+  with new-window grouping), **Filter**, **Edit**, and **Order**. Override
+  badges appear only where a category or page sets its own profile, and each
+  level's **Edit** dialog controls its saved default. Chrome-only, file, and
+  `about:` URLs are copied instead of opened, because ordinary web pages cannot
+  open those schemes.
 - **Rename category:** filter to a category and use the link next to the page
   count. Using an existing name merges the two categories within the active
   workspace.

@@ -40,6 +40,8 @@ const OPERATOR_KEYS = new Set([
   "cat",
   "category",
   "is",
+  "note",
+  "notes",
 ]);
 
 function normalizeIsFlag(raw) {
@@ -50,6 +52,7 @@ function normalizeIsFlag(raw) {
     return "dupe";
   }
   if (value === "stale") return "stale";
+  if (value === "note" || value === "notes") return "note";
   return null;
 }
 
@@ -150,6 +153,8 @@ export function parseStructuredQuery(raw = "") {
     negCategories: [],
     states: [],
     negStates: [],
+    notes: [],
+    negNotes: [],
     words: [],
     negWords: [],
     hasStructured: false,
@@ -274,6 +279,12 @@ function applyOperator(parsed, key, negated, values) {
     if (negated) parsed.negStates.push(flags);
     else parsed.states.push(flags);
     parsed.hasStructured = true;
+    return;
+  }
+  if (key === "note" || key === "notes") {
+    if (negated) parsed.negNotes.push(values);
+    else parsed.notes.push(values);
+    parsed.hasStructured = true;
   }
 }
 
@@ -322,6 +333,10 @@ function stateMatches(tab, flag, dupes) {
   if (flag === "dupe") return (dupes?.get(tab.url) || 0) > 1;
   if (flag === "stale") {
     return (tab.tags || []).some((t) => String(t).toLowerCase() === "stale");
+  }
+  if (flag === "note") {
+    return typeof tab.notesMarkdown === "string" &&
+      tab.notesMarkdown.trim().length > 0;
   }
   return false;
 }
@@ -384,6 +399,19 @@ export function matchesStructuredFilters(tab, parsed, context = {}) {
   }
   for (const group of parsed.negStates) {
     if (group.some((flag) => stateMatches(tab, flag, dupes))) return false;
+  }
+  const tabNoteLower = typeof tab.notesMarkdown === "string"
+    ? tab.notesMarkdown.toLowerCase()
+    : "";
+  for (const group of parsed.notes || []) {
+    if (!group.some((needle) => needle && tabNoteLower.includes(needle))) {
+      return false;
+    }
+  }
+  for (const group of parsed.negNotes || []) {
+    if (group.some((needle) => needle && tabNoteLower.includes(needle))) {
+      return false;
+    }
   }
   if (parsed.negWords.length) {
     const hay = `${tab.title || ""} ${tab.url || ""} ${tab.category || ""} ${
@@ -450,6 +478,7 @@ function normalizeOperatorKind(key) {
   if (key === "site" || key === "host") return "site";
   if (key === "cat" || key === "category") return "cat";
   if (key === "is") return "is";
+  if (key === "note" || key === "notes") return "note";
   return null;
 }
 
@@ -757,6 +786,19 @@ export function extractQueryChips(raw = "") {
                   end: i,
                 });
               }
+            } else if (kind === "note") {
+              chips.push({
+                id: `note-${tokenBegin}`,
+                kind: "note",
+                negated,
+                raw: input.slice(tokenBegin, i),
+                label: `${negated ? "-note: " : "note: "}${
+                  displayValues.join(", ")
+                }`,
+                dot: null,
+                start: tokenBegin,
+                end: i,
+              });
             }
           }
           continue;

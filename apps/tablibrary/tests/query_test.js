@@ -318,6 +318,60 @@ Deno.test("extractQueryChips and removeQuerySpan expose and remove structured ch
     { workspaceNames: wsNames },
   );
   assert.deepEqual(libFiltered.map((r) => r.tab.libraryId), ["p1"]);
+});
+
+Deno.test("is:note and note: operators filter notes without affecting plain search ranking", () => {
+  const tabsWithNotes = [
+    {
+      ...SAMPLE_TABS[0],
+      notesMarkdown: "## Failover\nCheck primary replica lag before deploy.",
+    },
+    {
+      ...SAMPLE_TABS[1],
+      notesMarkdown: "   ",
+    },
+    {
+      ...SAMPLE_TABS[2],
+      notesMarkdown: "Quarterly billing reconciliation checklist",
+    },
+  ];
+
+  // Plain search does not match text that appears only inside a page note.
+  assert.deepEqual(
+    filterAndRankTabs(tabsWithNotes, "replica").map((r) => r.tab.libraryId),
+    [],
+  );
+
+  // Explicit is:note / -is:note and note: / -note: operators match accurately.
+  assert.deepEqual(
+    filterAndRankTabs(tabsWithNotes, "is:note").map((r) => r.tab.libraryId),
+    ["p1", "p3"],
+  );
+  assert.deepEqual(
+    filterAndRankTabs(tabsWithNotes, "-is:note").map((r) => r.tab.libraryId),
+    ["p2"],
+  );
+  assert.deepEqual(
+    filterAndRankTabs(tabsWithNotes, "note:replica").map((r) =>
+      r.tab.libraryId
+    ),
+    ["p1"],
+  );
+  assert.deepEqual(
+    filterAndRankTabs(tabsWithNotes, "is:note -note:replica").map((r) =>
+      r.tab.libraryId
+    ),
+    ["p3"],
+  );
+
+  const noteChips = extractQueryChips('is:note note:"primary replica"');
+  assert.deepEqual(
+    noteChips.map((c) => ({ kind: c.kind, label: c.label })),
+    [
+      { kind: "is", label: "is: note" },
+      { kind: "note", label: "note: primary replica" },
+    ],
+  );
 
   assert.deepEqual(getOperatorContext("lib:"), {
     kind: "lib",

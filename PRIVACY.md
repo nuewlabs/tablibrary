@@ -1,7 +1,7 @@
 # Privacy Policy
 
 **Effective:** 2026-11-27\
-**Last updated:** 2026-12-02
+**Last updated:** 2026-12-06
 
 This policy covers the TabLibrary app and the TabLibrary browser extension.
 They are made by NuewLabs, Inc., a Texas corporation ("NuewLabs"),
@@ -15,7 +15,9 @@ that sends data.
 
 ## What stays on your computer
 
-- The pages you save: titles, URLs, tags, categories, and workspaces.
+- The pages you save: titles, URLs, tags, categories, workspaces, and any
+  running Markdown notes you attach to pages (stored unencrypted in your local
+  SQLite library and included in JSON exports).
 - Snapshots of your library, site icons, and settings.
 - The names of your browser profiles and the email address each profile is
   signed in with. The app reads them from your browsers' own files so it can
@@ -58,9 +60,9 @@ User Data Policy, including the Limited Use requirements.
 
 When you connect an AI app over MCP, it reads your library through the
 local server. By default, TabLibrary removes query strings and fragments from
-the URLs it shares. A connected AI app can request full URLs, including query
-strings, which can contain private tokens. What the AI app does with that
-data is governed by its provider's privacy policy.
+the URLs it shares and omits page note bodies. A connected AI app can request
+full URLs, including query strings, which can contain private tokens. What the
+AI app does with that data is governed by its provider's privacy policy.
 
 ## When you contact or contribute
 
