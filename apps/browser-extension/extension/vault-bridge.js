@@ -45,6 +45,7 @@ function ensurePort() {
   }
   const port = chrome.runtime.connectNative(NATIVE_HOST_NAME);
   port.onMessage.addListener((reply) => {
+    if (nativePort !== port) return;
     const next = pendingQueue.shift();
     if (!next) return;
     if (reply?.ok) {
@@ -54,6 +55,7 @@ function ensurePort() {
     }
   });
   port.onDisconnect.addListener(() => {
+    if (nativePort !== port) return;
     const errMsg = chrome.runtime?.lastError?.message ||
       "Native vault host disconnected. Run `tablibrary vault install-host` if not installed.";
     nativePort = null;

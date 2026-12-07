@@ -80,3 +80,12 @@ With Deno installed, run from the project root:
 ```sh
 deno test --allow-read --allow-write --allow-run=/bin/bash --allow-env apps/browser-extension/tests
 ```
+
+To test Local Vault autofill manually in Chrome against a local HTTPS mock login
+server (standard, two-step, controlled, ambiguous 2-password, and HTTP
+downgrade pages):
+
+```sh
+deno run --allow-read --allow-write --allow-net=127.0.0.1 --allow-run=/bin/bash \
+  apps/tablibrary/tests/mock_login_server.js
+```

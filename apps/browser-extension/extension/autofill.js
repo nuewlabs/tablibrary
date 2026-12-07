@@ -81,6 +81,9 @@ export function fillCredentialsInDocument(expectedOrigin, username, password) {
   const isVisible = (el) => {
     if (!el || el.disabled || el.readOnly) return false;
     if (el.hidden) return false;
+    if (typeof el.closest === "function" && el.closest("[hidden]")) {
+      return false;
+    }
     const type = String(el.type || "").toLowerCase();
     if (type === "hidden") return false;
     if (typeof globalThis.getComputedStyle === "function") {
@@ -96,7 +99,7 @@ export function fillCredentialsInDocument(expectedOrigin, username, password) {
     }
     if (typeof el.getBoundingClientRect === "function") {
       const rect = el.getBoundingClientRect();
-      if (rect && rect.width === 0 && rect.height === 0) return false;
+      if (rect && (rect.width <= 0 || rect.height <= 0)) return false;
     }
     return true;
   };
