@@ -473,7 +473,7 @@ fn run() -> Result<(), LibraryError> {
                 }
                 VaultAction::InstallHost { browser } => {
                     let exe = std::env::current_exe()?;
-                    let dest = install_native_host_manifest(browser.into(), &exe)?;
+                    let dest = install_native_host_manifest(browser.into(), &paths.data_dir, &exe)?;
                     println!(
                         "Installed native messaging host manifest: {}",
                         dest.display()

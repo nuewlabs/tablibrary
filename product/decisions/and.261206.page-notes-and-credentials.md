@@ -1,7 +1,7 @@
 # Page Notes & Linked Login Credentials
 
 - **ID:** `and.261206.page-notes-and-credentials`
-- **Status:** Accepted *(Phase 1 Notes & Phase 2 Slice 1 Vault Foundation implemented; Extension Trusted UI & activeTab fill pending Slice 2)*
+- **Status:** Implemented *(Phase 1 Notes, Phase 2 Slice 1 Local Vault + Existing Manager, and Phase 2 Slice 2 Extension Trusted Vault UI + opt-in activeTab fill; macOS Touch ID Keychain envelope and OpenBao adapter remain optional follow-ups)*
 - **Date:** 2026-12-06
 - **Scope:** `apps/tablibrary`, `apps/browser-extension`
 - **Decision boundary:** Running Markdown notes per page, pure-Rust built-in

@@ -15,37 +15,128 @@
         <h1>TabLibrary</h1>
         <span id="port-badge" class="port-badge">:8765</span>
       </div>
+      <button id="vault-lock-btn" type="button" class="btn small" hidden>Lock</button>
     </header>
 
-    <main class="actions">
-      <button id="open-library" type="button" class="btn primary">
-        Open TabLibrary
-      </button>
-      <button id="save-current" type="button" class="btn">
-        Save this page…
-      </button>
-      <button id="import-open" type="button" class="btn">
-        Save open pages…
-      </button>
-      <div class="sep"></div>
-      <button id="export-json" type="button" class="btn secondary">
-        Export open pages as JSON…
-      </button>
-    </main>
+    <div class="tabs" role="tablist" aria-label="Extension views">
+      <button id="view-library" type="button" role="tab" aria-selected="true">Library</button>
+      <button id="view-vault" type="button" role="tab" aria-selected="false">Vault</button>
+    </div>
 
-    <p id="status" class="status" role="status" hidden></p>
+    <div id="library-panel">
+      <main class="actions">
+        <button id="open-library" type="button" class="btn primary">
+          Open TabLibrary
+        </button>
+        <button id="save-current" type="button" class="btn">
+          Save this page…
+        </button>
+        <button id="import-open" type="button" class="btn">
+          Save open pages…
+        </button>
+        <div class="sep"></div>
+        <button id="export-json" type="button" class="btn secondary">
+          Export open pages as JSON…
+        </button>
+      </main>
 
-    <details id="settings" class="settings">
-      <summary>Settings</summary>
-      <form id="port-form" class="port-form">
-        <label>Local port
-          <input id="port-input" type="number" min="1" max="65535" required>
+      <details id="settings" class="settings">
+        <summary>Settings</summary>
+        <form id="port-form" class="port-form">
+          <label>Local port
+            <input id="port-input" type="number" min="1" max="65535" required>
+          </label>
+          <div class="port-actions">
+            <button id="port-reset" type="button" class="link-btn">Default</button>
+            <button type="submit" class="btn small">Save</button>
+          </div>
+        </form>
+      </details>
+    </div>
+
+    <section id="vault-panel" class="vault-panel" hidden>
+      <!-- 1. Opt-in permissions onboarding -->
+      <div id="vault-onboard" class="vault-box" hidden>
+        <p class="vault-note">
+          <strong>Opt-in Local Vault:</strong> Connects to your local encrypted
+          <code>vault.tabvault</code> via native messaging and fills only the
+          active HTTPS tab when you click <strong>Fill</strong>. Never requests
+          access to all websites.
+        </p>
+        <button id="vault-enable-btn" type="button" class="btn primary">
+          Enable Local Vault
+        </button>
+      </div>
+
+      <!-- 2. Host or vault not ready -->
+      <div id="vault-host-missing" class="vault-box" hidden>
+        <p id="vault-host-msg" class="vault-note"></p>
+        <code class="vault-cmd">tablibrary vault init</code>
+        <code class="vault-cmd">tablibrary vault install-host --browser chrome</code>
+        <button id="vault-retry-btn" type="button" class="btn">Retry connection</button>
+      </div>
+
+      <!-- 3. Per-profile pairing -->
+      <form id="vault-pair-form" class="vault-box" hidden>
+        <p class="vault-note">
+          Pair this browser profile with your local vault. Pairing credentials
+          stay device-local and can be revoked anytime.
+        </p>
+        <label class="vault-field">Profile name
+          <input id="vault-pair-label" type="text" value="Browser profile" maxlength="80" required>
         </label>
-        <div class="port-actions">
-          <button id="port-reset" type="button" class="link-btn">Default</button>
-          <button type="submit" class="btn small">Save</button>
+        <button type="submit" class="btn primary">Pair this profile</button>
+      </form>
+
+      <!-- 4. Locked vault -->
+      <form id="vault-unlock-form" class="vault-box" hidden>
+        <p class="vault-note">
+          <strong>Vault is locked.</strong> Unlocks in-memory inside the native
+          broker and locks automatically after idle timeout.
+        </p>
+        <label id="vault-pass-wrap" class="vault-field">Master passphrase
+          <input id="vault-passphrase" type="password" autocomplete="off">
+        </label>
+        <label id="vault-totp-wrap" class="vault-field" hidden>6-digit authenticator code
+          <input id="vault-totp" type="text" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="off">
+          <span class="vault-hint">Local unlock verification (does not replace passphrase key protection).</span>
+        </label>
+        <label id="vault-recovery-wrap" class="vault-field" hidden>Offline recovery key
+          <input id="vault-recovery" type="password" placeholder="XXXX-XXXX-…" autocomplete="off">
+        </label>
+        <div class="vault-row">
+          <button type="submit" class="btn primary" style="flex:1">Unlock Vault</button>
+          <button id="vault-toggle-recovery" type="button" class="link-btn">Recovery key</button>
         </div>
       </form>
-    </details>
+
+      <!-- 5. Unlocked vault -->
+      <div id="vault-unlocked-view" class="vault-box" hidden>
+        <div id="vault-origin-strip" class="origin-strip"></div>
+        <div id="vault-entries-list" class="vault-entries"></div>
+
+        <details id="vault-add-details" class="settings">
+          <summary>+ Save login for this origin</summary>
+          <form id="vault-add-form" class="vault-box" style="margin-top:8px">
+            <label class="vault-field">Label
+              <input id="vault-add-label" type="text" maxlength="160" required placeholder="e.g. Work Admin">
+            </label>
+            <label class="vault-field">Username or email
+              <input id="vault-add-user" type="text" autocomplete="off" placeholder="name@example.com">
+            </label>
+            <label class="vault-field">Password
+              <div class="vault-row">
+                <input id="vault-add-pass" type="password" autocomplete="off" style="flex:1">
+                <button id="vault-gen-btn" type="button" class="btn small">Generate</button>
+              </div>
+              <span id="vault-gen-meta" class="vault-hint" hidden></span>
+            </label>
+            <button type="submit" class="btn primary">Save to Local Vault</button>
+          </form>
+        </details>
+      </div>
+    </section>
+
+    <p id="status" class="status" role="status" hidden></p>
   </body>
 </html>

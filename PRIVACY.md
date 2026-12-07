@@ -56,8 +56,11 @@ The extension stores only its port setting in browser storage.
 | `tabs` | Read the titles and URLs of open tabs, and open saved pages. |
 | `tabGroups` | Keep tab groups when saving, and group pages when opening a set. |
 | `downloads` | Save a JSON export of your open tabs when you ask for one. |
-| `storage` | Remember the port setting. |
+| `storage` | Remember the port setting and device-local vault pairing credential (never vault keys or passwords). |
 | `favicon` | Read site icons from the browser's local icon cache. |
+| `nativeMessaging` *(optional)* | Opt-in only: communicate with the local `tablibrary vault-host` broker when Local Vault is enabled. |
+| `activeTab` *(optional)* | Opt-in only: verify the active tab's exact HTTPS origin when you click **Fill** in the extension popup. |
+| `scripting` *(optional)* | Opt-in only: inject a one-shot fill script into the active HTTPS tab on explicit click; never runs on page load and never submits forms. |
 
 Use of information received from Chrome APIs adheres to the Chrome Web Store
 User Data Policy, including the Limited Use requirements.

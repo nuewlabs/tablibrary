@@ -57,15 +57,38 @@ pub fn render_native_host_manifest(exe_path: &Path, extension_ids: &[&str]) -> V
     })
 }
 
-pub fn install_native_host_manifest(
-    browser: BrowserTarget,
+fn shell_single_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+pub fn write_native_host_launcher(
+    data_dir: &Path,
     exe_path: &Path,
 ) -> Result<PathBuf, LibraryError> {
+    fs::create_dir_all(data_dir)?;
+    let launcher = data_dir.join("vault-host.sh");
+    let quoted_exe = shell_single_quote(&exe_path.to_string_lossy());
+    let script = format!("#!/bin/sh\nexec {quoted_exe} vault-host\n");
+    fs::write(&launcher, script)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(launcher)
+}
+
+pub fn install_native_host_manifest(
+    browser: BrowserTarget,
+    data_dir: &Path,
+    exe_path: &Path,
+) -> Result<PathBuf, LibraryError> {
+    let launcher = write_native_host_launcher(data_dir, exe_path)?;
     let dest = native_host_manifest_path(browser)?;
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)?;
     }
-    let manifest = render_native_host_manifest(exe_path, &[DEFAULT_EXTENSION_ID]);
+    let manifest = render_native_host_manifest(&launcher, &[DEFAULT_EXTENSION_ID]);
     fs::write(&dest, serde_json::to_vec_pretty(&manifest)?)?;
     Ok(dest)
 }
@@ -541,6 +564,23 @@ mod tests {
             "passphrase": "broker-test-passphrase"
         }));
         assert_eq!(revoked["ok"], false);
+    }
+
+    #[test]
+    fn native_host_launcher_and_manifest_pin_exact_extension_id() {
+        let dir = TempDir::new().unwrap();
+        let fake_exe = Path::new("/Applications/My Apps/tablibrary");
+        let launcher = write_native_host_launcher(dir.path(), fake_exe).unwrap();
+        let script = fs::read_to_string(&launcher).unwrap();
+        assert!(script.contains("'/Applications/My Apps/tablibrary' vault-host"));
+
+        let manifest = render_native_host_manifest(&launcher, &[DEFAULT_EXTENSION_ID]);
+        assert_eq!(manifest["name"], NATIVE_HOST_NAME);
+        assert_eq!(manifest["type"], "stdio");
+        assert_eq!(
+            manifest["allowed_origins"],
+            json!([format!("chrome-extension://{DEFAULT_EXTENSION_ID}/")])
+        );
     }
 
     #[test]

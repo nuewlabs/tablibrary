@@ -19,6 +19,14 @@ const EXT_FILES: &[(&str, &[u8])] = &[
         include_bytes!("../../browser-extension/extension/background.js"),
     ),
     (
+        "autofill.js",
+        include_bytes!("../../browser-extension/extension/autofill.js"),
+    ),
+    (
+        "vault-bridge.js",
+        include_bytes!("../../browser-extension/extension/vault-bridge.js"),
+    ),
+    (
         "popup.html",
         include_bytes!("../../browser-extension/extension/popup.html"),
     ),

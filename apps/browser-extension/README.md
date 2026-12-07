@@ -52,7 +52,14 @@ extension card.
 ## Privacy & Permissions
 
 - **Zero `host_permissions`:** Requests only `tabs`, `tabGroups`, `downloads`,
-  `storage`, and `favicon`.
+  `storage`, and `favicon` at install time.
+- **Opt-in Local Vault (`optional_permissions`):** Choosing **Vault → Enable
+  Local Vault** in the popup optionally requests `nativeMessaging`,
+  `activeTab`, and `scripting` to communicate with the local
+  `com.nuewlabs.tablibrary.vault` native broker and perform one-shot filling on
+  the active HTTPS tab when you click **Fill**. Never requests `<all_urls>` or
+  persistent website access, never auto-submits forms, and never accepts vault
+  messages from `externally_connectable`.
 - **Site icons from the local cache:** Live snapshots include one icon per
   site, read from the browser's own favicon cache (`_favicon`). No site or icon
   service is contacted. Requires Chrome 104 or later.

@@ -12,6 +12,7 @@
     "128": "icons/icon-128.png"
   },
   "permissions": ["tabs", "tabGroups", "downloads", "storage", "favicon"],
+  "optional_permissions": ["nativeMessaging", "activeTab", "scripting"],
   "background": {
     "service_worker": "background.js",
     "type": "module"

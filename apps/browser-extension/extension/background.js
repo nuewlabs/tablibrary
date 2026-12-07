@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { DEFAULT_PORT } from "./config.js";
+import { handleVaultMessage } from "./vault-bridge.js";
 
 export const DEFAULT_TITLE = "TabLibrary";
 export const STORAGE_PORT_KEY = "tabLibraryPort";
@@ -461,7 +462,17 @@ chrome.runtime.onMessageExternal.addListener(
   },
 );
 
-chrome.runtime.onMessage?.addListener((message, _sender, sendResponse) => {
+chrome.runtime.onMessage?.addListener((message, sender, sendResponse) => {
+  if (sender?.id && chrome.runtime?.id && sender.id !== chrome.runtime.id) {
+    return false;
+  }
+  if (message?.type?.startsWith("VAULT_")) {
+    handleVaultMessage(message).then(
+      sendResponse,
+      (error) => sendResponse({ ok: false, error: error.message }),
+    );
+    return true;
+  }
   if (!message?.type?.startsWith("POPUP_")) return false;
   (async () => {
     const port = await getConfiguredPort();
