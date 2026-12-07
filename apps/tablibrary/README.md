@@ -148,7 +148,7 @@ hidden until you ask for it.
 - **Linked logins & Sensitive section:** open **Logins** from the page **⋯**
   menu, a row's generic **Login** badge, or the **Logins** tab inside Page
   Details. Choose between **Built-in Local Vault** (Argon2id + AES-256-GCM
-  encrypted in `vault.tabvault`, `0600`, unlocked only through the native
+  encrypted in `tablibrary.vault`, `0600`, unlocked only through the native
   messaging broker `tablibrary vault-host`, never exposed over `127.0.0.1`
   HTTP) or **Existing Manager** (KeePassXC, 1Password, Bitwarden, or custom —
   local HTTPS login associations stored outside `tablibrary.db` with

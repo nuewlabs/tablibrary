@@ -22,7 +22,7 @@ use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
 pub const VAULT_FORMAT_VERSION: u32 = 1;
-pub const VAULT_FILE_NAME: &str = "vault.tabvault";
+pub const VAULT_FILE_NAME: &str = "tablibrary.vault";
 pub const CREDENTIAL_SETTINGS_FILE_NAME: &str = "credential-settings.json";
 pub const EXTERNAL_LINKS_FILE_NAME: &str = "external-links.json";
 pub const PAIRINGS_FILE_NAME: &str = "vault-pairings.json";
@@ -2141,7 +2141,7 @@ mod tests {
         );
 
         // Export encrypted backup and restore into a clean directory.
-        let backup_path = dir.path().join("vault-backup.tabvault");
+        let backup_path = dir.path().join("tablibrary-backup.vault");
         store.export_encrypted_backup(&backup_path).unwrap();
         let clean_dir = TempDir::new().unwrap();
         let clean_store = CredentialStore::with_test_kdf(clean_dir.path());

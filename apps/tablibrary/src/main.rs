@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use clap::{Parser, Subcommand, ValueEnum};
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tablibrary::broker::{
@@ -19,6 +19,7 @@ use tablibrary::server::{ServerConfig, probe_health, start_server, wait_for_shut
 use tablibrary::service::{migrate_db, open_browser, service_command};
 use tablibrary::storage::Library;
 use tablibrary::vault::{CredentialStore, KdfParams};
+use zeroize::Zeroizing;
 
 #[derive(Parser)]
 #[command(
@@ -455,13 +456,9 @@ fn run() -> Result<(), LibraryError> {
                     Ok(())
                 }
                 VaultAction::Init => {
-                    eprint!("Enter new master passphrase (min 8 chars): ");
-                    io::stderr().flush()?;
-                    let mut pass = String::new();
-                    io::stdin().lock().read_line(&mut pass)?;
-                    let trimmed = pass.trim_end_matches(&['\r', '\n'][..]);
+                    let pass = read_new_passphrase()?;
                     let (recovery_key, mut session) =
-                        store.init_vault(trimmed, KdfParams::default())?;
+                        store.init_vault(&pass, KdfParams::default())?;
                     session.lock();
                     println!(
                         "Encrypted local vault created: {}",
@@ -517,6 +514,28 @@ fn run() -> Result<(), LibraryError> {
             run_native_messaging_loop(store)
         }
     }
+}
+
+fn read_new_passphrase() -> Result<Zeroizing<String>, LibraryError> {
+    if io::stdin().is_terminal() {
+        eprint!("Enter new master passphrase (min 8 chars): ");
+        io::stderr().flush()?;
+        let first = Zeroizing::new(rpassword::read_password()?);
+        eprint!("Confirm master passphrase: ");
+        io::stderr().flush()?;
+        let confirm = Zeroizing::new(rpassword::read_password()?);
+        if *first != *confirm {
+            return Err(LibraryError::Validation(
+                "Passphrases did not match.".into(),
+            ));
+        }
+        return Ok(first);
+    }
+    // Non-interactive piped stdin (e.g. scripts/tests): read one line without echo.
+    let mut line = Zeroizing::new(String::new());
+    io::stdin().lock().read_line(&mut line)?;
+    let trimmed = line.trim_end_matches(&['\r', '\n'][..]).to_string();
+    Ok(Zeroizing::new(trimmed))
 }
 
 fn main() {

@@ -20,7 +20,7 @@ that sends data.
   SQLite library and included in JSON exports).
 - Optional local credentials & associations (stored outside `tablibrary.db`
   with `0600` permissions and excluded from library JSON exports, history, and
-  MCP): encrypted built-in vault (`vault.tabvault`), provider settings
+  MCP): encrypted built-in vault (`tablibrary.vault`), provider settings
   (`credential-settings.json`), password-manager page associations
   (`external-links.json`), and device-local extension pairings
   (`vault-pairings.json`).
