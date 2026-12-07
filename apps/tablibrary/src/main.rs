@@ -2,8 +2,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use clap::{Parser, Subcommand, ValueEnum};
+use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use tablibrary::broker::{
+    install_native_host_manifest, is_any_native_host_installed, run_native_messaging_loop,
+};
 use tablibrary::extension::{BrowserTarget, extension_command};
 use tablibrary::mcp::{McpServer, render_mcp_config_snippet, run_stdio_loop};
 use tablibrary::model::{DEFAULT_CATEGORY, LibraryError, load_seed_library, read_json_library};
@@ -14,6 +18,7 @@ use tablibrary::paths::{
 use tablibrary::server::{ServerConfig, probe_health, start_server, wait_for_shutdown_signal};
 use tablibrary::service::{migrate_db, open_browser, service_command};
 use tablibrary::storage::Library;
+use tablibrary::vault::{CredentialStore, KdfParams};
 
 #[derive(Parser)]
 #[command(
@@ -130,6 +135,39 @@ enum Commands {
         #[arg(long)]
         print_config: bool,
     },
+    /// Manage the local encrypted vault, backups, and extension pairings
+    Vault {
+        #[command(subcommand)]
+        action: VaultAction,
+        #[arg(long)]
+        dev: bool,
+    },
+    /// Run the native messaging stdio broker for the browser extension (invoked by browser)
+    VaultHost {
+        #[arg(long)]
+        dev: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum VaultAction {
+    /// Show non-secret local vault and native host status
+    Status,
+    /// Initialize a new encrypted local vault (reads master passphrase from stdin)
+    Init,
+    /// Install the Chrome/Chromium native messaging host manifest
+    InstallHost {
+        #[arg(long, value_enum, default_value_t = BrowserCliTarget::Chrome)]
+        browser: BrowserCliTarget,
+    },
+    /// Export an authenticated encrypted vault backup (excludes device pairings)
+    Backup { path: PathBuf },
+    /// Restore an authenticated encrypted vault backup
+    Restore { path: PathBuf },
+    /// List device-local extension pairings
+    Pairings,
+    /// Revoke an extension pairing by ID
+    RevokePairing { id: String },
 }
 
 #[derive(Copy, Clone, ValueEnum)]
@@ -395,6 +433,88 @@ fn run() -> Result<(), LibraryError> {
             let library = open_library(&paths, None, None)?;
             let mut mcp = McpServer::new(library, chosen_port, allow_writes);
             run_stdio_loop(&mut mcp)
+        }
+        Commands::Vault { action, dev } => {
+            let paths = AppPaths::resolve(dev, None)?;
+            let store = CredentialStore::new(&paths.data_dir);
+            match action {
+                VaultAction::Status => {
+                    let settings = store.load_or_create_settings()?;
+                    println!("Provider: {:?}", settings.provider);
+                    println!(
+                        "External manager: {}",
+                        settings.external_manager.display_name()
+                    );
+                    println!("Vault initialized: {}", store.vault_exists());
+                    println!("Vault path: {}", store.vault_path().display());
+                    println!("Native host installed: {}", is_any_native_host_installed());
+                    println!(
+                        "TOTP unlock verification: {}",
+                        store.has_totp_enabled().unwrap_or(false)
+                    );
+                    Ok(())
+                }
+                VaultAction::Init => {
+                    eprint!("Enter new master passphrase (min 8 chars): ");
+                    io::stderr().flush()?;
+                    let mut pass = String::new();
+                    io::stdin().lock().read_line(&mut pass)?;
+                    let trimmed = pass.trim_end_matches(&['\r', '\n'][..]);
+                    let (recovery_key, mut session) =
+                        store.init_vault(trimmed, KdfParams::default())?;
+                    session.lock();
+                    println!(
+                        "Encrypted local vault created: {}",
+                        store.vault_path().display()
+                    );
+                    println!("Offline recovery key (store offline, outside TabLibrary):");
+                    println!("  {recovery_key}");
+                    Ok(())
+                }
+                VaultAction::InstallHost { browser } => {
+                    let exe = std::env::current_exe()?;
+                    let dest = install_native_host_manifest(browser.into(), &exe)?;
+                    println!(
+                        "Installed native messaging host manifest: {}",
+                        dest.display()
+                    );
+                    Ok(())
+                }
+                VaultAction::Backup { path } => {
+                    store.export_encrypted_backup(&path)?;
+                    println!("Encrypted vault backup saved: {}", path.display());
+                    Ok(())
+                }
+                VaultAction::Restore { path } => {
+                    store.restore_encrypted_backup(&path, None)?;
+                    println!("Encrypted vault restored from: {}", path.display());
+                    Ok(())
+                }
+                VaultAction::Pairings => {
+                    for p in store.list_pairings()? {
+                        let state = if p.revoked_at.is_some() {
+                            "revoked"
+                        } else {
+                            "active"
+                        };
+                        println!(
+                            "id={} state={} profile={:?} label={:?} createdAt={}",
+                            p.id, state, p.browser_profile, p.label, p.created_at
+                        );
+                    }
+                    Ok(())
+                }
+                VaultAction::RevokePairing { id } => {
+                    store.revoke_pairing(&id)?;
+                    println!("Revoked pairing {id}.");
+                    Ok(())
+                }
+            }
+        }
+        Commands::VaultHost { dev } => {
+            let paths = AppPaths::resolve(dev, None)?;
+            let store = CredentialStore::new(&paths.data_dir);
+            run_native_messaging_loop(store)
         }
     }
 }

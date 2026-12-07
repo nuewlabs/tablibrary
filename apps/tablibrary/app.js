@@ -2153,9 +2153,25 @@ function row(
     noteInd.append(iconSvg("note"), el("span", "", "Note"));
     noteInd.addEventListener("click", (event) => {
       event.stopPropagation();
-      openNotesDrawer(tab, { opener: noteInd });
+      openPageDetails(tab, { panel: "notes", opener: noteInd });
     });
     actions.append(noteInd);
+  }
+  const credCount = state.credStatus?.pageCounts?.[tab.libraryId];
+  if (credCount && credCount.loginCount > 0) {
+    const loginInd = el("button", "login-ind");
+    loginInd.type = "button";
+    loginInd.title = "Open linked logins";
+    loginInd.setAttribute("aria-label", "Open logins");
+    const countLabel = credCount.loginCount === 1
+      ? "Login"
+      : `${credCount.loginCount} logins`;
+    loginInd.append(iconSvg("key"), el("span", "", countLabel));
+    loginInd.addEventListener("click", (event) => {
+      event.stopPropagation();
+      openPageDetails(tab, { panel: "logins", opener: loginInd });
+    });
+    actions.append(loginInd);
   }
   actions.append(savedAgeLabel(tab.savedAt));
   const menuBtn = el("button", "ctx-btn row-menu-btn", "⋯");
@@ -2186,7 +2202,14 @@ function row(
         label: "Notes",
         tip: hasNote(tab) ? "Open note" : "Add note",
         glyph: iconSvg("note"),
-        action: () => openNotesDrawer(tab, { opener: menuBtn }),
+        action: () => openPageDetails(tab, { panel: "notes", opener: menuBtn }),
+      },
+      {
+        id: "logins",
+        label: "Logins",
+        tip: "Linked logins",
+        glyph: iconSvg("key"),
+        action: () => openPageDetails(tab, { panel: "logins", opener: menuBtn }),
       },
       {
         id: "copy",
@@ -3088,6 +3111,12 @@ const ICON_PATHS = {
     "M5.5 8.6h5",
     "M5.5 11.2h3",
   ],
+  key: [
+    "M6.2 5.3a2.7 2.7 0 1 0 0 5.4 2.7 2.7 0 1 0 0-5.4Z",
+    "M8.9 8H14",
+    "M12 8v2",
+    "M14 8v1.5",
+  ],
   trash: [
     "M2.5 4.5h11",
     "M6 4.5V2.8h4v1.7",
@@ -3860,15 +3889,17 @@ document.addEventListener("keydown", (event) => {
       return;
     }
     const mod = event.metaKey || event.ctrlKey;
-    if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "e") {
-      event.preventDefault();
-      setNotesMode(notesState.mode === "read" ? "edit" : "read");
-      return;
-    }
-    if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "s") {
-      event.preventDefault();
-      saveActiveNote({ immediate: true });
-      return;
+    if (notesState.panel === "notes") {
+      if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "e") {
+        event.preventDefault();
+        setNotesMode(notesState.mode === "read" ? "edit" : "read");
+        return;
+      }
+      if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        saveActiveNote({ immediate: true });
+        return;
+      }
     }
     return;
   }
@@ -4301,6 +4332,7 @@ async function load() {
   render();
   loadStagedPlans().catch((err) => console.error(err));
   loadBrowsers().catch((err) => console.error(err));
+  loadCredentialStatus().catch(() => {});
   loadSiteIcons()
     .then(backfillSiteIcons)
     .catch((err) => console.error("Site icons failed to load:", err));
@@ -5201,11 +5233,12 @@ handleForm("delete-form", "delete-dialog", "delete-error", async () => {
   await save(next, "Page removed");
 });
 
-// Running Notes slide-over drawer (debounced coalesced autosave + Read/Edit/Split)
+// Running Notes & Linked Logins Page Details drawer
 const notesState = {
   pageId: null,
   workspaceId: null,
   opener: null,
+  panel: "notes", // "notes" | "logins"
   mode: "read", // "read" | "edit" | "split"
   wide: false,
   lastSavedText: "",
@@ -5219,7 +5252,344 @@ const notesState = {
   conflict: false,
   latestServerVersion: null,
   latestServerNote: null,
+  externalLinks: [],
+  profileOverride: null,
 };
+
+async function loadCredentialStatus() {
+  try {
+    const status = await apiRequest("/api/credentials/status", {
+      fallbackError: "Unable to load credential status.",
+    });
+    state.credStatus = status;
+    render();
+    if (!$("notes-backdrop").hidden) {
+      renderPageCredentialPanels();
+    }
+    return status;
+  } catch {
+    return null;
+  }
+}
+
+async function loadPageExternalLinks(pageId) {
+  if (!pageId) return [];
+  try {
+    const res = await apiRequest(
+      `/api/credentials/external-links?pageId=${encodeURIComponent(pageId)}`,
+      { fallbackError: "Unable to load external links." },
+    );
+    return Array.isArray(res?.links) ? res.links : [];
+  } catch {
+    return [];
+  }
+}
+
+function setDetailsPanel(panel) {
+  notesState.panel = panel === "logins" ? "logins" : "notes";
+  const isNotes = notesState.panel === "notes";
+  $("page-tab-notes").setAttribute("aria-selected", String(isNotes));
+  $("page-tab-logins").setAttribute("aria-selected", String(!isNotes));
+  $("notes-panel-body").hidden = !isNotes;
+  $("logins-panel-body").hidden = isNotes;
+  if (!isNotes) {
+    renderPageCredentialPanels();
+  }
+}
+
+function loginProfileTargetState(tab) {
+  const ws = workspaceById(tab.workspaceId);
+  const resolved = resolvePageOpenTarget(tab, ws);
+  const intended = resolved.target;
+  const available = isOpenTargetAvailable(
+    intended,
+    state.browsers,
+    state.browsersLoaded,
+  );
+  return { intended, available, resolved };
+}
+
+function resolveLoginOpenDestination(tab) {
+  const { intended, available } = loginProfileTargetState(tab);
+  if (available) return { ok: true, target: intended };
+  if (notesState.profileOverride !== null) {
+    const chosen = decodeOpenTarget(notesState.profileOverride);
+    return { ok: true, target: chosen };
+  }
+  return { ok: false, target: null };
+}
+
+async function openLoginDestination(url) {
+  const tab = activeNoteTab();
+  if (!tab) return;
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    $("logins-error").textContent = "Login destination must be a valid HTTPS URL.";
+    return;
+  }
+  if (parsed.protocol !== "https:") {
+    $("logins-error").textContent =
+      "Refused: login pages must use https://.";
+    return;
+  }
+  const dest = resolveLoginOpenDestination(tab);
+  if (!dest.ok) {
+    $("logins-error").textContent =
+      "Choose an available browser profile above before opening this login page.";
+    $("logins-override-select").focus();
+    return;
+  }
+  $("logins-error").textContent = "";
+  const label = dest.target
+    ? formatOpenTarget(dest.target, state.browsers)
+    : "System default";
+  try {
+    await openUrlsViaServer([parsed.toString()], {
+      target: dest.target,
+      targetLabel: label,
+      silent: true,
+    });
+    toast(`Opened login page in ${label} (no credentials released)`);
+  } catch (error) {
+    $("logins-error").textContent = error.message;
+  }
+}
+
+function renderPageCredentialPanels() {
+  const tab = activeNoteTab();
+  if (!tab) return;
+  const status = state.credStatus || {
+    provider: "built-in",
+    externalManager: "keepassxc",
+    externalManagerName: "KeePassXC",
+    vaultInitialized: false,
+    totpEnabled: false,
+    nativeHostInstalled: false,
+    pageCounts: {},
+  };
+  const isBuiltIn = status.provider !== "external";
+  const pageCount = status.pageCounts?.[tab.libraryId] || {
+    loginCount: 0,
+    hasSensitiveNote: false,
+  };
+  const pill = $("page-tab-logins-count");
+  if (pageCount.loginCount > 0) {
+    pill.hidden = false;
+    pill.textContent = String(pageCount.loginCount);
+  } else {
+    pill.hidden = true;
+  }
+
+  // Provider controls
+  $("cred-provider-builtin").setAttribute("aria-pressed", String(isBuiltIn));
+  $("cred-provider-external").setAttribute("aria-pressed", String(!isBuiltIn));
+  $("cred-manager-row").hidden = isBuiltIn;
+  $("cred-manager-select").value = status.externalManager || "keepassxc";
+  $("logins-builtin-view").hidden = !isBuiltIn;
+  $("logins-external-view").hidden = isBuiltIn;
+
+  // Profile-safe warning (login actions never silently fall back!)
+  const { intended, available } = loginProfileTargetState(tab);
+  const warnBox = $("logins-profile-warn");
+  if (!available) {
+    warnBox.hidden = false;
+    $("logins-profile-warn-title").textContent =
+      `Intended profile unavailable: ${
+        openTargetLabelText(intended)
+      }.`;
+    const select = $("logins-override-select");
+    const opts = [el("option", "", "Choose an available profile…")];
+    opts[0].value = "";
+    const sysOpt = el("option", "", "System default browser");
+    sysOpt.value = encodeOpenTarget(null);
+    opts.push(sysOpt);
+    for (const browser of state.browsers) {
+      if (browser.profiles?.length) {
+        for (const p of browser.profiles) {
+          const t = { browserId: browser.id, profileId: p.id };
+          const o = el("option", "", formatOpenTarget(t, state.browsers));
+          o.value = encodeOpenTarget(t);
+          opts.push(o);
+        }
+      } else {
+        const t = { browserId: browser.id };
+        const o = el("option", "", formatOpenTarget(t, state.browsers));
+        o.value = encodeOpenTarget(t);
+        opts.push(o);
+      }
+    }
+    select.replaceChildren(...opts);
+    select.value = notesState.profileOverride ?? "";
+  } else {
+    warnBox.hidden = true;
+    notesState.profileOverride = null;
+  }
+
+  // Built-in vault status summary (non-secret metadata only)
+  $("vault-status-init").textContent = status.vaultInitialized
+    ? (status.totpEnabled ? "Initialized · TOTP enabled" : "Initialized (locked)")
+    : "Not initialized yet";
+  $("vault-status-host").textContent = status.nativeHostInstalled
+    ? "Installed"
+    : "Not installed yet";
+  $("vault-page-counts").textContent = `${pageCount.loginCount} ${
+    pageCount.loginCount === 1 ? "login" : "logins"
+  }${pageCount.hasSensitiveNote ? " · Sensitive note linked" : ""}`;
+
+  // Option 3 Sensitive section card inside Notes panel
+  const sensPill = $("notes-sensitive-pill");
+  const sensDesc = $("notes-sensitive-desc");
+  const sensAction = $("notes-sensitive-action");
+  const sensLinksWrap = $("notes-sensitive-links");
+  if (isBuiltIn) {
+    sensPill.textContent = pageCount.hasSensitiveNote
+      ? "Local Vault · Linked"
+      : "Local Vault";
+    sensDesc.textContent =
+      "Sensitive notes stay encrypted outside notesMarkdown, JSON exports, history, and MCP. Unlock and reveal happen in the native vault boundary, never in this dashboard.";
+    sensAction.textContent = "Vault setup";
+    sensLinksWrap.hidden = true;
+  } else {
+    const mgrName = status.externalManagerName || "Password Manager";
+    const sensitiveLinks = notesState.externalLinks.filter(
+      (l) => l.kind === "sensitive-note",
+    );
+    sensPill.textContent = sensitiveLinks.length
+      ? `${mgrName} · ${sensitiveLinks.length} linked`
+      : `${mgrName} Secure Note`;
+    sensDesc.textContent =
+      `Store recovery codes, API keys, or private details as a Secure Note in ${mgrName} — never inside notesMarkdown.`;
+    sensAction.textContent = sensitiveLinks.length ? "Manage links" : "Link secure note";
+    if (sensitiveLinks.length) {
+      sensLinksWrap.hidden = false;
+      sensLinksWrap.replaceChildren(
+        ...sensitiveLinks.map((link) => {
+          const row = el("div", "cred-kv-row");
+          row.append(el("span", "cred-kv-val", link.label));
+          const unlink = el("button", "button small", "Unlink");
+          unlink.type = "button";
+          unlink.addEventListener("click", () => deleteExternalLinkById(link.id));
+          row.append(unlink);
+          return row;
+        }),
+      );
+    } else {
+      sensLinksWrap.hidden = true;
+    }
+  }
+
+  // External manager links list inside Logins panel
+  if (!isBuiltIn) {
+    const list = $("external-links-list");
+    const loginLinks = notesState.externalLinks.filter(
+      (l) => l.kind === "login" || l.kind === "sso",
+    );
+    if (!loginLinks.length) {
+      const empty = el(
+        "p",
+        "field-note",
+        `No ${status.externalManagerName || "manager"} logins linked to this page yet. Add an association below to open the approved login page in the right profile.`,
+      );
+      list.replaceChildren(empty);
+    } else {
+      list.replaceChildren(
+        ...loginLinks.map((link) => {
+          const card = el("div", "external-link-card");
+          const top = el("div", "external-link-top");
+          const title = el("span", "external-link-title", link.label);
+          if (link.preferred) {
+            title.append(el("span", "notes-meta-pill", "Preferred"));
+          }
+          const badge = el(
+            "span",
+            "notes-meta-pill",
+            link.kind === "sso"
+              ? "SSO"
+              : (status.externalManagerName || "Manager"),
+          );
+          top.append(title, badge);
+          card.append(top);
+          if (link.loginUrl) {
+            card.append(el("div", "external-link-meta", link.loginUrl));
+          }
+          const row = el("div", "logins-actions-row");
+          if (link.loginUrl) {
+            const openBtn = el("button", "button primary small", "Open login page →");
+            openBtn.type = "button";
+            openBtn.addEventListener("click", () =>
+              openLoginDestination(link.loginUrl)
+            );
+            row.append(openBtn);
+          }
+          if (link.managerItemUri) {
+            const copyRef = el("button", "button small", "Copy manager link");
+            copyRef.type = "button";
+            copyRef.addEventListener("click", () =>
+              copy(link.managerItemUri, "Manager item link copied")
+            );
+            row.append(copyRef);
+          }
+          const unlinkBtn = el("button", "button small", "Unlink");
+          unlinkBtn.type = "button";
+          unlinkBtn.addEventListener("click", () => deleteExternalLinkById(link.id));
+          row.append(unlinkBtn);
+          card.append(row);
+          return card;
+        }),
+      );
+    }
+  }
+}
+
+async function updateCredentialConfig(patch) {
+  $("logins-error").textContent = "";
+  try {
+    const status = await apiRequest("/api/credentials/config", {
+      method: "PUT",
+      auth: true,
+      body: patch,
+      fallbackError: "Could not update credential settings.",
+    });
+    state.credStatus = status;
+    if (notesState.pageId && status.provider === "external") {
+      notesState.externalLinks = await loadPageExternalLinks(notesState.pageId);
+    }
+    render();
+    renderPageCredentialPanels();
+    toast(
+      status.provider === "built-in"
+        ? "Switched to Built-in Local Vault"
+        : `Switched to ${status.externalManagerName}`,
+    );
+  } catch (error) {
+    $("logins-error").textContent = error.message;
+  }
+}
+
+async function deleteExternalLinkById(linkId) {
+  $("logins-error").textContent = "";
+  try {
+    const res = await apiRequest(
+      `/api/credentials/external-links/${encodeURIComponent(linkId)}`,
+      {
+        method: "DELETE",
+        auth: true,
+        fallbackError: "Could not unlink entry.",
+      },
+    );
+    if (res?.status) state.credStatus = res.status;
+    notesState.externalLinks = notesState.externalLinks.filter(
+      (l) => l.id !== linkId,
+    );
+    render();
+    renderPageCredentialPanels();
+    toast("Unlinked association (manager entry untouched)");
+  } catch (error) {
+    $("logins-error").textContent = error.message;
+  }
+}
 
 function activeNoteTab() {
   if (!notesState.pageId) return null;
@@ -5470,7 +5840,7 @@ async function saveActiveNote({ immediate = false } = {}) {
   }
 }
 
-function openNotesDrawer(tab, { opener = null } = {}) {
+function openPageDetails(tab, { panel = "notes", opener = null } = {}) {
   if (!tab) return;
   closeContextMenus();
   closeSuggest();
@@ -5488,12 +5858,28 @@ function openNotesDrawer(tab, { opener = null } = {}) {
   notesState.conflict = false;
   notesState.latestServerVersion = null;
   notesState.latestServerNote = null;
+  notesState.profileOverride = null;
+  notesState.externalLinks = [];
 
-  $("notes-drawer-title").textContent = tab.title || tab.url || "Page note";
+  $("notes-drawer-title").textContent = tab.title || tab.url || "Page details";
   $("notes-drawer-url").textContent = tab.url || "";
   $("notes-error").textContent = "";
+  $("logins-error").textContent = "";
   $("notes-conflict-banner").hidden = true;
   $("notes-editor").value = notesState.lastSavedText;
+
+  // Prefill external login URL with page origin when HTTPS.
+  try {
+    const parsed = new URL(tab.url || "");
+    $("ext-link-url").value = parsed.protocol === "https:"
+      ? parsed.origin
+      : "";
+  } catch {
+    $("ext-link-url").value = "";
+  }
+  $("ext-link-label").value = "";
+  $("ext-link-uri").value = "";
+  $("ext-link-preferred").checked = false;
 
   const pills = [];
   const ws = workspaceById(tab.workspaceId);
@@ -5511,11 +5897,25 @@ function openNotesDrawer(tab, { opener = null } = {}) {
 
   $("notes-backdrop").hidden = false;
   updateNotesFooter({ dirty: false });
-  // Read-first for existing notes; direct Edit with focus for empty notes.
-  setNotesMode(notesState.lastSavedText.trim() ? "read" : "edit");
-  if (notesState.mode === "read") {
-    $("notes-mode-edit").focus();
+  setDetailsPanel(panel);
+  renderPageCredentialPanels();
+  loadPageExternalLinks(tab.libraryId).then((links) => {
+    if (notesState.pageId !== tab.libraryId) return;
+    notesState.externalLinks = links;
+    renderPageCredentialPanels();
+  });
+  if (panel === "notes") {
+    setNotesMode(notesState.lastSavedText.trim() ? "read" : "edit");
+    if (notesState.mode === "read") {
+      $("notes-mode-edit").focus();
+    }
+  } else {
+    $("page-tab-logins").focus();
   }
+}
+
+function openNotesDrawer(tab, opts = {}) {
+  openPageDetails(tab, { panel: "notes", ...opts });
 }
 
 async function closeNotesDrawer() {
@@ -5548,9 +5948,89 @@ $("notes-preview").addEventListener("dblclick", () => setNotesMode("edit"));
 $("notes-save-now").addEventListener("click", () => {
   saveActiveNote({ immediate: true });
 });
+$("notes-nudge-logins").addEventListener("click", () => {
+  setDetailsPanel("logins");
+});
 $("notes-nudge-dismiss").addEventListener("click", () => {
   notesState.nudgeDismissed = true;
   $("notes-secret-nudge").hidden = true;
+});
+$("notes-sensitive-action").addEventListener("click", () => {
+  setDetailsPanel("logins");
+  if (state.credStatus?.provider === "external") {
+    $("external-link-details").open = true;
+    $("ext-link-kind").value = "sensitive-note";
+    $("ext-link-url-wrap").hidden = true;
+    $("ext-link-label").focus();
+  }
+});
+$("page-tab-notes").addEventListener("click", () => setDetailsPanel("notes"));
+$("page-tab-logins").addEventListener("click", () => setDetailsPanel("logins"));
+$("cred-provider-builtin").addEventListener("click", () => {
+  updateCredentialConfig({ provider: "built-in" });
+});
+$("cred-provider-external").addEventListener("click", () => {
+  updateCredentialConfig({ provider: "external" });
+});
+$("cred-manager-select").addEventListener("change", () => {
+  updateCredentialConfig({
+    provider: "external",
+    externalManager: $("cred-manager-select").value,
+  });
+});
+$("logins-override-select").addEventListener("change", () => {
+  const val = $("logins-override-select").value;
+  notesState.profileOverride = val ? val : null;
+  $("logins-error").textContent = "";
+});
+$("builtin-open-login-btn").addEventListener("click", () => {
+  const tab = activeNoteTab();
+  if (tab?.url) openLoginDestination(tab.url);
+});
+$("builtin-refresh-status").addEventListener("click", () => {
+  loadCredentialStatus().then(() => toast("Refreshed vault status"));
+});
+$("ext-link-kind").addEventListener("change", () => {
+  $("ext-link-url-wrap").hidden = $("ext-link-kind").value === "sensitive-note";
+});
+$("external-link-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!notesState.pageId) return;
+  $("logins-error").textContent = "";
+  const kind = $("ext-link-kind").value;
+  const label = $("ext-link-label").value.trim();
+  const loginUrl = kind === "sensitive-note"
+    ? null
+    : $("ext-link-url").value.trim();
+  const managerItemUri = $("ext-link-uri").value.trim() || null;
+  const preferred = $("ext-link-preferred").checked;
+  try {
+    const res = await apiRequest("/api/credentials/external-links", {
+      method: "POST",
+      auth: true,
+      body: {
+        pageId: notesState.pageId,
+        kind,
+        manager: state.credStatus?.externalManager || "keepassxc",
+        label,
+        loginUrl,
+        managerItemUri,
+        preferred,
+      },
+      fallbackError: "Could not save association.",
+    });
+    if (res?.status) state.credStatus = res.status;
+    notesState.externalLinks = await loadPageExternalLinks(notesState.pageId);
+    $("ext-link-label").value = "";
+    $("ext-link-uri").value = "";
+    $("ext-link-preferred").checked = false;
+    $("external-link-details").open = false;
+    render();
+    renderPageCredentialPanels();
+    toast("Saved password manager association");
+  } catch (error) {
+    $("logins-error").textContent = error.message;
+  }
 });
 $("notes-conflict-keep").addEventListener("click", () => {
   $("notes-conflict-banner").hidden = true;

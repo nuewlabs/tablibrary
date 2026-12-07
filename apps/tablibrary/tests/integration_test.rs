@@ -1851,6 +1851,232 @@ fn page_notes_crud_limits_coalescing_query_and_mcp_exclusion() {
 }
 
 #[test]
+fn credentials_http_metadata_external_links_and_vault_canary_isolation() {
+    use tablibrary::vault::{CredentialEntry, CredentialStore, EntryKind, KdfParams};
+
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("tablibrary.db");
+    let config_path = dir.path().join("config.json");
+    let lib = Arc::new(Mutex::new(Library::open(&db_path, None, None).unwrap()));
+    let handle = start_server(
+        Arc::clone(&lib),
+        ServerConfig {
+            port: 0,
+            dev_assets_dir: None,
+            runtime_path: None,
+            config_path: Some(config_path),
+        },
+    )
+    .unwrap();
+    let port = handle.port();
+    let origin = format!("http://127.0.0.1:{port}");
+
+    let (_, _, init_raw) = http_request(port, "GET", "/api/library", &[], None);
+    let init_json: Value = serde_json::from_str(&init_raw).unwrap();
+    let token = init_json["token"].as_str().unwrap().to_string();
+    let version = init_json["version"].as_str().unwrap().to_string();
+
+    // Add a page
+    let (post_st, _, post_body) = http_request(
+        port,
+        "POST",
+        "/api/ws/default/pages",
+        &[
+            ("Origin", &origin),
+            ("X-Library-Token", &token),
+            ("Content-Type", "application/json"),
+        ],
+        Some(
+            &json!({
+                "version": version,
+                "title": "Acme Portal",
+                "url": "https://app.acme.example/home",
+                "category": "Operations"
+            })
+            .to_string(),
+        ),
+    );
+    assert_eq!(post_st, 201, "{post_body}");
+    let page_id = serde_json::from_str::<Value>(&post_body).unwrap()["page"]["libraryId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Initialize built-in encrypted vault directly via CredentialStore and bind a secret canary
+    let store = CredentialStore::new(dir.path());
+    let (_, mut session) = store
+        .init_vault("integration-vault-passphrase", KdfParams::default())
+        .unwrap();
+    let entry = store
+        .upsert_entry(
+            &mut session,
+            CredentialEntry {
+                id: String::new(),
+                kind: EntryKind::Login,
+                label: "Prod Admin".into(),
+                username: Some("canary-user@acme.example".into()),
+                password: Some("canary-secret-pass-404".into()),
+                pending_password: None,
+                login_url: Some("https://login.acme.example/sign-in".into()),
+                approved_origins: vec![],
+                tenant_hint: None,
+                secure_note: Some("canary-secret-note-808".into()),
+                created_at: String::new(),
+                updated_at: String::new(),
+            },
+        )
+        .unwrap();
+    store
+        .bind_entry_to_page(&mut session, &page_id, &entry.id, true)
+        .unwrap();
+    session.lock();
+
+    // Status exposes non-secret metadata and generic page count only — zero secret canaries
+    let (st, _, status_body) = http_request(port, "GET", "/api/credentials/status", &[], None);
+    assert_eq!(st, 200, "{status_body}");
+    let status_json: Value = serde_json::from_str(&status_body).unwrap();
+    assert_eq!(status_json["provider"], "built-in");
+    assert_eq!(status_json["vaultInitialized"], true);
+    assert_eq!(status_json["pageCounts"][&page_id]["loginCount"], 1);
+    assert!(!status_body.contains("canary-secret-pass-404"));
+    assert!(!status_body.contains("canary-secret-note-808"));
+    assert!(!status_body.contains("canary-user@acme.example"));
+
+    // Verify library JSON, export, and SQLite DB file contain zero secret canaries
+    let (_, _, lib_body) = http_request(port, "GET", "/api/library", &[], None);
+    let (_, _, export_body) = http_request(port, "GET", "/api/ws/default/export", &[], None);
+    let db_bytes = fs::read(&db_path).unwrap();
+    let db_lossy = String::from_utf8_lossy(&db_bytes);
+    for surface in [&lib_body, &export_body, &db_lossy.to_string()] {
+        assert!(!surface.contains("canary-secret-pass-404"));
+        assert!(!surface.contains("canary-secret-note-808"));
+        assert!(!surface.contains("canary-user@acme.example"));
+    }
+
+    // Switch to External Manager mode (KeePassXC) — requires token
+    let (denied, _, _) = http_request(
+        port,
+        "PUT",
+        "/api/credentials/config",
+        &[("Origin", &origin), ("Content-Type", "application/json")],
+        Some(r#"{"provider":"external","externalManager":"keepassxc"}"#),
+    );
+    assert_eq!(denied, 403);
+
+    let (cfg_ok, _, cfg_body) = http_request(
+        port,
+        "PUT",
+        "/api/credentials/config",
+        &[
+            ("Origin", &origin),
+            ("X-Library-Token", &token),
+            ("Content-Type", "application/json"),
+        ],
+        Some(r#"{"provider":"external","externalManager":"keepassxc"}"#),
+    );
+    assert_eq!(cfg_ok, 200, "{cfg_body}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&cfg_body).unwrap()["provider"],
+        "external"
+    );
+
+    // Path A external link rejects HTTP loginUrl and dangerous managerItemUri schemes
+    let (bad_http, _, _) = http_request(
+        port,
+        "POST",
+        "/api/credentials/external-links",
+        &[
+            ("Origin", &origin),
+            ("X-Library-Token", &token),
+            ("Content-Type", "application/json"),
+        ],
+        Some(
+            &json!({
+                "pageId": page_id,
+                "kind": "login",
+                "label": "Insecure",
+                "loginUrl": "http://login.acme.example/sign-in"
+            })
+            .to_string(),
+        ),
+    );
+    assert_eq!(bad_http, 400);
+
+    let (bad_scheme, _, _) = http_request(
+        port,
+        "POST",
+        "/api/credentials/external-links",
+        &[
+            ("Origin", &origin),
+            ("X-Library-Token", &token),
+            ("Content-Type", "application/json"),
+        ],
+        Some(
+            &json!({
+                "pageId": page_id,
+                "kind": "login",
+                "label": "Bad Link",
+                "loginUrl": "https://login.acme.example/sign-in",
+                "managerItemUri": "javascript:alert(1)"
+            })
+            .to_string(),
+        ),
+    );
+    assert_eq!(bad_scheme, 400);
+
+    // Valid Path A external link succeeds and unlinks cleanly
+    let (link_ok, _, link_body) = http_request(
+        port,
+        "POST",
+        "/api/credentials/external-links",
+        &[
+            ("Origin", &origin),
+            ("X-Library-Token", &token),
+            ("Content-Type", "application/json"),
+        ],
+        Some(
+            &json!({
+                "pageId": page_id,
+                "kind": "login",
+                "label": "Work Admin",
+                "loginUrl": "https://login.acme.example/sign-in",
+                "managerItemUri": "keepassxc://entry/work-admin",
+                "preferred": true
+            })
+            .to_string(),
+        ),
+    );
+    assert_eq!(link_ok, 201, "{link_body}");
+    let link_id = serde_json::from_str::<Value>(&link_body).unwrap()["link"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let (del_ok, _, _) = http_request(
+        port,
+        "DELETE",
+        &format!("/api/credentials/external-links/{link_id}"),
+        &[("Origin", &origin), ("X-Library-Token", &token)],
+        None,
+    );
+    assert_eq!(del_ok, 200);
+
+    handle.shutdown();
+    handle.join();
+
+    // MCP never exposes vault canaries
+    let mcp_lib = Library::open(&db_path, None, None).unwrap();
+    let mut mcp = McpServer::new(mcp_lib, 8765, false);
+    let mcp_list = mcp
+        .handle_json_rpc(
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_pages","arguments":{"workspaceId":"default"}}}"#,
+        )
+        .unwrap();
+    assert!(!mcp_list.contains("canary-secret-pass-404"));
+    assert!(!mcp_list.contains("canary-user@acme.example"));
+}
+
+#[test]
 fn library_archive_snapshot_preserve_and_additive_restore_with_conflict() {
     let dir = TempDir::new().unwrap();
     let db_path = dir.path().join("archive-snap.db");

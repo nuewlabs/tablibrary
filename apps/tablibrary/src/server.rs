@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use crate::broker::is_any_native_host_installed;
 use crate::browsers;
 use crate::model::{
     DEFAULT_CATEGORY, LibraryError, MAX_BODY_BYTES, MAX_TAGS, PINNED_CATEGORY, find_workspace,
@@ -9,6 +10,7 @@ use crate::model::{
 };
 use crate::query::{build_url_counts, parse_query, score_tab_with_workspaces};
 use crate::storage::{Library, RestoreOptions, StagedPlan, now_iso_utc, set_private_file_perms};
+use crate::vault::{CredentialProvider, CredentialStore, EntryKind, ExternalManager};
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::extract::{Path, Query, Request, State};
@@ -178,6 +180,16 @@ fn build_router(state: AppState) -> Router {
         .route("/api/browsers", get(get_browsers))
         .route("/api/browser-profiles", put(put_browser_profiles))
         .route("/api/open", post(post_open))
+        .route("/api/credentials/status", get(get_credentials_status))
+        .route("/api/credentials/config", put(put_credentials_config))
+        .route(
+            "/api/credentials/external-links",
+            get(get_external_links).post(post_external_link),
+        )
+        .route(
+            "/api/credentials/external-links/{link_id}",
+            delete(delete_external_link),
+        )
         .route("/api/library", get(get_library).put(put_library))
         .route("/api/icons", get(get_icons).put(put_icons))
         .route("/api/history", get(get_history).post(post_history))
@@ -2073,6 +2085,271 @@ pub fn wait_for_shutdown_signal() {
                 let _ = tokio::signal::ctrl_c().await;
             }
         });
+    }
+}
+
+fn credential_store_for(state: &AppState) -> Result<CredentialStore, Box<Response>> {
+    if let Some(ref cfg) = state.config_path
+        && let Some(parent) = cfg.parent()
+    {
+        return Ok(CredentialStore::new(parent));
+    }
+    let guard = state
+        .library
+        .lock()
+        .map_err(|_| Box::new(db_error_response()))?;
+    let parent = guard
+        .path()
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new("."))
+        .to_path_buf();
+    Ok(CredentialStore::new(parent))
+}
+
+fn build_credentials_status_payload(store: &CredentialStore) -> Result<Value, LibraryError> {
+    let settings = store.load_or_create_settings()?;
+    let page_counts = store.public_page_counts()?;
+    Ok(json!({
+        "provider": settings.provider,
+        "externalManager": settings.external_manager,
+        "externalManagerName": settings.external_manager.display_name(),
+        "idleLockSeconds": settings.idle_lock_seconds,
+        "vaultInitialized": store.vault_exists(),
+        "totpEnabled": store.has_totp_enabled().unwrap_or(false),
+        "nativeHostInstalled": is_any_native_host_installed(),
+        "pageCounts": page_counts
+    }))
+}
+
+async fn get_credentials_status(State(state): State<AppState>) -> Response {
+    let store = match credential_store_for(&state) {
+        Ok(s) => s,
+        Err(resp) => return *resp,
+    };
+    match build_credentials_status_payload(&store) {
+        Ok(payload) => json_response(StatusCode::OK, payload),
+        Err(err) => map_library_error("Credential status failed", err),
+    }
+}
+
+async fn put_credentials_config(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    if let Err(resp) = verify_token(&state, &headers) {
+        return *resp;
+    }
+    let store = match credential_store_for(&state) {
+        Ok(s) => s,
+        Err(resp) => return *resp,
+    };
+    let obj = match read_json_object_body(
+        body,
+        4096,
+        "Credential config body is too large.",
+        Some("Credential config JSON is required."),
+    )
+    .await
+    {
+        Ok(o) => o,
+        Err(resp) => return *resp,
+    };
+
+    let mut settings = match store.load_or_create_settings() {
+        Ok(s) => s,
+        Err(err) => return map_library_error("Load credential config failed", err),
+    };
+    if let Some(val) = obj.get("provider") {
+        let parsed: CredentialProvider = match serde_json::from_value(val.clone()) {
+            Ok(p) => p,
+            Err(_) => {
+                return json_response(
+                    StatusCode::BAD_REQUEST,
+                    json!({ "error": "provider must be 'built-in' or 'external'." }),
+                );
+            }
+        };
+        settings.provider = parsed;
+    }
+    if let Some(val) = obj.get("externalManager") {
+        let parsed: ExternalManager = match serde_json::from_value(val.clone()) {
+            Ok(m) => m,
+            Err(_) => {
+                return json_response(
+                    StatusCode::BAD_REQUEST,
+                    json!({ "error": "externalManager must be 'keepassxc', '1password', 'bitwarden', or 'custom'." }),
+                );
+            }
+        };
+        settings.external_manager = parsed;
+    }
+    if let Some(val) = obj.get("idleLockSeconds") {
+        let Some(secs) = val.as_u64() else {
+            return json_response(
+                StatusCode::BAD_REQUEST,
+                json!({ "error": "idleLockSeconds must be an integer between 60 and 3600." }),
+            );
+        };
+        if !(60..=3600).contains(&secs) {
+            return json_response(
+                StatusCode::BAD_REQUEST,
+                json!({ "error": "idleLockSeconds must be between 60 and 3600 seconds." }),
+            );
+        }
+        settings.idle_lock_seconds = secs;
+    }
+
+    if let Err(err) = store.save_settings(&settings) {
+        return map_library_error("Save credential config failed", err);
+    }
+    match build_credentials_status_payload(&store) {
+        Ok(payload) => json_response(StatusCode::OK, payload),
+        Err(err) => map_library_error("Credential status failed", err),
+    }
+}
+
+async fn get_external_links(
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    let store = match credential_store_for(&state) {
+        Ok(s) => s,
+        Err(resp) => return *resp,
+    };
+    let page_id = query
+        .get("pageId")
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    match store.list_external_links(page_id) {
+        Ok(links) => json_response(StatusCode::OK, json!({ "links": links })),
+        Err(err) => map_library_error("List external links failed", err),
+    }
+}
+
+async fn post_external_link(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    if let Err(resp) = verify_token(&state, &headers) {
+        return *resp;
+    }
+    let store = match credential_store_for(&state) {
+        Ok(s) => s,
+        Err(resp) => return *resp,
+    };
+    let obj = match read_json_object_body(
+        body,
+        16 * 1024,
+        "External link body is too large.",
+        Some("External link JSON is required."),
+    )
+    .await
+    {
+        Ok(o) => o,
+        Err(resp) => return *resp,
+    };
+
+    let page_id = match obj.get("pageId").and_then(Value::as_str) {
+        Some(s) => s,
+        None => {
+            return json_response(
+                StatusCode::BAD_REQUEST,
+                json!({ "error": "pageId is required." }),
+            );
+        }
+    };
+    let label = match obj.get("label").and_then(Value::as_str) {
+        Some(s) => s,
+        None => {
+            return json_response(
+                StatusCode::BAD_REQUEST,
+                json!({ "error": "label is required." }),
+            );
+        }
+    };
+    let kind: EntryKind = match obj.get("kind") {
+        None | Some(Value::Null) => EntryKind::Login,
+        Some(v) => match serde_json::from_value(v.clone()) {
+            Ok(k) => k,
+            Err(_) => {
+                return json_response(
+                    StatusCode::BAD_REQUEST,
+                    json!({ "error": "kind must be 'login', 'sso', or 'sensitive-note'." }),
+                );
+            }
+        },
+    };
+    let settings = match store.load_or_create_settings() {
+        Ok(s) => s,
+        Err(err) => return map_library_error("Load credential config failed", err),
+    };
+    let manager: ExternalManager = match obj.get("manager") {
+        None | Some(Value::Null) => settings.external_manager,
+        Some(v) => match serde_json::from_value(v.clone()) {
+            Ok(m) => m,
+            Err(_) => {
+                return json_response(
+                    StatusCode::BAD_REQUEST,
+                    json!({ "error": "Invalid external manager." }),
+                );
+            }
+        },
+    };
+    let login_url = match optional_string_field(&obj, "loginUrl", "loginUrl must be text.") {
+        Ok(v) => v,
+        Err(resp) => return *resp,
+    };
+    let manager_item_uri =
+        match optional_string_field(&obj, "managerItemUri", "managerItemUri must be text.") {
+            Ok(v) => v,
+            Err(resp) => return *resp,
+        };
+    let preferred = obj
+        .get("preferred")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+
+    match store.add_external_link(
+        page_id,
+        kind,
+        manager,
+        label,
+        login_url.as_deref(),
+        manager_item_uri.as_deref(),
+        preferred,
+    ) {
+        Ok(link) => match build_credentials_status_payload(&store) {
+            Ok(status) => json_response(
+                StatusCode::CREATED,
+                json!({ "link": link, "status": status }),
+            ),
+            Err(err) => map_library_error("Credential status failed", err),
+        },
+        Err(err) => map_library_error("Create external link failed", err),
+    }
+}
+
+async fn delete_external_link(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(link_id): Path<String>,
+) -> Response {
+    if let Err(resp) = verify_token(&state, &headers) {
+        return *resp;
+    }
+    let store = match credential_store_for(&state) {
+        Ok(s) => s,
+        Err(resp) => return *resp,
+    };
+    match store.remove_external_link(&link_id) {
+        Ok(()) => match build_credentials_status_payload(&store) {
+            Ok(status) => json_response(StatusCode::OK, json!({ "ok": true, "status": status })),
+            Err(err) => map_library_error("Credential status failed", err),
+        },
+        Err(err) => map_library_error("Delete external link failed", err),
     }
 }
 

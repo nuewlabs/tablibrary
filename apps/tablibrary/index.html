@@ -648,18 +648,31 @@
               <p id="notes-drawer-url" class="notes-drawer-url"></p>
             </div>
             <button id="notes-expand-btn" type="button" class="button small" title="Toggle wide drawer">Expand ↔</button>
-            <button id="notes-close-btn" type="button" class="dialog-close" aria-label="Close notes">×</button>
+            <button id="notes-close-btn" type="button" class="dialog-close" aria-label="Close page details">×</button>
           </div>
           <div id="notes-meta-pills" class="notes-meta-pills"></div>
         </div>
 
-        <div class="notes-body">
+        <div class="details-tabs" role="tablist" aria-label="Page detail panels">
+          <button id="page-tab-notes" class="details-tab" type="button" role="tab" aria-selected="true">
+            <span>Notes</span>
+          </button>
+          <button id="page-tab-logins" class="details-tab" type="button" role="tab" aria-selected="false">
+            <span>Logins</span>
+            <span id="page-tab-logins-count" class="details-tab-pill" hidden></span>
+          </button>
+        </div>
+
+        <div id="notes-panel-body" class="notes-body">
           <div id="notes-secret-nudge" class="notes-banner warn" role="status" hidden>
             <div class="notes-banner-text">
               <strong>Looks like a password or key in an unencrypted note.</strong>
               Notes are plaintext and included in library JSON exports.
             </div>
-            <button id="notes-nudge-dismiss" type="button" class="button small">Dismiss</button>
+            <div class="notes-banner-actions">
+              <button id="notes-nudge-logins" type="button" class="button small primary">Open Logins →</button>
+              <button id="notes-nudge-dismiss" type="button" class="button small">Dismiss</button>
+            </div>
           </div>
 
           <div id="notes-conflict-banner" class="notes-banner danger" role="alert" hidden>
@@ -714,9 +727,127 @@
             <button id="notes-save-now" type="button" class="button small">Save now</button>
           </div>
 
+          <section id="notes-sensitive-card" class="sensitive-card" aria-label="Sensitive section">
+            <div class="sensitive-head">
+              <span class="sensitive-title">
+                <span>Sensitive section</span>
+                <span id="notes-sensitive-pill" class="notes-meta-pill">Local Vault</span>
+              </span>
+              <button id="notes-sensitive-action" type="button" class="button small">Manage in Logins</button>
+            </div>
+            <p id="notes-sensitive-desc" class="sensitive-desc"></p>
+            <div id="notes-sensitive-links" class="sensitive-links" hidden></div>
+          </section>
+
           <div class="notes-plaintext-cue">
-            <span>Unencrypted Markdown · Do not store passwords in notes · Omitted from MCP by default</span>
+            <span>Unencrypted Markdown · Keep passwords in Logins · Omitted from MCP by default</span>
             <span class="notes-keys"><kbd>⌘E</kbd> Read/Edit · <kbd>⌘⇧D</kbd> Date · <kbd>⌘S</kbd> Save</span>
+          </div>
+        </div>
+
+        <div id="logins-panel-body" class="notes-body" hidden>
+          <div class="cred-provider-box">
+            <div class="cred-provider-row">
+              <span class="field-label">Credential owner</span>
+              <div class="notes-seg" role="group" aria-label="Credential provider">
+                <button id="cred-provider-builtin" type="button" aria-pressed="true">Built-in Local Vault</button>
+                <button id="cred-provider-external" type="button" aria-pressed="false">Existing Manager</button>
+              </div>
+            </div>
+            <div id="cred-manager-row" class="cred-provider-row" hidden>
+              <label class="field-label" for="cred-manager-select">Password manager</label>
+              <select id="cred-manager-select" class="cred-select">
+                <option value="keepassxc">KeePassXC</option>
+                <option value="1password">1Password</option>
+                <option value="bitwarden">Bitwarden</option>
+                <option value="custom">Other manager</option>
+              </select>
+            </div>
+            <p class="field-note">Credentials stay outside <code>tablibrary.db</code>, library JSON exports, history snapshots, and MCP. Notes remain editable while locked.</p>
+          </div>
+
+          <div id="logins-profile-warn" class="notes-banner warn" role="alert" hidden>
+            <div class="notes-banner-text">
+              <strong id="logins-profile-warn-title">Intended browser profile unavailable.</strong>
+              Login actions never silently fall back to another profile. Pick an available profile below before opening.
+              <div class="logins-profile-override">
+                <select id="logins-override-select" class="cred-select"></select>
+              </div>
+            </div>
+          </div>
+
+          <p id="logins-error" class="form-error" role="alert"></p>
+
+          <div id="logins-builtin-view" class="logins-section">
+            <div class="cred-kv-box">
+              <div class="cred-kv-row">
+                <span class="cred-kv-label">Encrypted vault</span>
+                <span id="vault-status-init" class="notes-meta-pill">Checking…</span>
+              </div>
+              <div class="cred-kv-row">
+                <span class="cred-kv-label">Native messaging host</span>
+                <span id="vault-status-host" class="notes-meta-pill">Checking…</span>
+              </div>
+              <div class="cred-kv-row">
+                <span class="cred-kv-label">Linked entries on this page</span>
+                <span id="vault-page-counts" class="cred-kv-val">0 logins</span>
+              </div>
+              <div class="cred-kv-row">
+                <span class="cred-kv-label">Passwords in dashboard</span>
+                <span class="cred-kv-val is-safe">Never exposed over HTTP</span>
+              </div>
+            </div>
+
+            <div class="notes-banner">
+              <div class="notes-banner-text">
+                <strong>Native secret boundary:</strong> Secrets are encrypted with Argon2id + AES-256-GCM in <code>vault.tabvault</code> (<code>0600</code>) and unlocked only through the native broker (<code>tablibrary vault-host</code>), never via <code>127.0.0.1</code> HTTP.
+              </div>
+            </div>
+
+            <div class="cred-cli-box">
+              <div class="field-label">Quick setup</div>
+              <code>tablibrary vault init</code>
+              <code>tablibrary vault install-host --browser chrome</code>
+            </div>
+
+            <div class="logins-actions-row">
+              <button id="builtin-open-login-btn" type="button" class="button primary">Open login page →</button>
+              <button id="builtin-refresh-status" type="button" class="button small">Refresh status</button>
+            </div>
+            <p class="field-note">Opening a login page launches your browser profile only and does not release or fill credentials.</p>
+          </div>
+
+          <div id="logins-external-view" class="logins-section" hidden>
+            <div id="external-links-list" class="external-links-list"></div>
+
+            <details id="external-link-details" class="org-details">
+              <summary><span>+ Link login or secure note</span><svg class="details-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="m3 4.5 3 3 3-3" /></svg></summary>
+              <form id="external-link-form" class="external-link-form">
+                <label>Account or item label
+                  <input id="ext-link-label" maxlength="160" required placeholder="e.g. Work — Prod Admin">
+                </label>
+                <label>Kind
+                  <select id="ext-link-kind">
+                    <option value="login">Login (password in manager)</option>
+                    <option value="sso">SSO (identity provider only)</option>
+                    <option value="sensitive-note">Sensitive note (manager Secure Note)</option>
+                  </select>
+                </label>
+                <label id="ext-link-url-wrap">Approved HTTPS login destination
+                  <input id="ext-link-url" type="url" placeholder="https://login.example.com/sign-in">
+                </label>
+                <label>Manager item link (optional)
+                  <input id="ext-link-uri" type="text" placeholder="e.g. keepassxc://… or https://…">
+                </label>
+                <label class="checkbox-label">
+                  <input id="ext-link-preferred" type="checkbox">
+                  Preferred entry for this page
+                </label>
+                <div class="logins-actions-row">
+                  <button type="submit" class="button primary small">Save association</button>
+                </div>
+              </form>
+            </details>
           </div>
         </div>
       </aside>

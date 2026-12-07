@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
+pub mod broker;
 pub mod browsers;
 pub mod extension;
 pub mod mcp;
@@ -11,3 +12,4 @@ pub mod query;
 pub mod server;
 pub mod service;
 pub mod storage;
+pub mod vault;

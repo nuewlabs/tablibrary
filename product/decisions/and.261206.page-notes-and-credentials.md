@@ -1,11 +1,14 @@
 # Page Notes & Linked Login Credentials
 
 - **ID:** `and.261206.page-notes-and-credentials`
-- **Status:** Proposed *(Phase 1 Notes implemented)*
+- **Status:** Accepted *(Phase 1 Notes & Phase 2 Slice 1 Vault Foundation implemented; Extension Trusted UI & activeTab fill pending Slice 2)*
 - **Date:** 2026-12-06
 - **Scope:** `apps/tablibrary`, `apps/browser-extension`
-- **Decision boundary:** Plan both features; compare existing password managers
-  and a built-in vault without selecting a primary credential path.
+- **Decision boundary:** Running Markdown notes per page, pure-Rust built-in
+  local vault as the default local credential provider, and opt-in Existing
+  Password Manager mode (KeePassXC / 1Password / Bitwarden). OpenBao is
+  rejected as a built-in local vault and deferred as an optional future
+  external-server adapter.
 
 ## 1. Summary
 

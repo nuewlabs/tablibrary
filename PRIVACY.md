@@ -18,6 +18,12 @@ that sends data.
 - The pages you save: titles, URLs, tags, categories, workspaces, and any
   running Markdown notes you attach to pages (stored unencrypted in your local
   SQLite library and included in JSON exports).
+- Optional local credentials & associations (stored outside `tablibrary.db`
+  with `0600` permissions and excluded from library JSON exports, history, and
+  MCP): encrypted built-in vault (`vault.tabvault`), provider settings
+  (`credential-settings.json`), password-manager page associations
+  (`external-links.json`), and device-local extension pairings
+  (`vault-pairings.json`).
 - Snapshots of your library, site icons, and settings.
 - The names of your browser profiles and the email address each profile is
   signed in with. The app reads them from your browsers' own files so it can

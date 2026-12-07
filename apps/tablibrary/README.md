@@ -40,6 +40,7 @@ tablibrary backup [--retain 14]
 tablibrary history | restore <id>
 tablibrary seed <path> | import <path>
 tablibrary mcp [--allow-writes] [--print-config]
+tablibrary vault status | init | install-host | backup <path> | restore <path> | pairings | revoke-pairing <id>
 ```
 
 ### Dev mode (`127.0.0.1:8766`, isolated DB)
@@ -144,17 +145,26 @@ hidden until you ask for it.
   session-coalesced history snapshots and optimistic conflict detection. Notes
   are unencrypted (included in library JSON exports; excluded from MCP and AI
   prompts by default; max 256 KiB UTF-8 per page).
+- **Linked logins & Sensitive section:** open **Logins** from the page **⋯**
+  menu, a row's generic **Login** badge, or the **Logins** tab inside Page
+  Details. Choose between **Built-in Local Vault** (Argon2id + AES-256-GCM
+  encrypted in `vault.tabvault`, `0600`, unlocked only through the native
+  messaging broker `tablibrary vault-host`, never exposed over `127.0.0.1`
+  HTTP) or **Existing Manager** (KeePassXC, 1Password, Bitwarden, or custom —
+  local HTTPS login associations stored outside `tablibrary.db` with
+  profile-safe login opening and manager handoff). Freeform secrets live in
+  the separate **Sensitive section** card rather than inside `notesMarkdown`.
 - **Page & category actions:** clicking a page title opens it in its resolved
   browser profile (inheriting `Page → Category → Library → System default`).
   Every page row and category header displays **⋯**; resting a mouse on **⋯**
   opens its action menu without taking focus, and clicking **⋯** pins it open.
-  Page actions offer **`👤 ▾`** (one-time profile picker), **Notes**, **Copy**,
-  **Edit**, and **Remove**; category actions offer **`↗ ▾`** (profile dropdown
-  with new-window grouping), **Filter**, **Edit**, and **Order**. Override
-  badges appear only where a category or page sets its own profile, and each
-  level's **Edit** dialog controls its saved default. Chrome-only, file, and
-  `about:` URLs are copied instead of opened, because ordinary web pages cannot
-  open those schemes.
+  Page actions offer **`👤 ▾`** (one-time profile picker), **Notes**,
+  **Logins**, **Copy**, **Edit**, and **Remove**; category actions offer
+  **`↗ ▾`** (profile dropdown with new-window grouping), **Filter**, **Edit**,
+  and **Order**. Override badges appear only where a category or page sets its
+  own profile, and each level's **Edit** dialog controls its saved default.
+  Chrome-only, file, and `about:` URLs are copied instead of opened, because
+  ordinary web pages cannot open those schemes.
 - **Rename category:** filter to a category and use the link next to the page
   count. Using an existing name merges the two categories within the active
   workspace.
