@@ -338,8 +338,16 @@ function stateMatches(
   loginPageIds,
   securePageIds,
   openPageIds,
+  pinnedCategoriesByWorkspace,
 ) {
-  if (flag === "pinned") return isPinnedTab(tab);
+  if (flag === "pinned") {
+    if (pinnedCategoriesByWorkspace) {
+      return Boolean(
+        pinnedCategoriesByWorkspace.get(tab?.workspaceId)?.has(tab?.category),
+      );
+    }
+    return isPinnedTab(tab);
+  }
   if (flag === "review") {
     return (tab.category || REVIEW_CATEGORY) === REVIEW_CATEGORY;
   }
@@ -381,6 +389,7 @@ export function matchesStructuredFilters(tab, parsed, context = {}) {
     loginPageIds = null,
     securePageIds = null,
     openPageIds = null,
+    pinnedCategoriesByWorkspace = null,
   } = context;
   const tabTagsLower = (tab.tags || []).map((t) => String(t).toLowerCase());
   const tabHost = hostNameOf(tab.url || "");
@@ -436,6 +445,7 @@ export function matchesStructuredFilters(tab, parsed, context = {}) {
           loginPageIds,
           securePageIds,
           openPageIds,
+          pinnedCategoriesByWorkspace,
         )
       )
     ) {
@@ -452,6 +462,7 @@ export function matchesStructuredFilters(tab, parsed, context = {}) {
           loginPageIds,
           securePageIds,
           openPageIds,
+          pinnedCategoriesByWorkspace,
         )
       )
     ) {

@@ -358,6 +358,15 @@ impl VaultBroker {
                     })
                     .map(|b| b.page_id.clone())
                     .collect();
+                let preferred_pages: Vec<String> = bindings
+                    .iter()
+                    .filter(|b| {
+                        b.library_instance_id == settings.library_instance_id
+                            && b.entry_id == e.id
+                            && b.preferred
+                    })
+                    .map(|b| b.page_id.clone())
+                    .collect();
                 json!({
                     "id": e.id,
                     "kind": e.kind,
@@ -368,6 +377,7 @@ impl VaultBroker {
                     "matchPathPrefix": e.match_path_prefix,
                     "tenantHint": e.tenant_hint,
                     "linkedPageIds": linked_pages,
+                    "preferredPageIds": preferred_pages,
                     "updatedAt": e.updated_at
                 })
             })
@@ -897,6 +907,10 @@ mod tests {
         assert_eq!(all["ok"], true);
         assert_eq!(all["data"]["entries"].as_array().unwrap().len(), 1);
         assert_eq!(all["data"]["entries"][0]["linkedPageIds"][0], "page-ux-1");
+        assert_eq!(
+            all["data"]["entries"][0]["preferredPageIds"][0],
+            "page-ux-1"
+        );
         assert!(!all.to_string().contains("canary-fill-secret-55"));
 
         let detail = broker.handle_message(&json!({

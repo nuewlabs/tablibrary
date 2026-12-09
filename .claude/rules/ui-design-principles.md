@@ -83,10 +83,12 @@ paths:
   the Page tab), and editing controls live inside the Page Detail Pane. Its
   header aligns the Expand/Compact and Close (`Close · Esc`) icon buttons side
   by side. In the Logins tab, a subtle **Add login** template card leads the
-  list; clicking a login's name opens its login page; and Copy username, Copy
-  password, Edit, and Unlink render as right-aligned icon-only buttons with
-  tooltips (without duplicating the page's browser profile strip or Vault lock
-  control).
+  list; page-scoped login cards omit avatars and redundant page title/host text,
+  display the username as plain text (with a second line only for a custom
+  label, different host, or path scope, and an `SSO` pill for SSO entries), and
+  place Copy username (`copy`), Copy password (`key`), and Edit (`edit`) as
+  right-aligned icon-only buttons with tooltips (without duplicating the page's
+  browser profile strip or Vault lock control).
 - **Clean site tiles:** Site tiles show cached favicons or theme-adapted letter
   tiles. Page-type icons (PR, document) appear on nested domain-group rows
   where the repeated site icon is omitted.
@@ -138,8 +140,10 @@ paths:
   tooltips, and letter-tile colors through CSS custom properties with a 3-tier
   surface scale (canvas, card, recessed) and subtle top-edge highlights in dark
   mode.
-- **Pinned prominence:** Anchor the **Pinned** card with a pin glyph and soft
-  accent header wash.
+- **Pinned prominence:** Users pin any category to the top of its library and
+  customize pin order in **Order categories**. When **All libraries** is
+  selected, pinned categories lead in ascending library-name order followed by
+  each library's pin order, styled with a pin glyph and soft accent header wash.
 - **Typography and overflow:** Use native system sans/mono fonts,
   `tabular-nums` for counts and dates, and `min-width: 0` + ellipsis truncation
   so long titles, URLs, and profile names stay cleanly aligned.

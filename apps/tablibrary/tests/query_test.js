@@ -430,6 +430,41 @@ Deno.test("is:note and note: operators filter notes without affecting plain sear
     ["p1", "p2"],
   );
 
+  // is:pinned / -is:pinned honors workspace pinnedCategories when provided
+  const pinnedCategoriesByWorkspace = new Map([
+    ["default", new Set(["Work"])],
+  ]);
+  const tabsForPin = [
+    {
+      libraryId: "w1",
+      workspaceId: "default",
+      title: "Sprint Board",
+      url: "https://example.com/sprint",
+      category: "Work",
+      tags: [],
+    },
+    {
+      libraryId: "w2",
+      workspaceId: "default",
+      title: "Unpinned Named Pinned",
+      url: "https://example.com/old",
+      category: "Pinned",
+      tags: [],
+    },
+  ];
+  assert.deepEqual(
+    filterAndRankTabs(tabsForPin, "is:pinned", {
+      pinnedCategoriesByWorkspace,
+    }).map((r) => r.tab.libraryId),
+    ["w1"],
+  );
+  assert.deepEqual(
+    filterAndRankTabs(tabsForPin, "-is:pinned", {
+      pinnedCategoriesByWorkspace,
+    }).map((r) => r.tab.libraryId),
+    ["w2"],
+  );
+
   assert.deepEqual(getOperatorContext("lib:"), {
     kind: "lib",
     negated: false,

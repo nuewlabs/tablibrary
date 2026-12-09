@@ -153,6 +153,11 @@ code {
   background: var(--hover);
   color: var(--ink);
 }
+.icon-btn:focus-visible,
+.btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  outline-offset: 1px;
+}
 .icon-btn.accent {
   color: var(--accent);
 }
@@ -337,6 +342,7 @@ code {
   display: flex;
   align-items: center;
   gap: 9px;
+  min-height: 40px;
   padding: 8px 6px 8px 10px;
 }
 .row + .row {
@@ -355,6 +361,11 @@ code {
   color: var(--muted);
   flex: none;
 }
+.av.is-note {
+  background: var(--ok-bg);
+  border-color: var(--ok-border);
+  color: var(--ok-ink);
+}
 .av svg {
   width: 14px;
   height: 14px;
@@ -365,9 +376,29 @@ code {
 }
 .row-main {
   font-weight: 600;
-  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.row-title {
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--hover);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  flex: none;
 }
 .row-sub {
   font-size: 11.5px;
@@ -379,10 +410,19 @@ code {
 .row-acts {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 1px;
+  flex: none;
 }
 .row-acts .btn {
-  margin-right: 2px;
+  margin-right: 3px;
+}
+.row-acts .icon-btn {
+  width: 26px;
+  height: 26px;
+}
+.row-acts .icon-btn svg {
+  width: 15px;
+  height: 15px;
 }
 .empty-add {
   display: flex;

@@ -310,6 +310,26 @@ pub fn validate_value(data: &Value) -> Result<(), LibraryError> {
             }
         }
 
+        if let Some(pinned_cats) = ws_obj.get("pinnedCategories")
+            && !pinned_cats.is_null()
+        {
+            let arr = pinned_cats.as_array().ok_or_else(|| {
+                LibraryError::Validation("Workspace pinnedCategories must be an array.".into())
+            })?;
+            for item in arr {
+                let name = item.as_str().ok_or_else(|| {
+                    LibraryError::Validation(
+                        "Every pinned category must be a non-empty string.".into(),
+                    )
+                })?;
+                if name.trim().is_empty() || name.chars().count() > 160 {
+                    return Err(LibraryError::Validation(
+                        "Pinned category names must be 1 to 160 characters.".into(),
+                    ));
+                }
+            }
+        }
+
         let archived = match ws_obj.get("archived") {
             None => false,
             Some(v) => v.as_bool().ok_or_else(|| {

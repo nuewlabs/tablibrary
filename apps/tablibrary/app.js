@@ -6,16 +6,12 @@ import {
   formatOperatorValue,
   getOperatorContext,
   hostNameOf,
-  isPinnedCategory,
-  isPinnedTab,
   matchesStructuredFilters,
   noteMatchSnippet,
   parseStructuredQuery,
-  PINNED_CATEGORY,
   REVIEW_CATEGORY as REVIEW,
   scoreWords,
   splitQueryTokens,
-  storedCategory,
 } from "./query.js";
 import {
   applyOrganizationPlan,
@@ -128,6 +124,7 @@ const state = {
   renamingCategory: "",
   renamingWorkspaceId: null,
   reorderingWorkspaceId: null,
+  reorderingPinned: [],
   reorderingCategories: [],
   viewMode: "categories",
   categorySort: "custom",
@@ -682,6 +679,96 @@ function alphabeticalCategories(tabs = state.tabs) {
     .sort((a, b) => a.localeCompare(b));
 }
 
+function workspacePinnedCategories(ws) {
+  if (!Array.isArray(ws?.pinnedCategories)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const name of ws.pinnedCategories) {
+    if (typeof name === "string" && name.trim() && !seen.has(name)) {
+      seen.add(name);
+      out.push(name);
+    }
+  }
+  return out;
+}
+
+function isCategoryPinnedInWorkspace(ws, categoryName) {
+  if (!ws || !categoryName) return false;
+  return workspacePinnedCategories(ws).includes(categoryName);
+}
+
+function isPinnedTab(tab) {
+  if (!tab?.category) return false;
+  return isCategoryPinnedInWorkspace(
+    workspaceById(tab.workspaceId),
+    tab.category,
+  );
+}
+
+function pinnedCategoriesByWorkspaceMap() {
+  const map = new Map();
+  for (const ws of state.workspaces) {
+    const pinned = workspacePinnedCategories(ws);
+    if (pinned.length) map.set(ws.id, new Set(pinned));
+  }
+  return map;
+}
+
+/**
+ * Returns pinned categories in display order.
+ * Single library: that library's custom pin order.
+ * All/multi-library: ascending library name, then each library's pin order.
+ */
+function effectivePinnedCategories() {
+  const single = singleEffectiveWorkspace();
+  if (single) return workspacePinnedCategories(single);
+  const sources =
+    (state.selectedLibraries.length
+      ? state.selectedLibraries.map((id) => workspaceById(id)).filter(Boolean)
+      : activeWorkspaces())
+      .slice()
+      .sort((a, b) => a.name.localeCompare(b.name));
+  const combined = [];
+  const seen = new Set();
+  for (const ws of sources) {
+    for (const name of workspacePinnedCategories(ws)) {
+      if (!seen.has(name)) {
+        seen.add(name);
+        combined.push(name);
+      }
+    }
+  }
+  return combined;
+}
+
+async function togglePinCategory(categoryName, workspaceIds) {
+  const ids = [...new Set(workspaceIds.filter(Boolean))];
+  if (!categoryName || !ids.length) return;
+  const next = structuredClone(state.data);
+  const targets = ids
+    .map((id) => next.workspaces.find((ws) => ws.id === id))
+    .filter(Boolean);
+  if (!targets.length) return;
+  const unpinning = targets.every((ws) =>
+    workspacePinnedCategories(ws).includes(categoryName)
+  );
+  for (const ws of targets) {
+    const cur = workspacePinnedCategories(ws);
+    if (unpinning) {
+      const filtered = cur.filter((name) => name !== categoryName);
+      if (filtered.length) ws.pinnedCategories = filtered;
+      else delete ws.pinnedCategories;
+    } else if (!cur.includes(categoryName)) {
+      ws.pinnedCategories = [...cur, categoryName];
+    }
+  }
+  await save(
+    next,
+    unpinning ? `Unpinned “${categoryName}”` : `Pinned “${categoryName}”`,
+    { skipSnapshot: true },
+  );
+}
+
 function effectiveCategoryOrderList() {
   const single = singleEffectiveWorkspace();
   if (single) {
@@ -704,11 +791,18 @@ function effectiveCategoryOrderList() {
   return combined;
 }
 
-/** Pinned leads every category ordering, whatever the sort mode. */
-function pinnedFirst(names) {
-  const pinned = names.filter(isPinnedCategory);
+/** Pinned categories lead every category ordering, whatever the sort mode. */
+function pinnedFirst(names, pinnedOrder = effectivePinnedCategories()) {
+  if (!pinnedOrder.length) return names;
+  const rank = new Map();
+  pinnedOrder.forEach((name, idx) => {
+    if (!rank.has(name)) rank.set(name, idx);
+  });
+  const pinned = names
+    .filter((name) => rank.has(name))
+    .sort((a, b) => rank.get(a) - rank.get(b));
   return pinned.length
-    ? [...pinned, ...names.filter((name) => !isPinnedCategory(name))]
+    ? [...pinned, ...names.filter((name) => !rank.has(name))]
     : names;
 }
 
@@ -717,9 +811,11 @@ function orderCategoryNames(
   countsByName = null,
   mode = state.categorySort,
   explicitOrder = null,
+  pinnedOrder = effectivePinnedCategories(),
 ) {
   return pinnedFirst(
     sortCategoryNames([...new Set(names)], countsByName, mode, explicitOrder),
+    pinnedOrder,
   );
 }
 
@@ -1018,18 +1114,18 @@ function renderSuggestTabs(activeMode) {
   const modAria = IS_MAC ? "Meta" : "Control";
   const tabs = [
     [
-      "filters",
-      "Search & Filters",
-      `${MOD_KEY}/`,
-      `${modAria}+/`,
-      () => openFilterPalette(),
-    ],
-    [
       "libraries",
       "Libraries",
       `${MOD_KEY};`,
       `${modAria}+;`,
       () => openLibraryPalette(),
+    ],
+    [
+      "filters",
+      "Search & Filters",
+      `${MOD_KEY}/`,
+      `${modAria}+/`,
+      () => openFilterPalette(),
     ],
     [
       "commands",
@@ -1507,7 +1603,7 @@ function getCommandMatches(raw = state.query) {
       group: "Pages",
       title: "Open pinned pages",
       meta: "Browser",
-      icon: () => iconSvg("openExternal"),
+      icon: () => iconSvg("openPinned"),
       action: () => openDisplayedPages({ pinnedOnly: true }),
     });
   }
@@ -1600,21 +1696,6 @@ function getCommandMatches(raw = state.query) {
         action: () => switchWorkspace(ALL_WORKSPACES),
       });
     }
-    for (const ws of activeLibs) {
-      if (
-        state.selectedLibraries.length === 1 &&
-        state.selectedLibraries[0] === ws.id
-      ) {
-        continue;
-      }
-      cmds.push({
-        group: "Libraries",
-        title: `Switch to ${ws.name}`,
-        meta: `/ws/${ws.id}`,
-        icon: () => workspaceDot(ws),
-        action: () => switchWorkspace(ws.id),
-      });
-    }
   }
 
   cmds.push(
@@ -1631,13 +1712,6 @@ function getCommandMatches(raw = state.query) {
       meta: "Chrome & Edge",
       icon: () => iconSvg("openExternal"),
       action: () => openBrowserProfilesDialog(),
-    },
-    {
-      group: "Tools",
-      title: "Open Local Vault…",
-      meta: vaultUiState.unlocked ? "Unlocked" : "Logins & Notes",
-      icon: () => iconSvg("lock"),
-      action: () => openVaultManagerDialog(),
     },
     ...(state.credStatus?.provider !== "external" &&
         state.credStatus?.vaultInitialized
@@ -1831,20 +1905,17 @@ function openSuggest({ forceMenu = false, mode = "filters" } = {}) {
   hideIconTip();
   if (mode === "libraries") {
     state.suggestMode = "libraries";
-    $("lib-filter").setAttribute("aria-expanded", "true");
     $("suggest").hidden = false;
     renderLibrarySuggest();
     return;
   }
   if (!forceMenu && mode === "commands") {
     state.suggestMode = "commands";
-    $("lib-filter").setAttribute("aria-expanded", "false");
     $("suggest").hidden = false;
     renderCommandSuggest(getCommandMatches(state.query));
     return;
   }
   state.suggestMode = "filters";
-  $("lib-filter").setAttribute("aria-expanded", "false");
   const context = forceMenu ? null : operatorContext();
   const options = context ? operatorSuggestions(context) : [];
   if (state.query.trim() && !options.length && !forceMenu) {
@@ -1858,7 +1929,6 @@ function openSuggest({ forceMenu = false, mode = "filters" } = {}) {
 function closeSuggest() {
   const wasCommands = isCommandMode();
   $("suggest").hidden = true;
-  $("lib-filter").setAttribute("aria-expanded", "false");
   state.suggestMode = "filters";
   state.suggestIndex = -1;
   if (wasCommands) {
@@ -2650,6 +2720,7 @@ function render() {
   const loginPageIds = loginPageIdsSet();
   const securePageIds = securePageIdsSet();
   const openPageIds = openPageIdsSet();
+  const pinnedCategoriesByWorkspace = pinnedCategoriesByWorkspaceMap();
   const scored = state.tabs
     .map((tab, order) => ({
       tab,
@@ -2661,6 +2732,7 @@ function render() {
           loginPageIds,
           securePageIds,
           openPageIds,
+          pinnedCategoriesByWorkspace,
         })
         ? scoreWords(tab, words)
         : 0,
@@ -2807,7 +2879,17 @@ function render() {
       const { name, entries, shown, hasFooter } = spec;
       for (const entry of entries) orderedVisible.push(entry.tab);
 
-      const section = el("li", "card");
+      const wsIds = [...new Set(entries.map((e) => e.tab.workspaceId))];
+      const targetPinWsIds = singleWs ? [singleWs.id] : wsIds;
+      const isCardPinned = targetPinWsIds.some((id) =>
+        isCategoryPinnedInWorkspace(workspaceById(id), name)
+      );
+      const allTargetPinned = targetPinWsIds.length > 0 &&
+        targetPinWsIds.every((id) =>
+          isCategoryPinnedInWorkspace(workspaceById(id), name)
+        );
+
+      const section = el("li", isCardPinned ? "card is-pinned" : "card");
       section.setAttribute("role", "presentation");
       const list = el("ul", "rows");
       list.setAttribute("role", "group");
@@ -2824,6 +2906,13 @@ function render() {
         header.append(titleBtn);
       } else {
         header.append(dot(name), el("h2", "", name));
+      }
+      if (isCardPinned) {
+        const pinBadge = el("span", "cat-pin-badge");
+        pinBadge.dataset.tip = "Pinned category";
+        pinBadge.setAttribute("aria-label", "Pinned category");
+        pinBadge.append(iconSvg("pin"));
+        header.append(pinBadge);
       }
       header.append(el("span", "count", String(entries.length)));
 
@@ -2852,7 +2941,6 @@ function render() {
       const openableTabs = entries.map((e) => e.tab).filter((t) =>
         host(t.url).openable
       );
-      const wsIds = [...new Set(entries.map((e) => e.tab.workspaceId))];
       const catWsId = singleWs?.id || (wsIds.length === 1 ? wsIds[0] : null);
       const catWs = catWsId ? workspaceById(catWsId) : null;
       const catResolved = catWs ? resolveCategoryOpenTarget(catWs, name) : null;
@@ -2903,6 +2991,16 @@ function render() {
               { isList: true, focusSel: ".ctx-item" },
             ),
         });
+        if (targetPinWsIds.length) {
+          catActions.push({
+            id: "pin",
+            label: allTargetPinned ? "Unpin" : "Pin",
+            tip: allTargetPinned ? "Unpin category" : "Pin category",
+            glyph: iconSvg("pin"),
+            active: allTargetPinned,
+            action: () => togglePinCategory(name, targetPinWsIds),
+          });
+        }
         if (canFilterCat) {
           catActions.push({
             id: "filter",
@@ -3125,6 +3223,7 @@ function renderCrossWorkspace(words, query) {
     const loginPageIds = loginPageIdsSet();
     const securePageIds = securePageIdsSet();
     const openPageIds = openPageIdsSet();
+    const pinnedCategoriesByWorkspace = pinnedCategoriesByWorkspaceMap();
     const count = wsTabs.filter((tab) =>
       matchesStructuredFilters(tab, query, {
         knownTags: known,
@@ -3133,6 +3232,7 @@ function renderCrossWorkspace(words, query) {
         loginPageIds,
         securePageIds,
         openPageIds,
+        pinnedCategoriesByWorkspace,
       }) &&
       scoreWords(tab, words) > 0
     ).length;
@@ -3262,6 +3362,18 @@ const ICON_PATHS = {
     "M3 11.5v1.8a.7.7 0 0 0 .7.7h8.6a.7.7 0 0 0 .7-.7v-1.8",
   ],
   plus: ["M8 3.2v9.6", "M3.2 8h9.6"],
+  pin: [
+    "M5.5 2.5h5",
+    "M6.2 2.5v3.7L4.4 8.4a.8.8 0 0 0 .6 1.3h6a.8.8 0 0 0 .6-1.3L9.8 6.2V2.5",
+    "M8 9.7v4.1",
+  ],
+  openPinned: [
+    "M3.2 4.5h4.6",
+    "M3.8 4.5v3L2.3 9.4a.7.7 0 0 0 .5 1.1h5.4a.7.7 0 0 0 .5-1.1L7.2 7.5v-3",
+    "M5.5 10.5v3.3",
+    "M10.2 2.2h3.6v3.6",
+    "M13.8 2.2 9.4 6.6",
+  ],
   edit: ["M11.4 2.6a1.4 1.4 0 0 1 2 2L5.5 12.5 2.5 13.5l1-3Z"],
   page: ["M4 1.5h5l3 3v10H4Z", "M9 1.5v3h3", "M6 8h4", "M6 10.5h4"],
   sparkle: ["M8 2 9.4 6.6 14 8l-4.6 1.4L8 14l-1.4-4.6L2 8l4.6-1.4Z"],
@@ -3377,9 +3489,6 @@ const ICON_PATHS = {
     "M2.5 5 5.5 8l-3 3",
     "M13.5 5l-3 3 3 3",
     "M8 3.5v9",
-  ],
-  star: [
-    "M8 2.2 9.8 5.9l4.1.6-3 2.9.7 4.1L8 11.5l-3.6 2 .7-4.1-3-2.9 4.1-.6Z",
   ],
 };
 
@@ -3525,6 +3634,7 @@ function makeContextAction(item, extraClass = "") {
       "ctx-act",
       extraClass,
       item.primary ? "primary" : "",
+      item.active ? "is-active" : "",
       item.hasDropdown ? "has-dropdown" : "",
       item.danger ? "danger" : "",
     ].filter(Boolean).join(" "),
@@ -3807,7 +3917,7 @@ function buildStatusMenuItems() {
   if (pinned.length && pinned.length < openable.length) {
     items.push({
       label: "Open pinned",
-      glyph: iconSvg("star"),
+      glyph: iconSvg("openPinned"),
       action: () => openDisplayedPages({ pinnedOnly: true }),
     });
   }
@@ -4001,33 +4111,9 @@ $("clear-search").addEventListener("click", (event) => {
   focusSearch();
 });
 
-$("lib-filter").addEventListener("click", (event) => {
-  event.stopPropagation();
-  if (!$("suggest").hidden && state.suggestMode === "libraries") {
-    closeSuggest();
-  } else {
-    openSuggest({ mode: "libraries" });
-  }
-});
-$("lib-filter").addEventListener("keydown", (event) => {
-  if (
-    (event.key === "Enter" || event.key === " ") &&
-    !$("suggest").hidden &&
-    state.suggestMode === "libraries" &&
-    state.suggestIndex >= 0
-  ) {
-    event.preventDefault();
-    event.stopPropagation();
-    activateSuggestSelection();
-  } else if (event.key === "Escape" && !$("suggest").hidden) {
-    event.stopPropagation();
-    closeSuggest();
-  }
-});
-
 $("search-box").addEventListener("click", (event) => {
   event.stopPropagation();
-  if (event.target.closest("#lib-filter") || event.target.closest("button")) {
+  if (event.target.closest("button")) {
     return;
   }
   focusSearch();
@@ -4858,13 +4944,19 @@ function editorCategoriesForWorkspace(workspaceId) {
     if (item.workspaceId !== workspaceId) continue;
     counts.set(item.category, (counts.get(item.category) ?? 0) + 1);
   }
-  if (!counts.has(PINNED_CATEGORY)) counts.set(PINNED_CATEGORY, 0);
+  const pinnedOrder = workspacePinnedCategories(workspaceById(workspaceId));
+  const pinRank = new Map(pinnedOrder.map((name, idx) => [name, idx]));
   return [...counts.entries()]
     .map(([name, count]) => ({ name, count }))
-    .sort((a, b) =>
-      Number(isPinnedCategory(b.name)) - Number(isPinnedCategory(a.name)) ||
-      a.name.localeCompare(b.name)
-    );
+    .sort((a, b) => {
+      const ra = pinRank.has(a.name)
+        ? pinRank.get(a.name)
+        : Number.MAX_SAFE_INTEGER;
+      const rb = pinRank.has(b.name)
+        ? pinRank.get(b.name)
+        : Number.MAX_SAFE_INTEGER;
+      return ra - rb || a.name.localeCompare(b.name);
+    });
 }
 
 function canonicalEditorCategory(workspaceId, rawName) {
@@ -5564,7 +5656,6 @@ handleForm("delete-form", "delete-dialog", "delete-error", async () => {
     $("notes-backdrop").hidden = true;
     notesState.pageId = null;
     notesState.workspaceId = null;
-    vaultUiState.revealed.clear();
     clearSecureNote();
   }
 });
@@ -5847,8 +5938,6 @@ const vaultUiState = {
   token: "",
   unlocked: false,
   entries: [],
-  revealed: new Map(), // entryId -> { password, secureNote }
-  filter: "all", // "all" | "login" | "sensitive-note"
   unlockMode: "passphrase",
   onAfterUnlock: null,
   pendingTotpSecret: "",
@@ -5860,7 +5949,6 @@ function clearVaultUiSecrets() {
   vaultUiState.token = "";
   vaultUiState.unlocked = false;
   vaultUiState.entries = [];
-  vaultUiState.revealed.clear();
   clearTimeout(vaultUiState.idleTimer);
   const securePageId = secureState.pageId;
   clearSecureNote();
@@ -5878,7 +5966,6 @@ async function reconcileVaultSession() {
     const status = await vaultApi("/api/vault/status", {});
     if (!status?.unlocked && token === vaultUiState.token) {
       clearVaultUiSecrets();
-      renderVaultManagerDialog();
       renderPageCredentialPanels();
     }
   } catch (error) {
@@ -5936,7 +6023,6 @@ async function vaultApi(path, body = {}, { requireToken = true } = {}) {
   }
   if (response.status === 401 && requireToken && token === vaultUiState.token) {
     clearVaultUiSecrets();
-    renderVaultManagerDialog();
     renderPageCredentialPanels();
     throw new Error(data?.error || "Vault is locked. Unlock to continue.");
   }
@@ -5972,7 +6058,6 @@ async function lockVaultInApp({ quiet = false } = {}) {
   }
   const lock = vaultUiState.token ? vaultApi("/api/vault/lock", {}) : null;
   clearVaultUiSecrets();
-  renderVaultManagerDialog();
   renderPageCredentialPanels();
   try {
     await lock;
@@ -6288,96 +6373,55 @@ async function copyVaultEntrySecret(entryId, field) {
   }
 }
 
-async function toggleRevealVaultEntry(entryId) {
-  if (vaultUiState.revealed.has(entryId)) {
-    vaultUiState.revealed.delete(entryId);
-    renderVaultManagerDialog();
-    renderPageCredentialPanels();
-    return;
+function isRedundantPageLabel(label, pageTitle, pageHost, loginHost) {
+  const norm = String(label || "").trim().toLowerCase();
+  if (!norm) return true;
+  if (pageTitle && norm === String(pageTitle).trim().toLowerCase()) {
+    return true;
   }
-  try {
-    const res = await vaultApi(
-      `/api/vault/entries/${encodeURIComponent(entryId)}/reveal`,
-      {},
-    );
-    vaultUiState.revealed.set(entryId, {
-      password: res.entry?.password || "",
-      secureNote: res.entry?.secureNote || "",
-    });
-    renderVaultManagerDialog();
-    renderPageCredentialPanels();
-  } catch (error) {
-    toast(error.message);
-  }
+  if (pageHost && norm === pageHost.toLowerCase()) return true;
+  if (loginHost && norm === loginHost.toLowerCase()) return true;
+  return false;
 }
 
 function buildAppVaultCard(
   entry,
   { pageTab = null, allowUnlink = false } = {},
 ) {
-  const isNote = entry.kind === "sensitive-note";
-  const isPreferred = pageTab &&
-    Array.isArray(entry.preferredPageIds) &&
-    entry.preferredPageIds.includes(pageTab.libraryId);
-  const card = el("div", "external-link-card");
-  const row = el("div", "login-card-row");
-  const av = el(
-    "div",
-    isNote
-      ? "login-avatar note"
-      : (isPreferred ? "login-avatar" : "login-avatar muted"),
-  );
-  if (isNote) {
-    av.append(iconSvg("lock"));
-  } else {
-    av.textContent = (entry.label || "?").trim().charAt(0).toUpperCase() || "?";
-  }
-  const meta = el("div", "login-card-meta");
-  const title = el("span", "login-card-title");
-  const openUrl = !isNote ? (entry.loginUrl || pageTab?.url || "") : "";
-  if (openUrl) {
-    const titleBtn = el("button", "login-card-title-btn");
-    titleBtn.type = "button";
-    titleBtn.dataset.tip = "Open login";
-    titleBtn.append(el("span", "login-card-title-text", entry.label));
-    titleBtn.addEventListener("click", async () => {
-      if (pageTab) {
-        await openLoginDestination(entry.loginUrl || pageTab.url);
-      } else if (entry.loginUrl) {
-        if (await focusOpenTab(entry.loginUrl, { matchOrigin: true })) {
-          toast("Switched to the open login page (no credentials released)");
-        } else {
-          globalThis.open(entry.loginUrl, "_blank", "noopener,noreferrer");
-        }
-      }
-    });
-    title.append(titleBtn);
-  } else {
-    title.append(el("span", "login-card-title-text", entry.label));
-  }
-  if (isPreferred) {
-    title.append(el("span", "notes-meta-pill is-accent", "Preferred"));
-  } else if (entry.kind === "sso") {
-    title.append(el("span", "notes-meta-pill", "SSO"));
-  }
   const host = shortHostDisplay(
     entry.loginUrl || entry.approvedOrigins?.[0] || "",
   );
-  const subParts = isNote
-    ? [
-      "Secure note",
-      entry.linkedPageIds?.length
-        ? `${entry.linkedPageIds.length} linked page${
-          entry.linkedPageIds.length === 1 ? "" : "s"
-        }`
-        : "Not linked to a page",
-    ]
-    : [
-      entry.username || "",
-      host,
-      entry.matchPathPrefix || "",
-    ].filter(Boolean);
-  meta.append(title, el("span", "login-card-sub", subParts.join(" · ")));
+  const pageHost = pageTab ? shortHostDisplay(pageTab.url || "") : "";
+  const username = String(entry.username || "").trim();
+  const rawLabel = String(entry.label || "").trim();
+
+  const customLabel = rawLabel && rawLabel !== username &&
+      !isRedundantPageLabel(rawLabel, pageTab?.title, pageHost, host)
+    ? rawLabel
+    : "";
+  const diffHost = host && host.toLowerCase() !== pageHost.toLowerCase()
+    ? host
+    : "";
+  const primaryText = username || customLabel ||
+    (entry.kind === "sso" ? "SSO login" : "Saved login");
+  const subParts = [
+    username ? customLabel : "",
+    diffHost,
+    entry.matchPathPrefix || "",
+  ].filter(Boolean);
+
+  const card = el("div", "external-link-card");
+  const row = el("div", "login-card-row");
+  const meta = el("div", "login-card-meta");
+  const title = el("span", "login-card-title");
+  title.append(el("span", "login-card-title-text", primaryText));
+  if (entry.kind === "sso") {
+    title.append(el("span", "notes-meta-pill", "SSO"));
+  }
+  meta.append(title);
+  if (subParts.length) {
+    meta.append(el("span", "login-card-sub", subParts.join(" · ")));
+  }
 
   const actions = el("div", "login-card-actions");
   const iconAct = (svg, label, onClick, { danger = false } = {}) => {
@@ -6392,44 +6436,28 @@ function buildAppVaultCard(
     btn.addEventListener("click", onClick);
     return btn;
   };
-  const revealed = vaultUiState.revealed.get(entry.id);
-  if (isNote) {
+  if (entry.username) {
     actions.append(
       iconAct(
-        eyeIcon(Boolean(revealed)),
-        revealed ? "Hide secure note" : "Show secure note",
-        () => toggleRevealVaultEntry(entry.id),
-      ),
-      iconAct(
         iconSvg("copy"),
-        "Copy secure note",
-        () => copyVaultEntrySecret(entry.id, "note"),
+        "Copy username",
+        () => copyVaultEntrySecret(entry.id, "username"),
       ),
     );
-  } else {
-    if (entry.username) {
-      actions.append(
-        iconAct(
-          iconSvg("copy"),
-          "Copy username",
-          () => copyVaultEntrySecret(entry.id, "username"),
-        ),
-      );
-    }
-    if (entry.kind === "login") {
-      actions.append(
-        iconAct(
-          iconSvg("key"),
-          "Copy password",
-          () => copyVaultEntrySecret(entry.id, "password"),
-        ),
-      );
-    }
+  }
+  if (entry.kind === "login") {
+    actions.append(
+      iconAct(
+        iconSvg("key"),
+        "Copy password",
+        () => copyVaultEntrySecret(entry.id, "password"),
+      ),
+    );
   }
   actions.append(
     iconAct(
       iconSvg("edit"),
-      isNote ? "Edit secure note" : "Edit login",
+      "Edit login",
       () =>
         openVaultEntryDialog({
           kind: entry.kind,
@@ -6453,7 +6481,6 @@ function buildAppVaultCard(
             await refreshVaultEntriesInApp();
             render();
             renderPageCredentialPanels();
-            renderVaultManagerDialog();
             toast("Unlinked from this page");
           } catch (error) {
             toast(error.message);
@@ -6463,91 +6490,9 @@ function buildAppVaultCard(
       ),
     );
   }
-  row.append(av, meta, actions);
+  row.append(meta, actions);
   card.append(row);
-
-  if (revealed && isNote) {
-    card.append(
-      el("pre", "vault-revealed-pre", revealed.secureNote || "(empty)"),
-    );
-  }
   return card;
-}
-
-function renderVaultManagerDialog() {
-  const locked = !vaultUiState.unlocked;
-  $("vm-locked-view").hidden = !locked;
-  $("vm-unlocked-view").hidden = locked;
-  $("vm-lock-btn").hidden = locked;
-  const initialized = Boolean(state.credStatus?.vaultInitialized);
-  $("vm-locked-title").textContent = initialized
-    ? "Local Vault is locked"
-    : "Local Vault is not set up yet";
-  $("vm-unlock-btn").textContent = initialized
-    ? "Unlock Vault"
-    : "Create Local Vault";
-  if (locked) return;
-
-  $("vm-filter-all").setAttribute(
-    "aria-pressed",
-    String(vaultUiState.filter === "all"),
-  );
-  $("vm-filter-logins").setAttribute(
-    "aria-pressed",
-    String(vaultUiState.filter === "login"),
-  );
-  $("vm-filter-notes").setAttribute(
-    "aria-pressed",
-    String(vaultUiState.filter === "sensitive-note"),
-  );
-
-  const q = ($("vm-search").value || "").trim().toLowerCase();
-  const filtered = vaultUiState.entries.filter((e) => {
-    if (vaultUiState.filter === "login" && e.kind === "sensitive-note") {
-      return false;
-    }
-    if (
-      vaultUiState.filter === "sensitive-note" && e.kind !== "sensitive-note"
-    ) {
-      return false;
-    }
-    if (!q) return true;
-    return `${e.label} ${e.username || ""} ${e.loginUrl || ""} ${
-      e.matchPathPrefix || ""
-    }`.toLowerCase().includes(q);
-  });
-
-  const list = $("vm-entries-list");
-  if (!filtered.length) {
-    const empty = el("div", "logins-empty-card");
-    empty.append(
-      el(
-        "h3",
-        "",
-        q ? "No vault items match your search" : "Your Local Vault is empty",
-      ),
-      el(
-        "p",
-        "",
-        q
-          ? "Try a different search term or clear the filter."
-          : "Add a login or encrypted secure note below. Items can be linked to any TabLibrary page.",
-      ),
-    );
-    list.replaceChildren(empty);
-    return;
-  }
-  list.replaceChildren(...filtered.map((entry) => buildAppVaultCard(entry)));
-}
-
-async function openVaultManagerDialog() {
-  await loadCredentialStatus().catch(() => {});
-  if (vaultUiState.unlocked) {
-    await refreshVaultEntriesInApp().catch(() => {});
-  }
-  renderVaultManagerDialog();
-  const dlg = $("vault-manager-dialog");
-  if (!dlg.open) dlg.showModal();
 }
 
 function renderVaultSettingsDialog() {
@@ -6737,36 +6682,33 @@ function renderPageCredentialPanels() {
         : "No logins saved for this page yet.";
       nodes.push(el("p", "logins-empty-inline", msg));
     } else {
+      const pageHost = shortHostDisplay(tab.url || "");
       for (const item of linkedLogins) {
         const card = el("div", "external-link-card");
         const row = el("div", "login-card-row");
-        const avatar = el(
-          "div",
-          item.preferred ? "login-avatar" : "login-avatar muted",
-          (item.label || "?").trim().charAt(0).toUpperCase() || "?",
-        );
-        const meta = el("div", "login-card-meta");
-        const title = el("span", "login-card-title");
-        const titleBtn = el("button", "login-card-title-btn");
-        titleBtn.type = "button";
-        titleBtn.dataset.tip = "Open login";
-        titleBtn.append(el("span", "login-card-title-text", item.label));
-        titleBtn.addEventListener("click", () => {
-          openLoginDestination(item.loginUrl || tab.url);
-        });
-        title.append(titleBtn);
-        if (item.preferred) {
-          title.append(el("span", "notes-meta-pill is-accent", "Preferred"));
-        } else if (item.kind === "sso") {
-          title.append(el("span", "notes-meta-pill", "SSO"));
-        }
         const host = shortHostDisplay(
           item.loginUrl || item.approvedOrigins?.[0] || "",
         );
+        const rawLabel = String(item.label || "").trim();
+        const customLabel = rawLabel &&
+            !isRedundantPageLabel(rawLabel, tab.title, pageHost, host)
+          ? rawLabel
+          : "";
+        const diffHost = host && host.toLowerCase() !== pageHost.toLowerCase()
+          ? host
+          : "";
+        const primaryText = customLabel ||
+          (item.kind === "sso" ? "SSO login" : "Saved login");
+        const meta = el("div", "login-card-meta");
+        const title = el("span", "login-card-title");
+        title.append(el("span", "login-card-title-text", primaryText));
+        if (item.kind === "sso") {
+          title.append(el("span", "notes-meta-pill", "SSO"));
+        }
         const subParts = [
-          host,
+          diffHost,
           item.matchPathPrefix || "",
-          item.kind === "sso" ? "SSO" : "Login",
+          "Locked",
         ].filter(Boolean);
         meta.append(title, el("span", "login-card-sub", subParts.join(" · ")));
         const actions = el("div", "login-card-actions");
@@ -6777,7 +6719,7 @@ function renderPageCredentialPanels() {
         unlockBtn.append(iconSvg("lock"));
         unlockBtn.addEventListener("click", () => openVaultUnlockDialog());
         actions.append(unlockBtn);
-        row.append(avatar, meta, actions);
+        row.append(meta, actions);
         card.append(row);
         nodes.push(card);
       }
@@ -6803,15 +6745,11 @@ function renderPageCredentialPanels() {
       );
       list.replaceChildren(empty);
     } else {
+      const pageHost = shortHostDisplay(tab.url || "");
       list.replaceChildren(
         ...loginLinks.map((link) => {
           const card = el("div", "external-link-card");
           const row = el("div", "login-card-row");
-          const avatar = el(
-            "div",
-            link.preferred ? "login-avatar" : "login-avatar muted",
-            (link.label || "?").trim().charAt(0).toUpperCase() || "?",
-          );
           const meta = el("div", "login-card-meta");
           const title = el("span", "login-card-title");
           if (link.loginUrl) {
@@ -6827,14 +6765,15 @@ function renderPageCredentialPanels() {
           } else {
             title.append(el("span", "login-card-title-text", link.label));
           }
-          if (link.preferred) {
-            title.append(el("span", "notes-meta-pill is-accent", "Preferred"));
-          } else if (link.kind === "sso") {
+          if (link.kind === "sso") {
             title.append(el("span", "notes-meta-pill", "SSO"));
           }
           const host = shortHostDisplay(link.loginUrl || "");
+          const diffHost = host && host.toLowerCase() !== pageHost.toLowerCase()
+            ? host
+            : "";
           const subParts = [
-            host,
+            diffHost,
             status.externalManagerName || "Manager",
           ].filter(Boolean);
           meta.append(
@@ -6864,7 +6803,7 @@ function renderPageCredentialPanels() {
             () => deleteExternalLinkById(link.id),
           );
           actions.append(unlinkBtn);
-          row.append(avatar, meta, actions);
+          row.append(meta, actions);
           card.append(row);
           return card;
         }),
@@ -7798,7 +7737,6 @@ async function closeNotesDrawer() {
   notesState.pageId = null;
   notesState.workspaceId = null;
   notesState.opener = null;
-  vaultUiState.revealed.clear();
   render();
   if (
     opener && typeof opener.focus === "function" && document.contains(opener)
@@ -7826,33 +7764,7 @@ $("notes-nudge-dismiss").addEventListener("click", () => {
   notesState.nudgeDismissed = true;
   $("notes-secret-nudge").hidden = true;
 });
-// Topbar & In-App Vault dialogs event listeners
-$("vm-unlock-btn").addEventListener("click", () => {
-  openVaultUnlockDialog({ onAfterUnlock: () => renderVaultManagerDialog() });
-});
-$("vm-lock-btn").addEventListener("click", () => lockVaultInApp());
-$("vm-filter-all").addEventListener("click", () => {
-  vaultUiState.filter = "all";
-  renderVaultManagerDialog();
-});
-$("vm-filter-logins").addEventListener("click", () => {
-  vaultUiState.filter = "login";
-  renderVaultManagerDialog();
-});
-$("vm-filter-notes").addEventListener("click", () => {
-  vaultUiState.filter = "sensitive-note";
-  renderVaultManagerDialog();
-});
-$("vm-search").addEventListener("input", () => renderVaultManagerDialog());
-$("vm-add-login").addEventListener(
-  "click",
-  () => openVaultEntryDialog({ kind: "login" }),
-);
-$("vm-add-note").addEventListener(
-  "click",
-  () => openVaultEntryDialog({ kind: "sensitive-note" }),
-);
-
+// In-App Vault dialogs event listeners
 $("vu-toggle-pw").addEventListener("click", () => {
   const show = $("vu-passphrase").type === "password";
   setAppPwVisible($("vu-passphrase"), $("vu-toggle-pw"), show, "passphrase");
@@ -7929,7 +7841,6 @@ $("vu-unlock-form").addEventListener("submit", async (event) => {
     $("vu-recovery").value = "";
     await refreshVaultEntriesInApp();
     $("vault-unlock-dialog").close();
-    renderVaultManagerDialog();
     renderPageCredentialPanels();
     toast("Local Vault unlocked");
     const cb = vaultUiState.onAfterUnlock;
@@ -7983,7 +7894,6 @@ $("vu-init-form").addEventListener("submit", async (event) => {
     $("vu-init-form").hidden = true;
     $("vu-recovery-code").textContent = res.recoveryKey;
     $("vu-recovery-created").hidden = false;
-    renderVaultManagerDialog();
     renderPageCredentialPanels();
   } catch (error) {
     $("vu-init-error").textContent = error.message;
@@ -8092,7 +8002,6 @@ $("ve-form").addEventListener("submit", async (event) => {
       preferred: !editId && Boolean(bindPageId),
     });
     if (res?.status) state.credStatus = res.status;
-    vaultUiState.revealed.delete(editId);
     if (editId && editId === secureState.entryId) {
       const securePageId = secureState.pageId;
       clearSecureNote();
@@ -8102,7 +8011,6 @@ $("ve-form").addEventListener("submit", async (event) => {
     $("vault-entry-dialog").close();
     render();
     renderPageCredentialPanels();
-    renderVaultManagerDialog();
     toast(editId ? "Updated entry in Local Vault" : "Saved to Local Vault");
   } catch (error) {
     $("ve-error").textContent = error.message;
@@ -8124,7 +8032,6 @@ $("ve-delete-btn").addEventListener("click", async () => {
     );
     if (res?.status) state.credStatus = res.status;
     vaultUiState.confirmDeleteArmed = false;
-    vaultUiState.revealed.delete(editId);
     if (editId && editId === secureState.entryId) {
       const securePageId = secureState.pageId;
       clearSecureNote();
@@ -8134,7 +8041,6 @@ $("ve-delete-btn").addEventListener("click", async () => {
     $("vault-entry-dialog").close();
     render();
     renderPageCredentialPanels();
-    renderVaultManagerDialog();
     toast("Deleted entry from Local Vault");
   } catch (error) {
     $("ve-error").textContent = error.message;
@@ -8772,7 +8678,7 @@ function openEditCategoryDialog(
     ? `${count} ${count === 1 ? "page" : "pages"} in “${ws.name}”`
     : `${count} ${count === 1 ? "page" : "pages"}`;
   $("category-name").value = name;
-  $("category-name").readOnly = isPinnedCategory(name);
+  $("category-name").readOnly = false;
   const wsOptions = state.workspaces.map((item) => {
     const opt = el(
       "option",
@@ -8817,11 +8723,8 @@ handleForm("rename-form", "rename-dialog", "rename-error", async () => {
   const from = state.renamingCategory || currentCategory();
   const sourceWsId = state.renamingWorkspaceId ||
     singleEffectiveWorkspace()?.id;
-  const name = storedCategory($("category-name").value.trim());
+  const name = $("category-name").value.trim();
   if (!name) throw new Error("A category name is required.");
-  if (isPinnedCategory(from) && name !== from) {
-    throw new Error("The Pinned category can't be renamed.");
-  }
   if ([...name].length > 160) {
     throw new Error("Category names can be at most 160 characters.");
   }
@@ -8911,6 +8814,28 @@ handleForm("rename-form", "rename-dialog", "rename-error", async () => {
   if (movingLib && dstWsObj && Array.isArray(dstWsObj.categoryOrder)) {
     if (!dstWsObj.categoryOrder.includes(name)) {
       dstWsObj.categoryOrder.push(name);
+    }
+  }
+  const wasPinnedInSrc = isCategoryPinnedInWorkspace(srcWsObj, from);
+  if (wasPinnedInSrc && srcWsObj) {
+    if (!movingLib) {
+      srcWsObj.pinnedCategories = [
+        ...new Set(
+          workspacePinnedCategories(srcWsObj).map((c) => c === from ? name : c),
+        ),
+      ];
+    } else {
+      const remaining = workspacePinnedCategories(srcWsObj).filter((c) =>
+        c !== from
+      );
+      if (remaining.length) srcWsObj.pinnedCategories = remaining;
+      else delete srcWsObj.pinnedCategories;
+      if (dstWsObj) {
+        const dstPinned = workspacePinnedCategories(dstWsObj);
+        if (!dstPinned.includes(name)) {
+          dstWsObj.pinnedCategories = [...dstPinned, name];
+        }
+      }
     }
   }
 
@@ -9012,6 +8937,13 @@ handleForm(
       if (Array.isArray(wsObj.categoryOrder)) {
         wsObj.categoryOrder = wsObj.categoryOrder.filter((c) => c !== from);
       }
+      if (Array.isArray(wsObj.pinnedCategories)) {
+        const remaining = workspacePinnedCategories(wsObj).filter((c) =>
+          c !== from
+        );
+        if (remaining.length) wsObj.pinnedCategories = remaining;
+        else delete wsObj.pinnedCategories;
+      }
     }
     const wasFiltered = state.categories.includes(from);
     await save(
@@ -9038,7 +8970,7 @@ handleForm(
   },
 );
 
-let dragCatIndex = null;
+let dragCatState = null;
 
 function reorderCategoryCounts(workspaceId) {
   const counts = new Map();
@@ -9049,22 +8981,119 @@ function reorderCategoryCounts(workspaceId) {
   return counts;
 }
 
-function lockedPinnedReorderRow(count) {
-  const li = el("li", "reorder-cat-row is-locked");
-  li.title = "Pinned always comes first";
+function buildReorderCategoryRow(name, idx, group, counts, listEl) {
+  const isPinned = group === "pinned";
+  const arr = isPinned ? state.reorderingPinned : state.reorderingCategories;
+  const li = el(
+    "li",
+    isPinned ? "reorder-cat-row is-pinned" : "reorder-cat-row",
+  );
+  li.draggable = true;
+  li.dataset.group = group;
+  li.dataset.index = String(idx);
+
+  li.addEventListener("dragstart", (event) => {
+    dragCatState = { group, index: idx };
+    li.classList.add("is-dragging");
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", `${group}:${idx}`);
+    }
+  });
+  li.addEventListener("dragend", () => {
+    dragCatState = null;
+    for (const node of listEl.querySelectorAll(".reorder-cat-row")) {
+      node.classList.remove("is-dragging", "is-drag-over");
+    }
+  });
+  li.addEventListener("dragover", (event) => {
+    if (
+      !dragCatState ||
+      dragCatState.group !== group ||
+      dragCatState.index === idx
+    ) {
+      return;
+    }
+    event.preventDefault();
+    li.classList.add("is-drag-over");
+  });
+  li.addEventListener("dragleave", () => {
+    li.classList.remove("is-drag-over");
+  });
+  li.addEventListener("drop", (event) => {
+    event.preventDefault();
+    li.classList.remove("is-drag-over");
+    if (
+      !dragCatState ||
+      dragCatState.group !== group ||
+      dragCatState.index === idx
+    ) {
+      return;
+    }
+    const [moved] = arr.splice(dragCatState.index, 1);
+    arr.splice(idx, 0, moved);
+    dragCatState = null;
+    renderReorderCategoriesList();
+  });
+
   const grip = el("span", "reorder-cat-grip", "⋮⋮");
   grip.setAttribute("aria-hidden", "true");
-  li.append(
-    grip,
-    dot(PINNED_CATEGORY),
-    el("span", "reorder-cat-name", PINNED_CATEGORY),
-    el(
-      "span",
-      "reorder-cat-count",
-      `${count} ${count === 1 ? "page" : "pages"}`,
-    ),
-    el("span", "reorder-cat-arrows", "Always first"),
+  const label = el("span", "reorder-cat-name", name);
+  const count = counts.get(name) ?? 0;
+  const countEl = el(
+    "span",
+    "reorder-cat-count",
+    `${count} ${count === 1 ? "page" : "pages"}`,
   );
+
+  const pinBtn = el(
+    "button",
+    isPinned ? "reorder-cat-pin is-pinned" : "reorder-cat-pin",
+  );
+  pinBtn.type = "button";
+  pinBtn.dataset.tip = isPinned ? `Unpin “${name}”` : `Pin “${name}” to top`;
+  pinBtn.setAttribute(
+    "aria-label",
+    isPinned ? `Unpin ${name}` : `Pin ${name} to top`,
+  );
+  pinBtn.setAttribute("aria-pressed", String(isPinned));
+  pinBtn.append(iconSvg("pin"));
+  pinBtn.addEventListener("click", () => {
+    if (isPinned) {
+      state.reorderingPinned.splice(idx, 1);
+      state.reorderingCategories.unshift(name);
+    } else {
+      state.reorderingCategories.splice(idx, 1);
+      state.reorderingPinned.push(name);
+    }
+    renderReorderCategoriesList();
+  });
+
+  const arrows = el("span", "reorder-cat-arrows");
+  const upBtn = el("button", "reorder-cat-arrow", "↑");
+  upBtn.type = "button";
+  upBtn.dataset.tip = `Move “${name}” up`;
+  upBtn.setAttribute("aria-label", `Move ${name} up`);
+  upBtn.disabled = idx === 0;
+  upBtn.addEventListener("click", () => {
+    if (idx === 0) return;
+    [arr[idx - 1], arr[idx]] = [arr[idx], arr[idx - 1]];
+    renderReorderCategoriesList();
+  });
+
+  const downBtn = el("button", "reorder-cat-arrow", "↓");
+  downBtn.type = "button";
+  downBtn.dataset.tip = `Move “${name}” down`;
+  downBtn.setAttribute("aria-label", `Move ${name} down`);
+  downBtn.disabled = idx === arr.length - 1;
+  downBtn.addEventListener("click", () => {
+    if (idx >= arr.length - 1) return;
+    [arr[idx + 1], arr[idx]] = [arr[idx], arr[idx + 1]];
+    renderReorderCategoriesList();
+  });
+
+  arrows.append(upBtn, downBtn);
+  li.append(grip, dot(name), label, countEl, pinBtn, arrows);
   return li;
 }
 
@@ -9072,95 +9101,26 @@ function renderReorderCategoriesList() {
   const list = $("reorder-cats-list");
   const wsId = state.reorderingWorkspaceId;
   const counts = wsId ? reorderCategoryCounts(wsId) : new Map();
-  const names = state.reorderingCategories;
-  const pinnedCount = counts.get(PINNED_CATEGORY) ?? 0;
-  const pinnedRow = pinnedCount ? [lockedPinnedReorderRow(pinnedCount)] : [];
+  const nodes = [];
 
-  list.replaceChildren(
-    ...pinnedRow,
-    ...names.map((name, idx) => {
-      const li = el("li", "reorder-cat-row");
-      li.draggable = true;
-      li.dataset.index = String(idx);
+  if (state.reorderingPinned.length) {
+    const pinnedHead = el("li", "reorder-cat-section", "Pinned");
+    pinnedHead.setAttribute("role", "presentation");
+    nodes.push(pinnedHead);
+    state.reorderingPinned.forEach((name, idx) => {
+      nodes.push(buildReorderCategoryRow(name, idx, "pinned", counts, list));
+    });
+    if (state.reorderingCategories.length) {
+      const otherHead = el("li", "reorder-cat-section", "Other categories");
+      otherHead.setAttribute("role", "presentation");
+      nodes.push(otherHead);
+    }
+  }
+  state.reorderingCategories.forEach((name, idx) => {
+    nodes.push(buildReorderCategoryRow(name, idx, "unpinned", counts, list));
+  });
 
-      li.addEventListener("dragstart", (event) => {
-        dragCatIndex = idx;
-        li.classList.add("is-dragging");
-        if (event.dataTransfer) {
-          event.dataTransfer.effectAllowed = "move";
-          event.dataTransfer.setData("text/plain", String(idx));
-        }
-      });
-      li.addEventListener("dragend", () => {
-        dragCatIndex = null;
-        for (const node of list.querySelectorAll(".reorder-cat-row")) {
-          node.classList.remove("is-dragging", "is-drag-over");
-        }
-      });
-      li.addEventListener("dragover", (event) => {
-        if (dragCatIndex === null || dragCatIndex === idx) return;
-        event.preventDefault();
-        li.classList.add("is-drag-over");
-      });
-      li.addEventListener("dragleave", () => {
-        li.classList.remove("is-drag-over");
-      });
-      li.addEventListener("drop", (event) => {
-        event.preventDefault();
-        li.classList.remove("is-drag-over");
-        if (dragCatIndex === null || dragCatIndex === idx) return;
-        const [moved] = state.reorderingCategories.splice(dragCatIndex, 1);
-        state.reorderingCategories.splice(idx, 0, moved);
-        dragCatIndex = null;
-        renderReorderCategoriesList();
-      });
-
-      const grip = el("span", "reorder-cat-grip", "⋮⋮");
-      grip.setAttribute("aria-hidden", "true");
-      const label = el("span", "reorder-cat-name", name);
-      const count = counts.get(name) ?? 0;
-      const countEl = el(
-        "span",
-        "reorder-cat-count",
-        `${count} ${count === 1 ? "page" : "pages"}`,
-      );
-
-      const arrows = el("span", "reorder-cat-arrows");
-      const upBtn = el("button", "reorder-cat-arrow", "↑");
-      upBtn.type = "button";
-      upBtn.dataset.tip = `Move “${name}” up`;
-      upBtn.setAttribute("aria-label", `Move ${name} up`);
-      upBtn.disabled = idx === 0;
-      upBtn.addEventListener("click", () => {
-        if (idx === 0) return;
-        [state.reorderingCategories[idx - 1], state.reorderingCategories[idx]] =
-          [
-            state.reorderingCategories[idx],
-            state.reorderingCategories[idx - 1],
-          ];
-        renderReorderCategoriesList();
-      });
-
-      const downBtn = el("button", "reorder-cat-arrow", "↓");
-      downBtn.type = "button";
-      downBtn.dataset.tip = `Move “${name}” down`;
-      downBtn.setAttribute("aria-label", `Move ${name} down`);
-      downBtn.disabled = idx === names.length - 1;
-      downBtn.addEventListener("click", () => {
-        if (idx >= names.length - 1) return;
-        [state.reorderingCategories[idx + 1], state.reorderingCategories[idx]] =
-          [
-            state.reorderingCategories[idx],
-            state.reorderingCategories[idx + 1],
-          ];
-        renderReorderCategoriesList();
-      });
-
-      arrows.append(upBtn, downBtn);
-      li.append(grip, dot(name), label, countEl, arrows);
-      return li;
-    }),
-  );
+  list.replaceChildren(...nodes);
 }
 
 function openReorderCategoriesDialog(
@@ -9169,30 +9129,36 @@ function openReorderCategoriesDialog(
   const ws = workspaceId ? workspaceById(workspaceId) : null;
   if (!ws) return;
   const counts = reorderCategoryCounts(ws.id);
-  const names = [...counts.keys()].filter((name) => !isPinnedCategory(name));
+  const names = [...counts.keys()];
   if (names.length < 2) {
     toast("Add at least two categories to order them");
     return;
   }
   const explicitOrder = Array.isArray(ws.categoryOrder) ? ws.categoryOrder : [];
+  const pinnedList = workspacePinnedCategories(ws).filter((name) =>
+    counts.has(name)
+  );
+  const pinnedSet = new Set(pinnedList);
+  const unpinnedNames = names.filter((name) => !pinnedSet.has(name));
   state.reorderingWorkspaceId = ws.id;
-  state.reorderingCategories = orderCategoryNames(
-    names,
+  state.reorderingPinned = [...pinnedList];
+  state.reorderingCategories = sortCategoryNames(
+    unpinnedNames,
     counts,
     "custom",
     explicitOrder,
   );
   $("reorder-cats-title").textContent = "Order categories";
   $("reorder-cats-sub").textContent =
-    `${state.reorderingCategories.length} categories in “${ws.name}”`;
+    `${names.length} categories in “${ws.name}”`;
   $("reorder-cats-error").textContent = "";
   renderReorderCategoriesList();
   showDialog("reorder-categories-dialog");
 }
 
 $("reorder-cats-az").addEventListener("click", () => {
-  state.reorderingCategories = orderCategoryNames(
-    state.reorderingCategories,
+  state.reorderingCategories = sortCategoryNames(
+    [...state.reorderingCategories],
     null,
     "name-asc",
   );
@@ -9202,16 +9168,16 @@ $("reorder-cats-count").addEventListener("click", () => {
   const counts = state.reorderingWorkspaceId
     ? reorderCategoryCounts(state.reorderingWorkspaceId)
     : new Map();
-  state.reorderingCategories = orderCategoryNames(
-    state.reorderingCategories,
+  state.reorderingCategories = sortCategoryNames(
+    [...state.reorderingCategories],
     counts,
     "count-desc",
   );
   renderReorderCategoriesList();
 });
 $("reorder-cats-reset").addEventListener("click", () => {
-  state.reorderingCategories = orderCategoryNames(
-    state.reorderingCategories,
+  state.reorderingCategories = sortCategoryNames(
+    [...state.reorderingCategories],
     null,
     "name-asc",
   );
@@ -9228,7 +9194,15 @@ handleForm(
     const next = structuredClone(state.data);
     const ws = next.workspaces.find((item) => item.id === wsId);
     if (!ws) throw new Error("Library no longer exists. Reload.");
-    ws.categoryOrder = [...state.reorderingCategories];
+    if (state.reorderingPinned.length) {
+      ws.pinnedCategories = [...state.reorderingPinned];
+    } else {
+      delete ws.pinnedCategories;
+    }
+    ws.categoryOrder = [
+      ...state.reorderingPinned,
+      ...state.reorderingCategories,
+    ];
     state.categorySort = "custom";
     saveViewPrefs();
     await save(next, "Category order updated", { skipSnapshot: true });
@@ -9423,18 +9397,15 @@ handleForm("import-form", "import-dialog", "import-error", async () => {
       }
       groupId = groupIds.get(sourceGroup.id);
     }
-    const { pinned, ...page } = tab;
+    const { pinned: _legacyPinned, ...page } = tab;
     next.tabs.push({
       ...page,
       libraryId: crypto.randomUUID(),
       workspaceId: targetWsId,
       groupId,
-      category: storedCategory(
-        typeof tab.category === "string" && tab.category.trim()
-          ? tab.category
-          : category,
-        pinned === true,
-      ),
+      category: typeof tab.category === "string" && tab.category.trim()
+        ? tab.category.trim()
+        : category,
       tags: tab.tags || [],
       savedAt: typeof page.savedAt === "string" ? page.savedAt : importedAt,
     });
@@ -11218,6 +11189,23 @@ handleForm(
     if (mergedOrder.length && destWs) {
       destWs.categoryOrder = mergedOrder;
     }
+    const mergedPinned = [];
+    const seenPinned = new Set();
+    for (
+      const srcWs of selectedList
+        .slice()
+        .sort((a, b) => a.name.localeCompare(b.name))
+    ) {
+      for (const cat of workspacePinnedCategories(srcWs)) {
+        if (!seenPinned.has(cat)) {
+          seenPinned.add(cat);
+          mergedPinned.push(cat);
+        }
+      }
+    }
+    if (mergedPinned.length && destWs) {
+      destWs.pinnedCategories = mergedPinned;
+    }
     mergeWorkspaceCategoryOpenTargets(selectedList, destWs);
     const sourceNames = selectedList.map((ws) => `“${ws.name}”`).join(" + ");
     await save(
@@ -12334,7 +12322,6 @@ try {
   const initialAddUrl = startupUrl.searchParams.get("url");
   const initialAddTitle = startupUrl.searchParams.get("title");
   const initialReviewPlan = startupUrl.searchParams.get("reviewPlan");
-  const initialVault = startupUrl.searchParams.get("vault");
   const initialPane = startupUrl.searchParams.get("pane");
   let stripped = false;
   for (
@@ -12345,7 +12332,6 @@ try {
       "url",
       "title",
       "reviewPlan",
-      "vault",
       "pane",
     ]
   ) {
@@ -12368,11 +12354,6 @@ try {
     initialRoute.view !== "workspace" || initialReviewPlan,
   );
   $("search-kbd").textContent = `${MOD_KEY}/`;
-  $("lib-filter").dataset.tip = `Libraries · ${MOD_KEY};`;
-  $("lib-filter").setAttribute(
-    "aria-keyshortcuts",
-    IS_MAC ? "Meta+;" : "Control+;",
-  );
   $("order-menu-btn").replaceChildren(iconSvg("order"));
   $("status-menu-btn").replaceChildren(moreVerticalIcon());
   await load();
@@ -12424,9 +12405,6 @@ try {
     await openStagedPlanReview(initialReviewPlan, null, {
       pushHistory: false,
     });
-  } else if (initialVault === "1") {
-    syncUrl({ pushHistory: false });
-    await openVaultManagerDialog();
   } else {
     syncUrl({ pushHistory: false });
   }

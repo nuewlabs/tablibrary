@@ -613,9 +613,6 @@ chrome.runtime.onMessage?.addListener((message, sender, sendResponse) => {
       case "POPUP_OPEN_LIBRARY":
         await focusOrOpenLibrary(port);
         return { ok: true, port };
-      case "POPUP_OPEN_VAULT":
-        await focusOrOpenLibrary(port, { vault: "1" });
-        return { ok: true, port };
       case "POPUP_IMPORT_OPEN":
         await focusOrOpenLibrary(port, {
           import: "chrome",

@@ -22,13 +22,6 @@
       </div>
       <div id="search-wrap" class="search-wrap">
         <div id="search-box" class="search">
-          <button id="lib-filter" class="lib-filter" type="button"
-            aria-haspopup="listbox" aria-expanded="false"
-            aria-label="Filter by library"
-            data-tip="Libraries">
-            <span class="lib-label">Library</span>
-            <svg class="lib-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="m3 4.5 3 3 3-3" /></svg>
-          </button>
           <div class="search-main">
             <svg class="search-icon" viewBox="0 0 20 20" aria-hidden="true">
               <circle cx="8.5" cy="8.5" r="5.5" />
@@ -830,45 +823,6 @@
           </div>
           <div class="dialog-actions">
             <button id="vu-recovery-done" type="button" class="button primary">I saved my recovery key</button>
-          </div>
-        </div>
-      </div>
-    </dialog>
-
-    <!-- Global Vault Manager Dialog (All Logins & Secure Notes) -->
-    <dialog id="vault-manager-dialog" class="wide vault-mgr-dlg">
-      <div class="dialog-panel">
-        <div class="dialog-heading">
-          <h2>Local Vault</h2>
-          <div class="logins-actions-row">
-            <button id="vm-lock-btn" type="button" class="button small" hidden>Lock</button>
-            <button type="button" class="dialog-close" data-tip="Close" data-close="vault-manager-dialog" aria-label="Close">×</button>
-          </div>
-        </div>
-
-        <div id="vm-locked-view" class="logins-empty-card">
-          <div class="login-avatar">🔒</div>
-          <h3 id="vm-locked-title">Local Vault is locked</h3>
-          <p id="vm-locked-desc">Unlock your local encrypted vault to view, add, edit, or link logins and secure notes across all pages.</p>
-          <button id="vm-unlock-btn" type="button" class="button primary">Unlock Vault</button>
-        </div>
-
-        <div id="vm-unlocked-view" class="vault-form-stack" hidden>
-          <div class="vm-toolbar">
-            <div class="notes-seg" role="tablist" aria-label="Vault filter">
-              <button id="vm-filter-all" type="button" aria-pressed="true">All</button>
-              <button id="vm-filter-logins" type="button" aria-pressed="false">Logins</button>
-              <button id="vm-filter-notes" type="button" aria-pressed="false">Secure notes</button>
-            </div>
-            <input id="vm-search" class="vm-search" type="search" placeholder="Search logins &amp; secure notes…" aria-label="Search vault">
-          </div>
-          <div id="vm-entries-list" class="vm-list"></div>
-          <div class="logins-drawer-foot vault-dlg-foot">
-            <div class="logins-actions-row">
-              <button id="vm-add-login" type="button" class="button small primary">+ New login</button>
-              <button id="vm-add-note" type="button" class="button small">+ New secure note</button>
-            </div>
-            <span class="field-note">Encrypted in <code>tablibrary.vault</code></span>
           </div>
         </div>
       </div>

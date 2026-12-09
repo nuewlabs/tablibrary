@@ -344,6 +344,18 @@ async function saveNotes(event) {
 
 // ---------- Logins and secure note ----------
 
+function isRedundantPageLabel(label, currentPageTitle, pageHost, loginHost) {
+  const norm = String(label || "").trim().toLowerCase();
+  if (!norm) return true;
+  if (
+    currentPageTitle &&
+    norm === String(currentPageTitle).trim().toLowerCase()
+  ) return true;
+  if (pageHost && norm === pageHost.toLowerCase()) return true;
+  if (loginHost && norm === loginHost.toLowerCase()) return true;
+  return false;
+}
+
 function pageEntries() {
   const pageIds = pageContext ? [pageContext.libraryId] : [];
   const logins = [];
@@ -414,27 +426,49 @@ async function copyEntrySecret(entry, field, label) {
 }
 
 function buildLoginRow({ entry, tier, reason }) {
+  const pageHost = hostOf(activeTabUrl);
+  const loginHost = hostOf(entry.loginUrl || entry.approvedOrigins?.[0] || "");
+  const username = String(entry.username || "").trim();
+  const rawLabel = String(entry.label || "").trim();
+  const customLabel = rawLabel && rawLabel !== username &&
+      !isRedundantPageLabel(rawLabel, pageTitle(), pageHost, loginHost)
+    ? rawLabel
+    : "";
+  const diffHost = loginHost &&
+      loginHost.toLowerCase() !== pageHost.toLowerCase()
+    ? loginHost
+    : "";
+  const primaryText = username || customLabel ||
+    (entry.kind === "sso" ? "SSO login" : "Saved login");
+  const subParts = [
+    username ? customLabel : "",
+    tier === "exact" ? diffHost : "",
+    tier === "exact" ? (entry.matchPathPrefix || "") : reason,
+  ].filter(Boolean);
+
   const row = document.createElement("div");
   row.className = "row";
-  const av = document.createElement("div");
-  av.className = "av";
-  av.textContent = (entry.username || entry.label || "?").trim().charAt(0)
-    .toUpperCase() || "?";
   const meta = document.createElement("div");
   meta.className = "row-meta";
   const main = document.createElement("div");
   main.className = "row-main";
-  main.textContent = entry.username || entry.label;
-  const sub = document.createElement("div");
-  sub.className = "row-sub";
-  const kindNote = entry.kind === "sso" ? "SSO" : "";
-  sub.textContent = tier === "exact"
-    ? [entry.username ? entry.label : "", kindNote].filter(Boolean).join(
-      " · ",
-    ) ||
-      hostOf(entry.loginUrl || "")
-    : reason;
-  meta.append(main, sub);
+  const title = document.createElement("span");
+  title.className = "row-title";
+  title.textContent = primaryText;
+  main.append(title);
+  if (entry.kind === "sso") {
+    const pill = document.createElement("span");
+    pill.className = "pill";
+    pill.textContent = "SSO";
+    main.append(pill);
+  }
+  meta.append(main);
+  if (subParts.length) {
+    const sub = document.createElement("div");
+    sub.className = "row-sub";
+    sub.textContent = subParts.join(" · ");
+    meta.append(sub);
+  }
 
   const acts = document.createElement("div");
   acts.className = "row-acts";
@@ -457,17 +491,26 @@ function buildLoginRow({ entry, tier, reason }) {
     trust.addEventListener("click", () => fillLogin(entry, { trust: true }));
     acts.append(trust);
   }
-  if (entry.kind === "login") {
+  if (entry.username) {
     acts.append(
       iconButton(
         "copy",
+        "Copy username",
+        () => copyEntrySecret(entry, "username", "username"),
+      ),
+    );
+  }
+  if (entry.kind === "login") {
+    acts.append(
+      iconButton(
+        "key",
         "Copy password",
         () => copyEntrySecret(entry, "password", "password"),
       ),
     );
   }
   acts.append(iconButton("edit", "Edit login", () => openLoginForm(entry)));
-  row.append(av, meta, acts);
+  row.append(meta, acts);
   return row;
 }
 
@@ -475,13 +518,16 @@ function buildSecureRow(entry) {
   const row = document.createElement("div");
   row.className = "row";
   const av = document.createElement("div");
-  av.className = "av";
+  av.className = "av is-note";
   av.append(icon("lock"));
   const meta = document.createElement("div");
   meta.className = "row-meta";
   const main = document.createElement("div");
   main.className = "row-main";
-  main.textContent = entry.label;
+  const title = document.createElement("span");
+  title.className = "row-title";
+  title.textContent = entry.label;
+  main.append(title);
   const sub = document.createElement("div");
   sub.className = "row-sub";
   const edited = /^\d{4}-\d{2}-\d{2}/.test(String(entry.updatedAt || ""))
@@ -1070,7 +1116,6 @@ onClick("notes-copy", () => {
 onClick("save-all", () => runAndClose({ type: "POPUP_IMPORT_OPEN" }));
 onClick("open-library", () => runAndClose({ type: "POPUP_OPEN_LIBRARY" }));
 onClick("export-json", () => runAndClose({ type: "POPUP_EXPORT_JSON" }));
-onClick("open-vault-settings", () => runAndClose({ type: "POPUP_OPEN_VAULT" }));
 $("notes-form").addEventListener("submit", saveNotes);
 onClick("notes-cancel", () => showView("main"));
 

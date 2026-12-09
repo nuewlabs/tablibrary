@@ -780,6 +780,7 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
       q.blur();
       const hiddenAfterBlur = document.getElementById("suggest").hidden;
       q.click();
+      const noLibFilterBtn = document.getElementById("lib-filter") === null;
       const openAfterClick = !document.getElementById("suggest").hidden;
       const noFooter = document.querySelector("#suggest .suggest-footer") === null;
       const tabTips = [...document.querySelectorAll("#suggest .suggest-tab")].map((t) => t.dataset.tip);
@@ -793,24 +794,43 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
       );
       libTab.click();
       const staysOpenOnLibTab = !document.getElementById("suggest").hidden;
+      const cmdTab = [...document.querySelectorAll("#suggest .suggest-tab")].find((t) =>
+        t.textContent === "Commands"
+      );
+      cmdTab.click();
+      const cmdTitles = [...document.querySelectorAll("#suggest .cmd-title")].map((t) => t.textContent);
+      const hasNewLibraryCmd = cmdTitles.includes("New library…");
+      const hasSwitchToLibraryCmd = cmdTitles.some((t) => t.startsWith("Switch to "));
+      const hasOpenVaultCmd = cmdTitles.some((t) => t.includes("Open Local Vault"));
+      const noVaultManagerDialog = document.getElementById("vault-manager-dialog") === null;
       return {
         hiddenAfterFocus,
         hiddenAfterBlur,
+        noLibFilterBtn,
         openAfterClick,
         noFooter,
         tabTips,
         staysOpenAfterFilter,
         staysOpenOnLibTab,
+        hasNewLibraryCmd,
+        hasSwitchToLibraryCmd,
+        hasOpenVaultCmd,
+        noVaultManagerDialog,
       };
     })()`),
     {
       hiddenAfterFocus: true,
       hiddenAfterBlur: true,
+      noLibFilterBtn: true,
       openAfterClick: true,
       noFooter: true,
-      tabTips: ["Search & Filters · ⌘/", "Libraries · ⌘;", "Commands · ⌘>"],
+      tabTips: ["Libraries · ⌘;", "Search & Filters · ⌘/", "Commands · ⌘>"],
       staysOpenAfterFilter: true,
       staysOpenOnLibTab: true,
+      hasNewLibraryCmd: true,
+      hasSwitchToLibraryCmd: false,
+      hasOpenVaultCmd: false,
+      noVaultManagerDialog: true,
     },
   );
   await browser.evaluate(`document.dispatchEvent(new KeyboardEvent("keydown", {
@@ -1300,49 +1320,28 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
     document.querySelector('#ve-form button[type="submit"]').click();
   })()`);
   await browser.waitFor(
-    '!document.getElementById("vault-entry-dialog").open && document.querySelector("#logins-builtin-view .login-card-title-btn") !== null',
+    '!document.getElementById("vault-entry-dialog").open && document.querySelector("#logins-builtin-view .external-link-card") !== null',
   );
-  assert.deepEqual(
-    await browser.evaluate(
-      '[...document.querySelectorAll("#logins-builtin-view .login-card-actions button")].map((b) => b.dataset.tip)',
-    ),
-    ["Copy username", "Copy password", "Edit login"],
-  );
-  await browser.evaluate(`(() => {
-    const fetch = globalThis.fetch;
-    globalThis.openRequests = [];
-    globalThis.fetch = (url, options) => {
-      if (url === "/api/open") {
-        globalThis.openRequests.push(JSON.parse(options.body));
-        return Promise.resolve(Response.json({ opened: 1, newWindow: false }));
-      }
-      return fetch(url, options);
-    };
-    document.querySelector("#logins-builtin-view .login-card-title-btn").click();
-  })()`);
-  await browser.waitFor(
-    'document.getElementById("logins-error").textContent.includes("Choose an available browser profile")',
-  );
-  assert.deepEqual(await browser.evaluate("globalThis.openRequests"), []);
   assert.deepEqual(
     await browser.evaluate(`(() => {
-      const select = document.getElementById("logins-override-select");
-      const open = document.querySelector("#logins-builtin-view .login-card-title-btn");
-      for (const choice of ["Fixture", "System default browser"]) {
-        select.value = [...select.options].find((option) => option.textContent.includes(choice)).value;
-        select.dispatchEvent(new Event("change", { bubbles: true }));
-        open.click();
-      }
-      return globalThis.openRequests;
+      const card = document.querySelector("#logins-builtin-view .external-link-card");
+      return {
+        hasAvatar: card.querySelector(".login-avatar") !== null,
+        hasTitleButton: card.querySelector(".login-card-title-btn") !== null,
+        title: card.querySelector(".login-card-title-text")?.textContent,
+        pills: [...card.querySelectorAll(".notes-meta-pill")].map((p) => p.textContent),
+        sub: card.querySelector(".login-card-sub")?.textContent ?? null,
+        actions: [...card.querySelectorAll(".login-card-actions button")].map((b) => b.dataset.tip),
+      };
     })()`),
-    [
-      {
-        urls: [loginUrl],
-        newWindow: false,
-        target: { browserId: "chrome", profileId: "Fixture" },
-      },
-      { urls: [loginUrl], newWindow: false },
-    ],
+    {
+      hasAvatar: false,
+      hasTitleButton: false,
+      title: "synthetic.fixture",
+      pills: [],
+      sub: null,
+      actions: ["Copy username", "Copy password", "Edit login"],
+    },
   );
   // Authenticator setup shows a scannable QR code with the setup key as a fallback.
   await browser.evaluate(
@@ -1423,7 +1422,7 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
   );
   // Locking clears revealed secure text immediately.
   await browser.evaluate(`(() => {
-      document.getElementById("vm-lock-btn").click();
+      document.getElementById("vault-lock-btn").click();
     })()`);
   await browser.waitFor(
     'document.getElementById("secure-editor").value === "" && document.getElementById("secure-cover-text").textContent.includes("Unlock")',
@@ -1454,7 +1453,7 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
     '!document.getElementById("vault-unlock-dialog").open',
     10000,
   );
-  await browser.evaluate('document.getElementById("vm-lock-btn").click()');
+  await browser.evaluate('document.getElementById("vault-lock-btn").click()');
   await browser.waitFor(
     'document.getElementById("secure-cover-text").textContent.includes("Unlock")',
   );
@@ -1499,6 +1498,215 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
   await browser.evaluate('document.querySelector(".row-page-btn").click()');
   await browser.waitFor(
     '!document.getElementById("notes-backdrop").hidden && document.getElementById("page-tab-logins").getAttribute("aria-selected") === "true"',
+  );
+
+  // Pin categories, customize pin order, verify All-libraries ascending-library + pin-order sorting,
+  // and verify no special "Pinned" category is forced.
+  await browser.evaluate('document.getElementById("notes-close-btn").click()');
+  await browser.waitFor('document.getElementById("notes-backdrop").hidden');
+  const pinSeed = await fetch(libraryUrl).then((res) => res.json());
+  pinSeed.data.workspaces = [
+    { id: "beta", name: "Beta", archived: false },
+    { id: "alpha", name: "Alpha", archived: false },
+  ];
+  pinSeed.data.tabs = [
+    {
+      libraryId: "t-b1",
+      workspaceId: "beta",
+      groupId: -1,
+      title: "Beta Ops",
+      url: "https://beta.example/ops",
+      category: "Ops",
+      tags: [],
+    },
+    {
+      libraryId: "t-b2",
+      workspaceId: "beta",
+      groupId: -1,
+      title: "Beta Archive",
+      url: "https://beta.example/archive",
+      category: "Archive",
+      tags: [],
+    },
+    {
+      libraryId: "t-a1",
+      workspaceId: "alpha",
+      groupId: -1,
+      title: "Alpha Zeta",
+      url: "https://alpha.example/zeta",
+      category: "Zeta",
+      tags: [],
+    },
+    {
+      libraryId: "t-a2",
+      workspaceId: "alpha",
+      groupId: -1,
+      title: "Alpha Daily",
+      url: "https://alpha.example/daily",
+      category: "Daily",
+      tags: [],
+    },
+    {
+      libraryId: "t-a3",
+      workspaceId: "alpha",
+      groupId: -1,
+      title: "Alpha Docs",
+      url: "https://alpha.example/docs",
+      category: "Docs",
+      tags: [],
+    },
+  ];
+  const pinSeedRes = await fetch(libraryUrl, {
+    method: "PUT",
+    headers: {
+      "X-Library-Token": pinSeed.token,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      data: pinSeed.data,
+      version: pinSeed.version,
+      skipSnapshot: true,
+    }),
+  });
+  assert.equal(pinSeedRes.status, 200, await pinSeedRes.text());
+
+  // Visit Alpha and pin "Zeta", then "Daily" via category menus.
+  await browser.goto(`${appServer.baseUrl}/ws/alpha`);
+  await browser.waitFor(
+    'document.querySelectorAll("#results .card").length === 3',
+  );
+  for (const catName of ["Zeta", "Daily"]) {
+    await browser.evaluate(`(() => {
+      const card = [...document.querySelectorAll("#results .card")].find((c) =>
+        c.querySelector("h2")?.textContent === ${JSON.stringify(catName)}
+      );
+      card.querySelector(".card-menu-btn").click();
+    })()`);
+    await browser.waitFor('!document.getElementById("ctx-menu").hidden');
+    await browser.evaluate(
+      'document.querySelector("#ctx-menu [data-act=\\"pin\\"]").click()',
+    );
+    await browser.waitFor(
+      `[...document.querySelectorAll("#results .card.is-pinned h2")].some((h) => h.textContent === ${
+        JSON.stringify(catName)
+      })`,
+    );
+  }
+  // Open Order categories, move "Daily" above "Zeta" inside the Pinned group, and save.
+  await browser.evaluate(`(() => {
+    const card = document.querySelector("#results .card.is-pinned");
+    card.querySelector(".card-menu-btn").click();
+  })()`);
+  await browser.waitFor('!document.getElementById("ctx-menu").hidden');
+  await browser.evaluate(
+    'document.querySelector("#ctx-menu [data-act=\\"order\\"]").click()',
+  );
+  await browser.waitFor(
+    'document.getElementById("reorder-categories-dialog").open',
+  );
+  assert.deepEqual(
+    await browser.evaluate(
+      '[...document.querySelectorAll("#reorder-cats-list .reorder-cat-row.is-pinned .reorder-cat-name")].map((n) => n.textContent)',
+    ),
+    ["Zeta", "Daily"],
+  );
+  await browser.evaluate(`(() => {
+    const dailyRow = [...document.querySelectorAll("#reorder-cats-list .reorder-cat-row")].find((r) =>
+      r.querySelector(".reorder-cat-name")?.textContent === "Daily"
+    );
+    dailyRow.querySelector('button[aria-label="Move Daily up"]').click();
+    document.getElementById("reorder-cats-save").click();
+  })()`);
+  await browser.waitFor(
+    '!document.getElementById("reorder-categories-dialog").open',
+  );
+
+  // Visit Beta and pin "Ops".
+  await browser.goto(`${appServer.baseUrl}/ws/beta`);
+  await browser.waitFor(
+    'document.querySelectorAll("#results .card").length === 2',
+  );
+  await browser.evaluate(`(() => {
+    const card = [...document.querySelectorAll("#results .card")].find((c) =>
+      c.querySelector("h2")?.textContent === "Ops"
+    );
+    card.querySelector(".card-menu-btn").click();
+  })()`);
+  await browser.waitFor('!document.getElementById("ctx-menu").hidden');
+  await browser.evaluate(
+    'document.querySelector("#ctx-menu [data-act=\\"pin\\"]").click()',
+  );
+  await browser.waitFor(
+    'document.querySelectorAll("#results .card.is-pinned").length === 1',
+  );
+
+  // In All Libraries, pinned categories lead in ascending library-name order (Alpha then Beta),
+  // then each library's custom pin order (Daily, Zeta, Ops), followed by unpinned categories.
+  await browser.goto(`${appServer.baseUrl}/ws/all`);
+  await browser.waitFor(
+    'document.querySelectorAll("#results .card").length === 5',
+  );
+  assert.deepEqual(
+    await browser.evaluate(`(() => {
+      const cols = [...document.querySelectorAll("#results .masonry-col")];
+      const orderedCards = cols.length
+        ? (() => {
+          const out = [];
+          const maxLen = Math.max(...cols.map((c) => c.children.length));
+          for (let row = 0; row < maxLen; row++) {
+            for (const col of cols) {
+              if (col.children[row]) out.push(col.children[row]);
+            }
+          }
+          return out;
+        })()
+        : [...document.querySelectorAll("#results > .card")];
+      return orderedCards.map((c) => ({
+        name: c.querySelector("h2")?.textContent,
+        pinned: c.classList.contains("is-pinned"),
+        hasBadge: c.querySelector(".cat-pin-badge") !== null,
+      }));
+    })()`),
+    [
+      { name: "Daily", pinned: true, hasBadge: true },
+      { name: "Zeta", pinned: true, hasBadge: true },
+      { name: "Ops", pinned: true, hasBadge: true },
+      { name: "Docs", pinned: false, hasBadge: false },
+      { name: "Archive", pinned: false, hasBadge: false },
+    ],
+  );
+  // Category picker does not force a special "Pinned" category.
+  await browser.evaluate('document.getElementById("q").click()');
+  await browser.waitFor('!document.getElementById("suggest").hidden');
+  await browser.evaluate(`(() => {
+    const cmdTab = [...document.querySelectorAll("#suggest .suggest-tab")].find((t) =>
+      t.textContent === "Commands"
+    );
+    cmdTab.click();
+    const addCmd = [...document.querySelectorAll("#suggest .cmd-item")].find((b) =>
+      b.textContent.includes("Add page")
+    );
+    addCmd.click();
+  })()`);
+  await browser.waitFor('document.getElementById("editor").open');
+  await browser.evaluate('document.getElementById("page-category").focus()');
+  assert.equal(
+    await browser.evaluate(
+      '[...document.querySelectorAll("#page-category-listbox [role=\\"option\\"]")].some((o) => o.textContent.trim().startsWith("Pinned"))',
+    ),
+    false,
+  );
+  await browser.evaluate('document.getElementById("editor").close()');
+  const persistedPinState = await fetch(libraryUrl).then((res) => res.json());
+  assert.deepEqual(
+    persistedPinState.data.workspaces.find((w) => w.id === "alpha")
+      .pinnedCategories,
+    ["Daily", "Zeta"],
+  );
+  assert.deepEqual(
+    persistedPinState.data.workspaces.find((w) => w.id === "beta")
+      .pinnedCategories,
+    ["Ops"],
   );
 });
 
@@ -1665,6 +1873,27 @@ Deno.test("E2E (Chrome for Testing): staged extension saves a page, unlocks the 
   );
   await fillPopup.waitFor(
     '[...document.querySelectorAll("#logins-list button")].some((b) => b.textContent === "Fill")',
+  );
+  assert.deepEqual(
+    await fillPopup.evaluate(`(() => {
+      const row = document.querySelector("#logins-list .row");
+      return {
+        hasAvatar: row.querySelector(".av") !== null,
+        title: row.querySelector(".row-title")?.textContent,
+        pills: [...row.querySelectorAll(".pill")].map((p) => p.textContent),
+        sub: row.querySelector(".row-sub")?.textContent ?? null,
+        iconLabels: [...row.querySelectorAll(".row-acts .icon-btn")].map((b) => b.getAttribute("aria-label")),
+        iconNames: [...row.querySelectorAll(".row-acts .icon-btn svg")].map((s) => s.dataset.name),
+      };
+    })()`),
+    {
+      hasAvatar: false,
+      title: "extension@example.test",
+      pills: [],
+      sub: null,
+      iconLabels: ["Copy username", "Copy password", "Edit login"],
+      iconNames: ["copy", "key", "edit"],
+    },
   );
   await fillPopup.evaluate(
     '[...document.querySelectorAll("#logins-list button")].find((b) => b.textContent === "Fill").click()',
