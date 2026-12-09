@@ -403,8 +403,10 @@ export function buildOrganizationPrompt({
       );
     }
     lines.push(
-      '- Group equivalent tools by functional type rather than creating separate vendor categories (e.g., Gmail, Outlook, Fastmail -> "Email"; Zoom, Meet, Teams -> "Meetings"; Calendar apps -> "Calendar"; Slack, Discord -> "Messaging").',
-      "- When multiple pages share a specialized platform or work domain (e.g., Jira, Confluence, GitHub, Linear), group them together in a coherent platform or workflow category instead of scattering them.",
+      "- Group related pages by their shared initiative, project, or objective, even across different domains and tools. Infer relationships from titles, URL paths, original tab groups, categories, and tags; do not invent initiative names or relationships without supporting evidence.",
+      '- Give pages for the same identifiable initiative the same category (e.g., a Jira ticket, GitHub repository, Confluence plan, and dashboard for "Customer Migration" belong together under "Customer Migration"). Initiative grouping takes priority over tool-type and same-domain grouping; do not merge unrelated initiatives merely because they use the same platform.',
+      '- When no shared initiative is evident, group equivalent tools by functional type rather than creating separate vendor categories (e.g., Gmail, Outlook, Fastmail -> "Email"; Zoom, Meet, Teams -> "Meetings"; Calendar apps -> "Calendar"; Slack, Discord -> "Messaging").',
+      "- When no distinct initiatives are evident, keep related pages on specialized platforms (e.g., Jira, Confluence, GitHub, Linear) together in a coherent platform or workflow category.",
       opts.groupWebSearches
         ? '- Search-engine exception: group kept web search tabs (Google, Bing, DuckDuckGo, Perplexity) under "Saved Searches" instead of a vendor name like "Google".'
         : '- Search-engine exception: NEVER create a "Google", "Bing", "DuckDuckGo", or generic search category solely because pages share a search domain; categorize kept search tabs by the topic of their query.',
@@ -416,7 +418,7 @@ export function buildOrganizationPrompt({
         .map((c) => `${c.host} (${c.count})`)
         .join(", ");
       lines.push(
-        `- Detected single-domain clusters in this batch: ${clusterText}. Keep each cluster coherently grouped rather than fragmented.`,
+        `- Detected single-domain clusters in this batch: ${clusterText}. Keep related pages coherent, but split a cluster when titles or paths identify different initiatives.`,
       );
     }
     if (opts.preferExistingCategories) {
@@ -479,7 +481,7 @@ export function buildOrganizationPrompt({
   }
   if (opts.flagJunkTabs) {
     lines.push(
-      '- Flag obvious broken or ephemeral junk pages (SSO/login prompts, OAuth callback redirects, 404/Access Denied error pages, blank/new-tab placeholders) in "removals" with `"duplicateOf": null` and a clear `"reason"`. If a page is merely outdated or read-later rather than broken, keep it and tag it `"stale"` instead of removing.',
+      '- Flag obvious broken or ephemeral junk pages (SSO/login prompts, OAuth callback redirects, 404/Access Denied error pages, blank/new-tab placeholders) in "removals" with a clear `"reason"` and no "duplicateOf" field (never use null). If a page is merely outdated or read-later rather than broken, keep it and tag it `"stale"` instead of removing.',
     );
   }
   if (!opts.detectSemanticDuplicates && !opts.flagJunkTabs) {
@@ -487,9 +489,8 @@ export function buildOrganizationPrompt({
   }
 
   lines.push(
-    '- Only reference integer page "id" values from the provided pages array. Do not invent IDs or omit pages you want to keep.',
     '- Omit pages from "updates" if neither their category nor tags need changing.',
-    '- Do NOT include any fields other than the JSON schema below. Output ONLY a single valid JSON object (no surrounding prose or markdown).',
+    '- Pages omitted from both "updates" and "removals" stay unchanged. Related pages are not necessarily duplicates; keep distinct resources for the same initiative.',
   );
 
   if (opts.customNote) {
@@ -499,31 +500,12 @@ export function buildOrganizationPrompt({
   lines.push(
     "",
     "Required JSON output schema:",
-    JSON.stringify(
-      {
-        schemaVersion: 1,
-        summary: "Organized 12 triage pages into 4 categories and flagged 1 duplicate.",
-        updates: [
-          {
-            id: 0,
-            category: "Engineering",
-            tags: ["rust", "reference"],
-          },
-        ],
-        removals: [
-          {
-            id: 5,
-            duplicateOf: 0,
-            reason: "Same guide on mirror domain",
-          },
-        ],
-      },
-      null,
-      2,
-    ),
+    ...planOutputInstructions(),
     "",
     `Pages (${sanitizedPages.length}):`,
     JSON.stringify(sanitizedPages),
+    "",
+    'Return ONLY the JSON plan object, not the input pages array or a category/group mapping. Before replying, verify schemaVersion is 1, both updates and removals are arrays, and every referenced ID belongs to the pages above.',
   );
 
   const prompt = lines.join("\n");
@@ -612,12 +594,9 @@ export function extractJsonFromReply(rawText) {
   };
 }
 
-export function buildFixPrompt(errorMessage) {
+function planOutputInstructions() {
   return [
-    "Your previous reply could not be parsed/validated by TabLibrary.",
-    `Error: ${errorMessage}`,
-    "",
-    "Please reply ONLY with a single valid JSON object matching this exact schema (no markdown explanation needed):",
+    "Reply ONLY with a single valid JSON object matching this exact structure. Do not include markdown, code fences, explanations, or extra fields.",
     JSON.stringify(
       {
         schemaVersion: 1,
@@ -629,7 +608,19 @@ export function buildFixPrompt(errorMessage) {
       2,
     ),
     "",
-    "Ensure all id and duplicateOf fields are valid integers from the original pages array, no removal points to itself or another removed page, categories are non-empty (<= 160 chars), and tags is an array of concise strings.",
+    'The entries above illustrate the structure only; do not copy the example IDs or invent changes. Always include "schemaVersion": 1, a short "summary" string, and both "updates" and "removals" arrays. Use [] for either array when there are no changes of that type.',
+    'Every "id" and "duplicateOf" must be a valid integer ID from the original pages array, never null, a URL, title, libraryId, or numeric string. Omit "duplicateOf" only for junk removals that are not duplicates of another page.',
+    'No removal may point to itself or another removed page. Include each ID at most once per array, and do not list a removed page in "updates".',
+    'Each update must include a non-empty "category" string of at most 160 characters and a "tags" array of concise strings (each at most 128 characters, at most 64 tags). Each removal must include a brief "reason" string.',
+  ];
+}
+
+export function buildFixPrompt(errorMessage) {
+  return [
+    "Your previous reply could not be parsed/validated by TabLibrary.",
+    `Error: ${errorMessage}`,
+    "",
+    ...planOutputInstructions(),
   ].join("\n");
 }
 

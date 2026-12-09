@@ -25,7 +25,7 @@ Use this if you want to paste a prompt into ChatGPT, Claude, Gemini, Copilot, or
 ### Step 1 — Configure
 - **Exact Duplicates Shortcut (No AI needed):** TabLibrary automatically scans for identical URLs and tracking-link variants (`http:` vs `https:`, trailing `/`, `utm_*`, `fbclid`, `gclid`). If any are found, you'll see a banner with **Review exact duplicates now →** so you can clean them up immediately without opening an AI.
 - **Choose a Goal:**
-  - **Full Workspace Cleanup:** Organizes every page in the workspace, adds clean tags, and spots near-duplicates.
+  - **Full Workspace Cleanup:** Groups related pages by initiative or project across tools and sites, adds clean tags, and spots near-duplicates. When no initiative is evident, it uses topic or tool-type categories.
   - **Quick Triage:** Focuses *only* on pages sitting in **Needs Review** or **Inbox**, leaving your already-organized categories alone.
   - **Deduplicate & Tag Only:** Keeps every existing category untouched; only adds concise tags and flags duplicates.
   - **Re-group by Project / Topic:** Designs a fresh category structure across the whole workspace when old categories have gotten messy.
@@ -45,6 +45,7 @@ Click **Continue to AI prompt →** when ready.
 ### Step 2 — Run in Your AI
 1. Click **Copy AI Prompt** *(or **Download .txt** if you prefer a file)*.
 2. Paste it into ChatGPT, Claude, Gemini, Copilot, or your local LLM and send.
+   - The prompt requests a single JSON plan with `schemaVersion: 1`, `summary`, `updates`, and `removals`. Empty change lists must be `[]`; the reply must not be a rewritten pages array or a category-to-URLs mapping.
 3. Copy the AI's reply and click **Paste from clipboard** *(or paste directly into the text box)*.
    - TabLibrary automatically strips markdown fences (like ```` ```json ````) and extra chat text around the JSON.
    - **If the AI made a formatting mistake:** An error box appears with a **Copy fix prompt** button. Click it, paste it back to your AI, and paste the corrected JSON reply.

@@ -6,6 +6,7 @@ import {
   applyOrganizationPlan,
   BATCH_THRESHOLD,
   buildBatches,
+  buildFixPrompt,
   buildOrganizationPrompt,
   canonicalUrlKey,
   DEFAULT_BATCH_SIZE,
@@ -194,6 +195,53 @@ Deno.test("extractJsonFromReply handles raw JSON, markdown fences, prose wrapper
   assert.equal(fromProse.value.summary, "a {b}");
 
   assert.equal(extractJsonFromReply("No JSON here at all").ok, false);
+});
+
+Deno.test("initial and repair prompts share the complete JSON output contract", () => {
+  const { prompt } = buildOrganizationPrompt({
+    workspaceName: "Work",
+    tabs: sampleTabs(),
+  });
+  const fixPrompt = buildFixPrompt("Invalid plan");
+  const contract = fixPrompt.split("Error: Invalid plan\n\n")[1];
+  assert.ok(contract);
+  assert.ok(prompt.includes(contract));
+  assert.ok(contract.includes('Always include "schemaVersion": 1'));
+  assert.ok(contract.includes('both "updates" and "removals" arrays'));
+  assert.ok(contract.includes("Use []"));
+  assert.ok(contract.includes("integer ID from the original pages array"));
+  assert.ok(contract.includes("never null"));
+  assert.ok(!prompt.includes('"duplicateOf": null'));
+  assert.ok(contract.includes("itself or another removed page"));
+  assert.ok(contract.includes("at most 160 characters"));
+  assert.ok(contract.includes('"tags" array of concise strings'));
+  assert.ok(
+    prompt.lastIndexOf("Return ONLY the JSON plan object") >
+      prompt.indexOf("Pages (4):"),
+  );
+});
+
+Deno.test("initiative grouping takes precedence over domains without changing locked categories", () => {
+  for (const presetId of ["cleanup", "triage", "regroup"]) {
+    const { prompt } = buildOrganizationPrompt({
+      workspaceName: "Work",
+      tabs: sampleTabs(),
+      presetId,
+    });
+    assert.ok(prompt.includes("shared initiative, project, or objective"));
+    assert.ok(prompt.includes("even across different domains and tools"));
+    assert.ok(prompt.includes("Initiative grouping takes priority"));
+    assert.ok(prompt.includes("do not invent initiative names"));
+    assert.ok(prompt.includes("NEVER change a"));
+    assert.ok(prompt.includes("Related pages are not necessarily duplicates"));
+  }
+  const { prompt } = buildOrganizationPrompt({
+    workspaceName: "Work",
+    tabs: sampleTabs(),
+    presetId: "dedupe-tag",
+  });
+  assert.ok(prompt.includes("existing category UNCHANGED"));
+  assert.ok(!prompt.includes("Give pages for the same identifiable initiative"));
 });
 
 Deno.test("parseAndValidatePlan validates bounds, prevents chained removals, enforces dedupe-tag, and builds fixPrompt on failure", () => {
