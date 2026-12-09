@@ -292,6 +292,32 @@ Deno.test("opens validated HTTP(S) tab sets in a grouped window and enforces lim
     { id: 200, props: { title: "Research" } },
   ]);
 
+  resetState();
+  const backgroundTab = await sendExternal(
+    {
+      type: "TAB_LIBRARY_OPEN_SET",
+      urls: ["https://example.test/background"],
+      newWindow: false,
+      group: false,
+      active: false,
+    },
+    { url: "http://localhost:8765/" },
+  );
+  assert.equal(backgroundTab.ok, true);
+  assert.equal(state.createdTabs.length, 1);
+  assert.equal(state.createdTabs[0].active, false);
+
+  const invalidActive = await sendExternal(
+    {
+      type: "TAB_LIBRARY_OPEN_SET",
+      urls: ["https://example.test/invalid"],
+      active: "false",
+    },
+    { url: "http://localhost:8765/" },
+  );
+  assert.equal(invalidActive.ok, false);
+  assert.match(invalidActive.error, /active must be a boolean/);
+
   // If chrome.tabs.group rejects after opening tabs, return ok: true with grouped: false
   resetState();
   state.groupError = new Error("Tab groups not supported");
@@ -385,8 +411,34 @@ Deno.test("popup actions and keyboard commands focus TabLibrary, import, save ac
   const addUrl = new URL(state.updatedTabs[1].props.url);
   assert.equal(addUrl.pathname, "/ws/company");
   assert.equal(addUrl.searchParams.get("add"), "1");
-  assert.equal(addUrl.searchParams.get("url"), "https://docs.example.test/guide");
+  assert.equal(
+    addUrl.searchParams.get("url"),
+    "https://docs.example.test/guide",
+  );
   assert.equal(addUrl.searchParams.get("title"), "Active Docs");
+
+  // A saved page opens in its own workspace
+  await sendInternal({ type: "POPUP_SAVE_CURRENT", workspace: "research" });
+  const savedUrl = new URL(state.updatedTabs[2].props.url);
+  assert.equal(savedUrl.pathname, "/ws/research");
+  assert.equal(savedUrl.searchParams.get("add"), "1");
+  assert.equal(savedUrl.searchParams.has("pane"), false);
+
+  // Editing notes asks TabLibrary for the page pane's Notes tab
+  await sendInternal({
+    type: "POPUP_SAVE_CURRENT",
+    workspace: "research",
+    pane: "notes",
+  });
+  assert.equal(
+    new URL(state.updatedTabs[3].props.url).searchParams.get("pane"),
+    "notes",
+  );
+  await sendInternal({ type: "POPUP_SAVE_CURRENT", pane: "<script>" });
+  assert.equal(
+    new URL(state.updatedTabs[4].props.url).searchParams.has("pane"),
+    false,
+  );
 
   // Open library command when no existing tab opens a fresh tab
   state.tabs = [];
@@ -494,8 +546,14 @@ Deno.test("live snapshots carry one cached site icon per host and skip the gener
     { id: 6, url: "https://weird.test/" },
   ];
   state.favicons = {
-    "https://www.github.com/acme/a/pull/1": { type: "image/png", bytes: [1, 2, 3] },
-    "https://docs.google.com/document/d/1": { type: "image/x-icon", bytes: [4, 5] },
+    "https://www.github.com/acme/a/pull/1": {
+      type: "image/png",
+      bytes: [1, 2, 3],
+    },
+    "https://docs.google.com/document/d/1": {
+      type: "image/x-icon",
+      bytes: [4, 5],
+    },
     "https://weird.test/": { type: "text/html", bytes: [60, 98] },
   };
 
@@ -576,6 +634,77 @@ Deno.test("lists open http(s) tab URLs for the dashboard's open-now dots", async
   } finally {
     console.warn = warn;
   }
+});
+
+Deno.test("switches to an already open tab instead of opening another", async () => {
+  resetState();
+  state.tabs = [
+    { id: 1, windowId: 3, url: "https://login.acme.com/sign-in" },
+    { id: 2, windowId: 4, url: "https://login.acme.com/sign-in?step=2" },
+  ];
+  const from = { url: "http://localhost:8765/ws/work" };
+  const res = await sendExternal(
+    {
+      type: "TAB_LIBRARY_FOCUS_URL",
+      url: "https://login.acme.com/sign-in?step=2",
+    },
+    from,
+  );
+  assert.deepEqual(res, { ok: true, focused: true });
+  assert.deepEqual(state.updatedTabs, [{ id: 2, props: { active: true } }]);
+  assert.deepEqual(state.windowUpdates, [{ id: 4, props: { focused: true } }]);
+  assert.equal(state.createdTabs.length, 0);
+
+  const missing = await sendExternal(
+    { type: "TAB_LIBRARY_FOCUS_URL", url: "https://login.acme.com/other" },
+    from,
+  );
+  assert.deepEqual(missing, { ok: true, focused: false });
+
+  // Same path with stripped query/fragment focuses the redirected sign-in tab.
+  state.tabs = [
+    { id: 2, windowId: 4, url: "https://login.acme.com/sign-in?step=2" },
+  ];
+  state.updatedTabs = [];
+  state.windowUpdates = [];
+  const samePath = await sendExternal(
+    { type: "TAB_LIBRARY_FOCUS_URL", url: "https://login.acme.com/sign-in" },
+    from,
+  );
+  assert.deepEqual(samePath, { ok: true, focused: true });
+  assert.deepEqual(state.updatedTabs, [{ id: 2, props: { active: true } }]);
+
+  // matchOrigin focuses a redirected tab on the same origin (e.g. login -> dashboard).
+  state.updatedTabs = [];
+  const sameOrigin = await sendExternal(
+    {
+      type: "TAB_LIBRARY_FOCUS_URL",
+      url: "https://login.acme.com/other",
+      matchOrigin: true,
+    },
+    from,
+  );
+  assert.deepEqual(sameOrigin, { ok: true, focused: true });
+  assert.deepEqual(state.updatedTabs, [{ id: 2, props: { active: true } }]);
+
+  // fallbackUrls focuses the linked page tab when login URL redirected there.
+  state.updatedTabs = [];
+  const fallback = await sendExternal(
+    {
+      type: "TAB_LIBRARY_FOCUS_URL",
+      url: "https://sso.other.example/login",
+      fallbackUrls: ["https://login.acme.com/sign-in"],
+    },
+    from,
+  );
+  assert.deepEqual(fallback, { ok: true, focused: true });
+  assert.deepEqual(state.updatedTabs, [{ id: 2, props: { active: true } }]);
+
+  const invalid = await sendExternal(
+    { type: "TAB_LIBRARY_FOCUS_URL", url: "chrome://settings/" },
+    from,
+  );
+  assert.equal(invalid.ok, false);
 });
 
 for (const stage of ["tabError", "downloadError"]) {

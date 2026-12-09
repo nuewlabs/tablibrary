@@ -52,7 +52,10 @@ function normalizeIsFlag(raw) {
     return "dupe";
   }
   if (value === "stale") return "stale";
+  if (value === "open") return "open";
   if (value === "note" || value === "notes") return "note";
+  if (value === "login" || value === "logins") return "login";
+  if (value === "secure" || value === "secret") return "secure";
   return null;
 }
 
@@ -202,8 +205,7 @@ export function parseStructuredQuery(raw = "") {
       if (OPERATOR_KEYS.has(key)) {
         const afterColon = colonIdx + 1;
         const pos = skipHorizontalSpace(input, afterColon);
-        const isProseFallback =
-          key === "is" &&
+        const isProseFallback = key === "is" &&
           pos > afterColon &&
           pos < input.length &&
           normalizeIsFlag(readCommaValue(input, pos).text.trim()) === null;
@@ -245,7 +247,9 @@ function findOperatorColon(input, start) {
 }
 
 function applyOperator(parsed, key, negated, values) {
-  if (key === "lib" || key === "library" || key === "ws" || key === "workspace") {
+  if (
+    key === "lib" || key === "library" || key === "ws" || key === "workspace"
+  ) {
     if (negated) parsed.negLibraries.push(values);
     else parsed.libraries.push(values);
     parsed.hasStructured = true;
@@ -327,16 +331,34 @@ function categoryMatches(tabCategoryLower, needle) {
   return tokens.includes(needle);
 }
 
-function stateMatches(tab, flag, dupes) {
+function stateMatches(
+  tab,
+  flag,
+  dupes,
+  loginPageIds,
+  securePageIds,
+  openPageIds,
+) {
   if (flag === "pinned") return isPinnedTab(tab);
-  if (flag === "review") return (tab.category || REVIEW_CATEGORY) === REVIEW_CATEGORY;
+  if (flag === "review") {
+    return (tab.category || REVIEW_CATEGORY) === REVIEW_CATEGORY;
+  }
   if (flag === "dupe") return (dupes?.get(tab.url) || 0) > 1;
   if (flag === "stale") {
     return (tab.tags || []).some((t) => String(t).toLowerCase() === "stale");
   }
+  if (flag === "open") {
+    return Boolean(openPageIds?.has?.(tab.libraryId));
+  }
   if (flag === "note") {
     return typeof tab.notesMarkdown === "string" &&
       tab.notesMarkdown.trim().length > 0;
+  }
+  if (flag === "login") {
+    return Boolean(loginPageIds?.has?.(tab.libraryId));
+  }
+  if (flag === "secure") {
+    return Boolean(securePageIds?.has?.(tab.libraryId));
   }
   return false;
 }
@@ -352,10 +374,18 @@ function libraryMatches(tab, needle, workspaceNames) {
 }
 
 export function matchesStructuredFilters(tab, parsed, context = {}) {
-  const { knownTags = null, dupes = null, workspaceNames = null } = context;
+  const {
+    knownTags = null,
+    dupes = null,
+    workspaceNames = null,
+    loginPageIds = null,
+    securePageIds = null,
+    openPageIds = null,
+  } = context;
   const tabTagsLower = (tab.tags || []).map((t) => String(t).toLowerCase());
   const tabHost = hostNameOf(tab.url || "");
-  const tabCatLower = String(tab.category || REVIEW_CATEGORY).trim().toLowerCase() ||
+  const tabCatLower =
+    String(tab.category || REVIEW_CATEGORY).trim().toLowerCase() ||
     REVIEW_CATEGORY.toLowerCase();
 
   for (const group of parsed.libraries || []) {
@@ -369,7 +399,9 @@ export function matchesStructuredFilters(tab, parsed, context = {}) {
     }
   }
   for (const group of parsed.tags) {
-    if (!group.some((pattern) => tagMatches(tabTagsLower, pattern, knownTags))) {
+    if (
+      !group.some((pattern) => tagMatches(tabTagsLower, pattern, knownTags))
+    ) {
       return false;
     }
   }
@@ -395,10 +427,36 @@ export function matchesStructuredFilters(tab, parsed, context = {}) {
     }
   }
   for (const group of parsed.states) {
-    if (!group.some((flag) => stateMatches(tab, flag, dupes))) return false;
+    if (
+      !group.some((flag) =>
+        stateMatches(
+          tab,
+          flag,
+          dupes,
+          loginPageIds,
+          securePageIds,
+          openPageIds,
+        )
+      )
+    ) {
+      return false;
+    }
   }
   for (const group of parsed.negStates) {
-    if (group.some((flag) => stateMatches(tab, flag, dupes))) return false;
+    if (
+      group.some((flag) =>
+        stateMatches(
+          tab,
+          flag,
+          dupes,
+          loginPageIds,
+          securePageIds,
+          openPageIds,
+        )
+      )
+    ) {
+      return false;
+    }
   }
   const tabNoteLower = typeof tab.notesMarkdown === "string"
     ? tab.notesMarkdown.toLowerCase()
@@ -424,6 +482,29 @@ export function matchesStructuredFilters(tab, parsed, context = {}) {
 
 function escapeRegExp(text) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+// One-line excerpt of a plaintext note around the first `note:` match, for result rows.
+export function noteMatchSnippet(markdown, needles, radius = 60) {
+  if (typeof markdown !== "string" || !markdown) return "";
+  const flat = markdown.replace(/\s+/g, " ").trim();
+  const lower = flat.toLowerCase();
+  let at = -1;
+  let len = 0;
+  for (const needle of needles || []) {
+    if (!needle) continue;
+    const idx = lower.indexOf(needle.toLowerCase());
+    if (idx !== -1 && (at === -1 || idx < at)) {
+      at = idx;
+      len = needle.length;
+    }
+  }
+  if (at === -1) return "";
+  const start = Math.max(0, at - radius);
+  const end = Math.min(flat.length, at + len + radius);
+  return `${start > 0 ? "…" : ""}${flat.slice(start, end)}${
+    end < flat.length ? "…" : ""
+  }`;
 }
 
 export function scoreWords(tab, words) {
@@ -471,7 +552,9 @@ export function filterAndRankTabs(tabs, rawQuery, context = {}) {
 }
 
 function normalizeOperatorKind(key) {
-  if (key === "lib" || key === "library" || key === "ws" || key === "workspace") {
+  if (
+    key === "lib" || key === "library" || key === "ws" || key === "workspace"
+  ) {
     return "lib";
   }
   if (key === "t" || key === "tag" || key === "tags") return "tag";
@@ -490,7 +573,9 @@ function scanCommaContext(input, pos, kind, negated, stripLeadingHashes) {
       const { text, next, closedQuote } = scanCommaValue(input, pos);
       itemCount++;
       if (next === input.length && !closedQuote) {
-        if (stripLeadingHashes && itemCount === 1 && /^\d+$/.test(text.trim())) {
+        if (
+          stripLeadingHashes && itemCount === 1 && /^\d+$/.test(text.trim())
+        ) {
           return { done: true, result: null, next };
         }
         const leadingHashes = stripLeadingHashes
@@ -610,8 +695,7 @@ export function getOperatorContext(raw = "") {
       if (kind) {
         const afterColon = colonIdx + 1;
         const pos = skipHorizontalSpace(input, afterColon);
-        const isProseFallback =
-          kind === "is" &&
+        const isProseFallback = kind === "is" &&
           pos > afterColon &&
           pos < input.length &&
           normalizeIsFlag(readCommaValue(input, pos).text.trim()) === null;
@@ -676,7 +760,9 @@ export function extractQueryChips(raw = "") {
           kind: "tag",
           negated,
           raw: input.slice(tokenBegin, i),
-          label: `${negated ? "-" : ""}${cleaned.map((v) => `#${v}`).join(", ")}`,
+          label: `${negated ? "-" : ""}${
+            cleaned.map((v) => `#${v}`).join(", ")
+          }`,
           dot: null,
           start: tokenBegin,
           end: i,
@@ -692,8 +778,7 @@ export function extractQueryChips(raw = "") {
       if (kind) {
         const afterColon = colonIdx + 1;
         const pos = skipHorizontalSpace(input, afterColon);
-        const isProseFallback =
-          kind === "is" &&
+        const isProseFallback = kind === "is" &&
           pos > afterColon &&
           pos < input.length &&
           normalizeIsFlag(readCommaValue(input, pos).text.trim()) === null;

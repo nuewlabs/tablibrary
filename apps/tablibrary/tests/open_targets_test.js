@@ -192,7 +192,10 @@ Deno.test("isOpenTargetAvailable checks profiles and workspaces only after brows
   assert.equal(isOpenTargetAvailable(missingProfile, BROWSERS, true), false);
   assert.equal(isOpenTargetAvailable(missingWorkspace, BROWSERS, true), false);
   assert.equal(isOpenTargetAvailable(validWorkspace, BROWSERS, true), true);
-  assert.equal(isOpenTargetAvailable({ browserId: "safari" }, BROWSERS, true), true);
+  assert.equal(
+    isOpenTargetAvailable({ browserId: "safari" }, BROWSERS, true),
+    true,
+  );
 
   assert.equal(
     formatOpenTarget(validWorkspace, BROWSERS),

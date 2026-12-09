@@ -132,8 +132,11 @@ pub fn migrate_db(from: &Path, to: &Path, force: bool) -> Result<(), LibraryErro
     {
         let backups_dir = parent.join("backups");
         let existing = Library::open(to, None, Some(&backups_dir))?;
-        let backup_path =
-            existing.create_rotated_backup(&backups_dir, crate::paths::DEFAULT_BACKUP_RETENTION)?;
+        let backup_path = existing.create_rotated_backup(
+            &backups_dir,
+            crate::paths::DEFAULT_BACKUP_RETENTION,
+            None,
+        )?;
         println!(
             "Backed up existing destination DB to {}",
             backup_path.display()

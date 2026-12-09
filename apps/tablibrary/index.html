@@ -24,7 +24,8 @@
         <div id="search-box" class="search">
           <button id="lib-filter" class="lib-filter" type="button"
             aria-haspopup="listbox" aria-expanded="false"
-            aria-label="Filter by library">
+            aria-label="Filter by library"
+            data-tip="Libraries">
             <span class="lib-label">Library</span>
             <svg class="lib-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="m3 4.5 3 3 3-3" /></svg>
           </button>
@@ -47,10 +48,14 @@
         <div id="suggest" class="suggest" aria-label="Quick filters"
           hidden></div>
       </div>
+      <div class="top-right">
+        <button id="vault-lock-btn" type="button" class="vault-lock-btn" hidden
+          aria-label="Vault unlock" data-tip="Vault unlock"></button>
+      </div>
     </header>
     <main id="main">
       <div id="error-banner" class="banner" role="alert"
-        hidden><span id="error-message"></span><button id="reload-library" type="button">Reload</button><button id="dismiss-error" type="button" aria-label="Dismiss">×</button></div>
+        hidden><span id="error-message"></span><button id="reload-library" type="button">Reload</button><button id="dismiss-error" type="button" aria-label="Dismiss" data-tip="Dismiss">×</button></div>
       <div id="staged-plan-banner" class="info-banner" role="status"
         hidden><span id="staged-plan-message"></span><button id="review-staged-plan" type="button" class="link-btn">Review plan</button><button id="dismiss-staged-plan" type="button" class="link-btn" data-mutation>Dismiss</button></div>
       <div class="status-bar">
@@ -65,8 +70,8 @@
         <span id="status-actions" class="status-actions" hidden></span>
         <button id="status-menu-btn" class="ctx-btn status-menu-btn" type="button"
           aria-haspopup="menu" aria-expanded="false"
-          title="Actions for displayed pages"
-          aria-label="Actions for displayed pages" hidden>⋯</button>
+          data-tip="Actions for displayed pages"
+          aria-label="Actions for displayed pages" hidden></button>
       </div>
       <div id="cross-workspace" class="cross-workspace" hidden></div>
       <ul id="results" role="listbox" aria-label="Pages"></ul>
@@ -78,7 +83,7 @@
     <dialog id="editor">
       <form id="editor-form">
         <div
-          class="dialog-heading"><h2 id="editor-title">Add a page</h2><button type="button" class="dialog-close" data-close="editor" aria-label="Close">×</button></div>
+          class="dialog-heading"><h2 id="editor-title">Add a page</h2><button type="button" class="dialog-close" data-tip="Close" data-close="editor" aria-label="Close">×</button></div>
         <p id="editor-sub" class="dialog-sub">Save a page into a library &amp; category.</p>
         <label>Title<input id="page-title" maxlength="4096" required></label>
         <label>URL<input id="page-url" type="text" required
@@ -110,7 +115,7 @@
                 type="button"
                 id="page-category-clear"
                 class="cat-input-btn"
-                title="Clear filter"
+                data-tip="Clear"
                 aria-label="Clear category input"
                 hidden
               >×</button>
@@ -118,7 +123,7 @@
                 type="button"
                 id="page-category-toggle"
                 class="cat-input-btn"
-                title="Browse categories"
+                data-tip="Browse categories"
                 aria-label="Toggle category list"
               >▾</button>
             </div>
@@ -161,7 +166,7 @@
     <dialog id="delete-dialog">
       <form id="delete-form">
         <div
-          class="dialog-heading"><h2>Remove this page?</h2><button type="button" class="dialog-close" data-close="delete-dialog" aria-label="Close">×</button></div>
+          class="dialog-heading"><h2>Remove this page?</h2><button type="button" class="dialog-close" data-tip="Close" data-close="delete-dialog" aria-label="Close">×</button></div>
         <p id="delete-title" class="dialog-sub"></p>
         <p
           class="field-note">This removes the saved entry only, not the browser tab or other copies.</p>
@@ -174,7 +179,7 @@
     <dialog id="rename-dialog">
       <form id="rename-form">
         <div
-          class="dialog-heading"><h2 id="rename-dialog-title">Edit category</h2><button type="button" class="dialog-close" data-close="rename-dialog" aria-label="Close">×</button></div>
+          class="dialog-heading"><h2 id="rename-dialog-title">Edit category</h2><button type="button" class="dialog-close" data-tip="Close" data-close="rename-dialog" aria-label="Close">×</button></div>
         <p id="rename-dialog-sub" class="dialog-sub"></p>
         <label>Category name<input id="category-name" list="category-options"
             maxlength="160" required></label>
@@ -210,7 +215,7 @@
       <form id="delete-category-form">
         <div class="dialog-heading">
           <h2 id="delete-cat-title">Delete category</h2>
-          <button type="button" class="dialog-close" data-close="delete-category-dialog" aria-label="Close">×</button>
+          <button type="button" class="dialog-close" data-tip="Close" data-close="delete-category-dialog" aria-label="Close">×</button>
         </div>
         <p id="delete-cat-desc" class="dialog-sub"></p>
         <p class="field-note">A snapshot is saved automatically before deleting so you can undo anytime.</p>
@@ -226,7 +231,7 @@
       <form id="reorder-categories-form">
         <div class="dialog-heading">
           <h2 id="reorder-cats-title">Order categories</h2>
-          <button type="button" class="dialog-close" data-close="reorder-categories-dialog" aria-label="Close">×</button>
+          <button type="button" class="dialog-close" data-tip="Close" data-close="reorder-categories-dialog" aria-label="Close">×</button>
         </div>
         <p id="reorder-cats-sub" class="dialog-sub"></p>
         <div class="reorder-cats-tools">
@@ -247,10 +252,10 @@
     <dialog id="connect-dialog">
       <form id="connect-form">
         <div
-          class="dialog-heading"><h2>Connect browser extension</h2><button type="button" class="dialog-close" data-close="connect-dialog" aria-label="Close">×</button></div>
+          class="dialog-heading"><h2>Connect browser extension</h2><button type="button" class="dialog-close" data-tip="Close" data-close="connect-dialog" aria-label="Close">×</button></div>
         <ol class="steps">
           <li>Install the <strong>TabLibrary</strong> extension via <code>tablibrary extension install</code> (or load <code>apps/browser-extension/extension/</code> in <code>chrome://extensions</code>).</li>
-          <li>Click the <strong>TabLibrary</strong> extension icon in this browser profile and choose <strong>Save open pages…</strong> to connect automatically.</li>
+          <li>Click the <strong>TabLibrary</strong> extension icon in this browser profile and choose <strong>Save pages</strong> to connect automatically.</li>
           <li>Or paste the extension ID from <code>chrome://extensions</code> below.</li>
         </ol>
         <label>Extension ID<input id="extension-id" pattern="[a-p]{32}"
@@ -267,7 +272,7 @@
     <dialog id="import-dialog" class="wide">
       <form id="import-form">
         <div
-          class="dialog-heading"><h2 id="import-title">Choose pages to import</h2><button type="button" class="dialog-close" data-close="import-dialog" aria-label="Close">×</button></div>
+          class="dialog-heading"><h2 id="import-title">Choose pages to import</h2><button type="button" class="dialog-close" data-tip="Close" data-close="import-dialog" aria-label="Close">×</button></div>
         <p id="import-description" class="dialog-sub"></p>
         <label id="import-workspace-wrap" hidden>Target library<select
             id="import-workspace"></select></label>
@@ -286,7 +291,7 @@
     <dialog id="workspace-dialog">
       <form id="workspace-form">
         <div
-          class="dialog-heading"><h2 id="workspace-dialog-title">New Library</h2><button type="button" class="dialog-close" data-close="workspace-dialog" aria-label="Close">×</button></div>
+          class="dialog-heading"><h2 id="workspace-dialog-title">New Library</h2><button type="button" class="dialog-close" data-tip="Close" data-close="workspace-dialog" aria-label="Close">×</button></div>
         <label>Name<input id="ws-name" maxlength="80" required
             placeholder="e.g. Personal, Acme Corp"></label>
         <label>Handle (URL)
@@ -330,7 +335,7 @@
       <form id="delete-workspace-form">
         <div class="dialog-heading">
           <h2 id="delete-ws-title">Delete library</h2>
-          <button type="button" class="dialog-close" data-close="delete-workspace-dialog" aria-label="Close">×</button>
+          <button type="button" class="dialog-close" data-tip="Close" data-close="delete-workspace-dialog" aria-label="Close">×</button>
         </div>
         <p id="delete-ws-desc" class="dialog-sub"></p>
         <div id="delete-ws-reassign-wrap" class="org-field" hidden>
@@ -354,7 +359,7 @@
       <form id="merge-workspaces-form">
         <div class="dialog-heading">
           <h2>Merge libraries</h2>
-          <button type="button" class="dialog-close" data-close="merge-workspaces-dialog" aria-label="Close">×</button>
+          <button type="button" class="dialog-close" data-tip="Close" data-close="merge-workspaces-dialog" aria-label="Close">×</button>
         </div>
         <p class="dialog-sub">Combine pages from two or more libraries into one. Categories and tags are preserved, and a snapshot is saved automatically.</p>
         <div class="merge-ws-section">
@@ -399,7 +404,7 @@
             <h2 id="org-dialog-title">Organize library with AI</h2>
             <p id="org-dialog-sub" class="dialog-sub"></p>
           </div>
-          <button type="button" class="dialog-close" data-close="organize-dialog" aria-label="Close">×</button>
+          <button type="button" class="dialog-close" data-tip="Close" data-close="organize-dialog" aria-label="Close">×</button>
         </div>
 
         <div id="org-steps" class="step-pills" role="tablist" aria-label="Organization steps">
@@ -541,7 +546,7 @@
       <div class="dialog-panel">
         <div class="dialog-heading">
           <h2>Snapshots &amp; history</h2>
-          <button type="button" class="dialog-close" data-close="history-dialog" aria-label="Close">×</button>
+          <button type="button" class="dialog-close" data-tip="Close" data-close="history-dialog" aria-label="Close">×</button>
         </div>
         <p class="dialog-sub">Checkpoints are saved automatically before bulk changes, deletes, and restores. Archived libraries stay preserved here until you delete them.</p>
         <form id="history-create-form" class="history-create">
@@ -560,7 +565,7 @@
       <form id="restore-library-form">
         <div class="dialog-heading">
           <h2 id="restore-lib-title">Restore archived library</h2>
-          <button type="button" class="dialog-close" data-close="restore-library-dialog" aria-label="Close">×</button>
+          <button type="button" class="dialog-close" data-tip="Close" data-close="restore-library-dialog" aria-label="Close">×</button>
         </div>
         <p id="restore-lib-desc" class="dialog-sub"></p>
         <label>Name<input id="restore-lib-name" maxlength="80" required
@@ -586,7 +591,7 @@
       <form id="browser-profiles-form">
         <div class="dialog-heading">
           <h2 id="bp-title">Manage browser profiles</h2>
-          <button type="button" class="dialog-close" data-close="browser-profiles-dialog" aria-label="Close">×</button>
+          <button type="button" class="dialog-close" data-tip="Close" data-close="browser-profiles-dialog" aria-label="Close">×</button>
         </div>
         <p id="bp-desc" class="dialog-sub">Configure browser profiles in TabLibrary's local config file so pages can open in specific profiles without macOS Full Disk Access.</p>
         <label id="bp-browser-wrap">Browser
@@ -639,6 +644,321 @@
       </form>
     </dialog>
 
+    <dialog id="vault-settings-dialog" class="wide">
+      <div class="dialog-panel">
+        <div class="dialog-heading">
+          <h2>Vault &amp; Logins settings</h2>
+          <button type="button" class="dialog-close" data-tip="Close" data-close="vault-settings-dialog" aria-label="Close">×</button>
+        </div>
+        <p class="dialog-sub">Choose where credentials live and check your local encrypted vault and browser extension bridge.</p>
+
+        <div class="vault-form-stack">
+          <div class="logins-sec-label">Credential owner (global)</div>
+          <div class="provider-card-grid" role="group" aria-label="Credential provider">
+            <button id="cred-provider-builtin" type="button" class="provider-card" aria-pressed="true">
+              <strong>Built-in Local Vault</strong>
+              <span>Encrypted <code>tablibrary.vault</code> on this device. Manage in-app &amp; fill via Extension.</span>
+            </button>
+            <button id="cred-provider-external" type="button" class="provider-card" aria-pressed="false">
+              <strong>Existing Manager</strong>
+              <span>Link pages to KeePassXC, 1Password, or Bitwarden.</span>
+            </button>
+          </div>
+
+          <div id="cred-manager-row" class="cred-provider-box" hidden>
+            <div class="cred-provider-row">
+              <label class="field-label" for="cred-manager-select">Password manager</label>
+              <select id="cred-manager-select" class="cred-select">
+                <option value="keepassxc">KeePassXC</option>
+                <option value="1password">1Password</option>
+                <option value="bitwarden">Bitwarden</option>
+                <option value="custom">Other manager</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="vault-settings-builtin-box" class="vault-form-stack">
+            <div class="cred-kv-box">
+              <div class="cred-kv-row">
+                <span class="cred-kv-label">Local Vault</span>
+                <span id="vault-status-init" class="notes-meta-pill">Checking…</span>
+              </div>
+              <div class="cred-kv-row">
+                <span class="cred-kv-label">Authenticator app (TOTP)</span>
+                <div class="logins-actions-row">
+                  <span id="vault-status-totp" class="notes-meta-pill">Off</span>
+                  <button id="vault-totp-setup-btn" type="button" class="button small">Set up…</button>
+                  <button id="vault-totp-disable-btn" type="button" class="button small" hidden>Disable</button>
+                </div>
+              </div>
+              <div id="vault-touchid-row" class="cred-kv-row" hidden>
+                <span class="cred-kv-label">Unlock with Touch ID or Apple Watch<small id="vault-touchid-note" class="vault-form-hint"></small></span>
+                <div class="logins-actions-row">
+                  <span id="vault-status-touchid" class="notes-meta-pill">Off</span>
+                  <button id="vault-touchid-btn" type="button" class="button small">Turn on</button>
+                </div>
+              </div>
+              <div class="cred-kv-row">
+                <span class="cred-kv-label">Browser extension bridge</span>
+                <span id="vault-status-host" class="notes-meta-pill">Checking…</span>
+              </div>
+            </div>
+
+            <form id="vault-totp-setup-box" class="totp-setup-box" hidden>
+              <div class="field-label">Set up authenticator app</div>
+              <div class="totp-setup-grid">
+                <div id="vault-totp-qr" class="totp-qr" role="img" aria-label="QR code to add TabLibrary to your authenticator app"></div>
+                <div class="totp-setup-side">
+                  <ol class="totp-steps">
+                    <li>In Microsoft Authenticator, Google Authenticator, Authy, or 1Password, add an account and scan the QR code.</li>
+                    <li>Enter the 6-digit code the app shows.</li>
+                  </ol>
+                  <div class="totp-verify-row">
+                    <input id="vault-totp-verify-code" type="text" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="one-time-code" aria-label="6-digit verification code">
+                    <button type="submit" class="button small primary">Verify &amp; enable</button>
+                    <button id="vault-totp-cancel" type="button" class="button small">Cancel</button>
+                  </div>
+                  <p id="vault-totp-error" class="form-error" role="alert"></p>
+                </div>
+              </div>
+              <details class="totp-manual">
+                <summary>Can't scan? Enter a setup key instead</summary>
+                <p class="totp-manual-meta">Account <strong>TabLibrary</strong> · Time-based · 6 digits · 30 seconds</p>
+                <div class="cmd-copy-row">
+                  <code id="vault-totp-secret-code"></code>
+                  <button id="vault-totp-copy-secret" type="button" class="app-pw-icon" data-tip="Copy setup key" aria-label="Copy setup key">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
+                  </button>
+                </div>
+              </details>
+            </form>
+
+            <div id="vault-cli-setup-box" class="cred-cli-box">
+              <div class="field-label">Optional: Chrome extension native bridge setup</div>
+              <div class="cmd-copy-row">
+                <code>tablibrary vault install-host --browser chrome</code>
+                <button type="button" class="button small" data-copy-cli="tablibrary vault install-host --browser chrome">Copy</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="logins-drawer-foot vault-dlg-foot">
+          <span>Zero secrets in <code>tablibrary.db</code>, exports, history, or MCP</span>
+          <div class="logins-actions-row">
+            <button id="builtin-refresh-status" type="button" class="button small">Refresh</button>
+            <button type="button" class="button small primary" data-close="vault-settings-dialog">Done</button>
+          </div>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- In-App Vault Unlock / First-Time Init Dialog -->
+    <dialog id="vault-unlock-dialog" class="vault-narrow-dlg">
+      <div class="dialog-panel">
+        <div class="dialog-heading">
+          <h2 id="vu-title">Unlock Local Vault</h2>
+          <button type="button" class="dialog-close" data-tip="Close" data-close="vault-unlock-dialog" aria-label="Close">×</button>
+        </div>
+
+        <!-- Mode A: Unlock existing vault -->
+        <form id="vu-unlock-form" class="vault-form-stack">
+          <p class="dialog-sub">Unlocks in-memory for this browser session and auto-locks after 5 minutes idle.</p>
+          <div id="vu-quick-wrap" class="vault-quick-unlock" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4"/><path d="M14 13.12c0 2.38 0 6.38-1 8.88"/><path d="M17.29 21.02c.12-.6.43-2.3.5-3.02"/><path d="M2 12a10 10 0 0 1 18-6"/><path d="M2 16h.01"/><path d="M21.8 16c.2-2 .131-5.354 0-6"/><path d="M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2"/><path d="M8.65 22c.21-.66.45-1.32.57-2"/><path d="M9 6.8a6 6 0 0 1 9 5.2v2"/></svg>
+            <p id="vu-quick-hint" class="vault-form-hint">Approve with Touch ID or Apple Watch.</p>
+          </div>
+          <label id="vu-pass-wrap" class="vault-form-field">
+            <span>Master passphrase</span>
+            <div class="app-pw-box">
+              <input id="vu-passphrase" type="password" autocomplete="off" placeholder="Enter master passphrase">
+              <button type="button" class="app-pw-icon" id="vu-toggle-pw" data-tip="Show passphrase" aria-label="Show passphrase">
+                <svg class="eye-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+                <svg class="eye-off" hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.53 13.53 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/></svg>
+              </button>
+            </div>
+          </label>
+          <label id="vu-totp-wrap" class="vault-form-field" hidden>
+            <span id="vu-totp-label">Authenticator code</span>
+            <input id="vu-totp" type="text" inputmode="numeric" maxlength="7" placeholder="000000" autocomplete="one-time-code" aria-describedby="vu-totp-hint">
+            <small id="vu-totp-hint" class="vault-form-hint">After your passphrase, enter the 6-digit code from your authenticator app. Unlocks when the 6th digit is entered.</small>
+          </label>
+          <label id="vu-recovery-wrap" class="vault-form-field" hidden>
+            <span>Offline recovery key</span>
+            <input id="vu-recovery" type="password" placeholder="XXXX-XXXX-…" autocomplete="off">
+          </label>
+          <p id="vu-error" class="form-error" role="alert"></p>
+          <div class="logins-drawer-foot vault-dlg-foot">
+            <button id="vu-toggle-recovery" type="button" class="link-btn">Use offline recovery key</button>
+            <div class="logins-actions-row">
+              <button type="button" class="button small" data-close="vault-unlock-dialog">Cancel</button>
+              <button id="vu-submit" type="submit" class="button small primary">Unlock Vault</button>
+            </div>
+          </div>
+        </form>
+
+        <!-- Mode B: Initialize brand-new vault in-app -->
+        <form id="vu-init-form" class="vault-form-stack" hidden>
+          <p class="dialog-sub">Create your local encrypted <code>tablibrary.vault</code> (Argon2id + AES-256-GCM). Choose a strong passphrase of at least 8 characters.</p>
+          <label class="vault-form-field">
+            <span>New master passphrase</span>
+            <div class="app-pw-box">
+              <input id="vu-init-pass" type="password" autocomplete="new-password" minlength="8" placeholder="At least 8 characters">
+              <button type="button" class="app-pw-icon" id="vu-init-toggle-pw" data-tip="Show passphrase" aria-label="Show passphrase">
+                <svg class="eye-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+                <svg class="eye-off" hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.53 13.53 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/></svg>
+              </button>
+            </div>
+          </label>
+          <label class="vault-form-field">
+            <span>Confirm master passphrase</span>
+            <input id="vu-init-confirm" type="password" autocomplete="new-password" minlength="8" placeholder="Re-enter master passphrase">
+          </label>
+          <p id="vu-init-error" class="form-error" role="alert"></p>
+          <div class="dialog-actions">
+            <button type="button" class="button" data-close="vault-unlock-dialog">Cancel</button>
+            <button type="submit" class="button primary">Create Local Vault</button>
+          </div>
+        </form>
+
+        <!-- Mode C: One-time Recovery Key Display -->
+        <div id="vu-recovery-created" class="vault-form-stack" hidden>
+          <p class="dialog-sub"><strong>Save your offline recovery key now.</strong> It is shown once and is the only way to recover your vault if you forget your passphrase.</p>
+          <div class="cmd-copy-row">
+            <code id="vu-recovery-code"></code>
+            <button id="vu-copy-recovery" type="button" class="button small">Copy</button>
+          </div>
+          <div class="dialog-actions">
+            <button id="vu-recovery-done" type="button" class="button primary">I saved my recovery key</button>
+          </div>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- Global Vault Manager Dialog (All Logins & Secure Notes) -->
+    <dialog id="vault-manager-dialog" class="wide vault-mgr-dlg">
+      <div class="dialog-panel">
+        <div class="dialog-heading">
+          <h2>Local Vault</h2>
+          <div class="logins-actions-row">
+            <button id="vm-lock-btn" type="button" class="button small" hidden>Lock</button>
+            <button type="button" class="dialog-close" data-tip="Close" data-close="vault-manager-dialog" aria-label="Close">×</button>
+          </div>
+        </div>
+
+        <div id="vm-locked-view" class="logins-empty-card">
+          <div class="login-avatar">🔒</div>
+          <h3 id="vm-locked-title">Local Vault is locked</h3>
+          <p id="vm-locked-desc">Unlock your local encrypted vault to view, add, edit, or link logins and secure notes across all pages.</p>
+          <button id="vm-unlock-btn" type="button" class="button primary">Unlock Vault</button>
+        </div>
+
+        <div id="vm-unlocked-view" class="vault-form-stack" hidden>
+          <div class="vm-toolbar">
+            <div class="notes-seg" role="tablist" aria-label="Vault filter">
+              <button id="vm-filter-all" type="button" aria-pressed="true">All</button>
+              <button id="vm-filter-logins" type="button" aria-pressed="false">Logins</button>
+              <button id="vm-filter-notes" type="button" aria-pressed="false">Secure notes</button>
+            </div>
+            <input id="vm-search" class="vm-search" type="search" placeholder="Search logins &amp; secure notes…" aria-label="Search vault">
+          </div>
+          <div id="vm-entries-list" class="vm-list"></div>
+          <div class="logins-drawer-foot vault-dlg-foot">
+            <div class="logins-actions-row">
+              <button id="vm-add-login" type="button" class="button small primary">+ New login</button>
+              <button id="vm-add-note" type="button" class="button small">+ New secure note</button>
+            </div>
+            <span class="field-note">Encrypted in <code>tablibrary.vault</code></span>
+          </div>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- In-App Add / Edit Vault Entry Dialog -->
+    <dialog id="vault-entry-dialog" class="vault-narrow-dlg">
+      <div class="dialog-panel">
+        <div class="dialog-heading">
+          <h2 id="ve-title">New login</h2>
+          <button type="button" class="dialog-close" data-tip="Close" data-close="vault-entry-dialog" aria-label="Close">×</button>
+        </div>
+        <p id="ve-context-sub" class="dialog-sub" hidden></p>
+        <form id="ve-form" class="vault-form-stack">
+          <input id="ve-id" type="hidden">
+          <input id="ve-kind" type="hidden" value="login">
+
+          <div id="ve-kind-row" class="notes-seg" role="group" aria-label="Credential kind">
+            <button type="button" data-ve-kind="login" aria-pressed="true">Login</button>
+            <button type="button" data-ve-kind="sso" aria-pressed="false">SSO</button>
+          </div>
+
+          <label id="ve-user-wrap" class="vault-form-field">
+            <span>Username or email</span>
+            <input id="ve-user" type="text" autocomplete="off" placeholder="name@example.com">
+          </label>
+
+          <label id="ve-pass-wrap" class="vault-form-field">
+            <span class="ve-pass-label">
+              <span>Password</span>
+              <span id="ve-entropy" class="ve-entropy" hidden></span>
+            </span>
+            <div class="app-pw-box">
+              <input id="ve-pass" type="password" autocomplete="off" placeholder="Enter or generate password">
+              <button type="button" class="app-pw-icon" id="ve-toggle-pw" data-tip="Show password" aria-label="Show password">
+                <svg class="eye-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+                <svg class="eye-off" hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.53 13.53 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/></svg>
+              </button>
+              <button type="button" class="app-pw-icon accent" id="ve-gen-pw" data-tip="Generate secure password (24 chars, 144-bit CSPRNG)" aria-label="Generate secure password">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z"/></svg>
+              </button>
+            </div>
+          </label>
+
+          <label id="ve-note-label-wrap" class="vault-form-field" hidden>
+            <span>Title (optional)</span>
+            <input id="ve-note-label" type="text" maxlength="160" placeholder="e.g. Recovery codes, API keys">
+          </label>
+
+          <label id="ve-note-wrap" class="vault-form-field" hidden>
+            <span>Note text</span>
+            <textarea id="ve-note" rows="5" placeholder="Recovery codes, API keys, license keys…"></textarea>
+          </label>
+
+          <label id="ve-page-wrap" class="vault-form-field" hidden>
+            <span>Page</span>
+            <select id="ve-page">
+              <option value="">Choose a saved page…</option>
+            </select>
+          </label>
+
+          <button type="button" class="ve-adv-toggle" id="ve-adv-toggle">▸ Label, URL &amp; path scope (optional)</button>
+          <div id="ve-adv-box" class="ve-adv-box" hidden>
+            <label class="vault-form-field">
+              <span>Label (optional)</span>
+              <input id="ve-label" type="text" maxlength="160" placeholder="Optional — defaults to page name">
+            </label>
+            <label id="ve-url-wrap" class="vault-form-field">
+              <span>Approved HTTPS login URL</span>
+              <input id="ve-url" type="url" placeholder="https://login.example.com/sign-in">
+            </label>
+            <label id="ve-path-wrap" class="vault-form-field">
+              <span>Virtual path prefix (optional)</span>
+              <input id="ve-path" type="text" maxlength="256" placeholder="Leave blank for whole host, e.g. /portal/hr">
+            </label>
+          </div>
+
+          <p id="ve-error" class="form-error" role="alert"></p>
+
+          <div class="dialog-actions dialog-actions-split">
+            <button id="ve-delete-btn" type="button" class="button danger-subtle" hidden>Delete</button>
+            <div class="dialog-actions-right">
+              <button type="button" class="button" data-close="vault-entry-dialog">Cancel</button>
+              <button id="ve-submit" type="submit" class="button primary">Save</button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </dialog>
+
     <div id="notes-backdrop" class="notes-backdrop" hidden>
       <aside id="notes-drawer" class="notes-drawer" role="dialog" aria-modal="true" aria-labelledby="notes-drawer-title">
         <div class="notes-head">
@@ -647,30 +967,82 @@
               <h2 id="notes-drawer-title" class="notes-drawer-title"></h2>
               <p id="notes-drawer-url" class="notes-drawer-url"></p>
             </div>
-            <button id="notes-expand-btn" type="button" class="button small" title="Toggle wide drawer">Expand ↔</button>
-            <button id="notes-close-btn" type="button" class="dialog-close" aria-label="Close page details">×</button>
+            <div class="notes-head-actions">
+              <button id="notes-expand-btn" type="button" class="app-pw-icon" data-tip="Expand" aria-label="Expand" aria-pressed="false">
+                <svg class="act-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 5 2.5 8l3 3"/><path d="M10.5 5l3 3-3 3"/><path d="M2.5 8h11"/></svg>
+              </button>
+              <button id="notes-close-btn" type="button" class="dialog-close" aria-label="Close page details" data-tip="Close · Esc">
+                <svg class="act-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 4.2 11.8 11.8"/><path d="M11.8 4.2 4.2 11.8"/></svg>
+              </button>
+            </div>
           </div>
           <div id="notes-meta-pills" class="notes-meta-pills"></div>
         </div>
 
         <div class="details-tabs" role="tablist" aria-label="Page detail panels">
-          <button id="page-tab-notes" class="details-tab" type="button" role="tab" aria-selected="true">
-            <span>Notes</span>
-          </button>
-          <button id="page-tab-logins" class="details-tab" type="button" role="tab" aria-selected="false">
+          <button id="page-tab-logins" class="details-tab" type="button" role="tab" aria-selected="true">
+            <svg class="details-tab-icon ico-login" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.4 5.4a2.6 2.6 0 1 0 0 5.2 2.6 2.6 0 1 0 0-5.2Z"/><path d="M8 8h6"/><path d="M11.6 8v2"/><path d="M13.6 8v1.5"/></svg>
             <span>Logins</span>
             <span id="page-tab-logins-count" class="details-tab-pill" hidden></span>
           </button>
+          <button id="page-tab-notes" class="details-tab" type="button" role="tab" aria-selected="false">
+            <svg class="details-tab-icon ico-note" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2H4a1.2 1.2 0 0 0-1.2 1.2v9.6A1.2 1.2 0 0 0 4 14h8a1.2 1.2 0 0 0 1.2-1.2V5.2L10 2Z"/><path d="M9.8 2v3.2H13"/><path d="M5.5 8.5h5"/><path d="M5.5 11.2h3.2"/></svg>
+            <span>Notes</span>
+          </button>
+          <button id="page-tab-secure" class="details-tab" type="button" role="tab" aria-selected="false">
+            <svg class="details-tab-icon ico-secure lock-closed" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.4 8.2A1.2 1.2 0 0 1 4.6 7h6.8a1.2 1.2 0 0 1 1.2 1.2v4.6a1.2 1.2 0 0 1-1.2 1.2H4.6a1.2 1.2 0 0 1-1.2-1.2Z"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>
+            <svg class="details-tab-icon ico-secure lock-open" hidden viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.4 8.2A1.2 1.2 0 0 1 4.6 7h6.8a1.2 1.2 0 0 1 1.2 1.2v4.6a1.2 1.2 0 0 1-1.2 1.2H4.6a1.2 1.2 0 0 1-1.2-1.2Z"/><path d="M5.5 7V5a2.5 2.5 0 0 1 4.8-1"/></svg>
+            <span>Secure notes</span>
+            <span id="page-tab-secure-dot" class="details-tab-dot" data-tip="This page has a secure note" hidden></span>
+          </button>
+          <button id="page-tab-edit" class="details-tab" type="button" role="tab" aria-selected="false">
+            <svg class="details-tab-icon ico-page" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.4 2.6a1.4 1.4 0 0 1 2 2L5.5 12.5 2.5 13.5l1-3Z"/></svg>
+            <span>Page</span>
+          </button>
+        </div>
+
+        <div id="page-panel-body" class="notes-body" hidden>
+          <form id="pane-page-form" class="vault-form-stack">
+            <label class="vault-form-field">
+              <span>Title</span>
+              <input id="pane-page-title" type="text" maxlength="4096" required>
+            </label>
+            <label class="vault-form-field">
+              <span>URL</span>
+              <input id="pane-page-url" type="text" required placeholder="https://example.com">
+            </label>
+            <label id="pane-page-workspace-wrap" class="vault-form-field" hidden>
+              <span>Library</span>
+              <select id="pane-page-workspace"></select>
+            </label>
+            <label class="vault-form-field">
+              <span>Category</span>
+              <input id="pane-page-category" type="text" list="category-options" maxlength="160" required placeholder="Category">
+            </label>
+            <label class="vault-form-field">
+              <span>Tags</span>
+              <input id="pane-page-tags" type="text" placeholder="documentation, infrastructure">
+            </label>
+            <label id="pane-page-open-target-wrap" class="vault-form-field" hidden>
+              <span>Browser profile</span>
+              <select id="pane-page-open-target"></select>
+            </label>
+            <p id="pane-page-error" class="form-error" role="alert"></p>
+            <div class="logins-drawer-foot vault-dlg-foot">
+              <button id="pane-page-remove" type="button" class="button small danger-subtle" data-mutation>Remove page</button>
+              <button id="pane-page-save" type="submit" class="button small primary" data-mutation>Save changes</button>
+            </div>
+          </form>
         </div>
 
         <div id="notes-panel-body" class="notes-body">
           <div id="notes-secret-nudge" class="notes-banner warn" role="status" hidden>
             <div class="notes-banner-text">
               <strong>Looks like a password or key in an unencrypted note.</strong>
-              Notes are plaintext and included in library JSON exports.
+              Notes are plaintext and included in library exports. Keep secrets in Secure notes, which are encrypted.
             </div>
             <div class="notes-banner-actions">
-              <button id="notes-nudge-logins" type="button" class="button small primary">Open Logins →</button>
+              <button id="notes-nudge-secure" type="button" class="button small primary">Open Secure notes →</button>
               <button id="notes-nudge-dismiss" type="button" class="button small">Dismiss</button>
             </div>
           </div>
@@ -690,31 +1062,35 @@
 
           <div class="notes-toolbar">
             <div class="notes-seg" role="group" aria-label="Note view mode">
-              <button id="notes-mode-read" type="button" aria-pressed="true" title="Reading view (Cmd/Ctrl+E)">Read</button>
-              <button id="notes-mode-edit" type="button" aria-pressed="false" title="Edit Markdown (Cmd/Ctrl+E)">Edit</button>
-              <button id="notes-mode-split" type="button" aria-pressed="false" title="Side-by-side Edit and Preview">Split</button>
+              <button id="notes-mode-read" type="button" aria-pressed="true" data-tip="Reading view (Cmd/Ctrl+E)">Read</button>
+              <button id="notes-mode-edit" type="button" aria-pressed="false" data-tip="Edit Markdown (Cmd/Ctrl+E)">Edit</button>
+              <button id="notes-mode-split" type="button" aria-pressed="false" data-tip="Side-by-side Edit and Preview">Split</button>
             </div>
             <div class="notes-toolbar-actions">
-              <button id="notes-copy-md" type="button" class="button small" title="Copy raw Markdown">Copy MD</button>
-              <button id="notes-export-md" type="button" class="button small" title="Download note as .md">Export .md</button>
+              <button id="notes-copy-md" type="button" class="app-pw-icon" data-tip="Copy Markdown" aria-label="Copy Markdown">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
+              </button>
+              <button id="notes-export-md" type="button" class="app-pw-icon" data-tip="Download as .md" aria-label="Download as .md">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+              </button>
             </div>
           </div>
 
           <div id="notes-outline" class="notes-outline" aria-label="Note outline" hidden></div>
 
-          <div id="notes-md-toolbar" class="notes-md-toolbar" role="toolbar" aria-label="Markdown formatting" hidden>
-            <button type="button" class="notes-md-tool is-accent" data-md="dated" title="Insert dated running-log heading (Cmd/Ctrl+Shift+D)">+ Dated entry</button>
+          <div id="notes-md-toolbar" class="notes-md-toolbar" data-editor="notes-editor" role="toolbar" aria-label="Markdown formatting" hidden>
+            <button type="button" class="notes-md-tool is-accent" data-md="dated" data-tip="Insert dated running-log heading (Cmd/Ctrl+Shift+D)">+ Dated entry</button>
             <span class="notes-md-sep" aria-hidden="true"></span>
-            <button type="button" class="notes-md-tool" data-md="bold" title="Bold (Cmd/Ctrl+B)"><strong>B</strong></button>
-            <button type="button" class="notes-md-tool" data-md="italic" title="Italic (Cmd/Ctrl+I)"><em>I</em></button>
-            <button type="button" class="notes-md-tool" data-md="code" title="Code">&lt;/&gt;</button>
-            <button type="button" class="notes-md-tool" data-md="link" title="Link (Cmd/Ctrl+K) · or paste URL onto selection">Link</button>
-            <button type="button" class="notes-md-tool" data-md="task" title="Insert checklist item">☑ Task</button>
-            <button type="button" class="notes-md-tool" data-md="h2" title="Heading 2">H2</button>
+            <button type="button" class="notes-md-tool" data-md="bold" data-tip="Bold (Cmd/Ctrl+B)"><strong>B</strong></button>
+            <button type="button" class="notes-md-tool" data-md="italic" data-tip="Italic (Cmd/Ctrl+I)"><em>I</em></button>
+            <button type="button" class="notes-md-tool" data-md="code" data-tip="Code">&lt;/&gt;</button>
+            <button type="button" class="notes-md-tool" data-md="link" data-tip="Link (Cmd/Ctrl+K) · or paste URL onto selection">Link</button>
+            <button type="button" class="notes-md-tool" data-md="task" data-tip="Insert checklist item">☑ Task</button>
+            <button type="button" class="notes-md-tool" data-md="h2" data-tip="Heading 2">H2</button>
           </div>
 
           <div id="notes-workspace" class="notes-workspace">
-            <textarea id="notes-editor" class="notes-area" spellcheck="true" aria-label="Running Markdown note" placeholder="Write Markdown notes… (Cmd/Ctrl+B bold, Cmd/Ctrl+K link, Enter continues lists, paste URL over selection)" hidden></textarea>
+            <textarea id="notes-editor" class="notes-area" spellcheck="true" aria-label="Running Markdown note" placeholder="Write Markdown notes…" hidden></textarea>
             <div id="notes-preview" class="notes-preview" aria-label="Sanitized Markdown preview" title="Double-click to edit"></div>
           </div>
 
@@ -724,52 +1100,74 @@
               <span id="notes-snapshot-pill" class="notes-meta-pill" hidden></span>
               <span id="notes-bytes" class="notes-bytes">0 B / 256 KiB</span>
             </div>
-            <button id="notes-save-now" type="button" class="button small">Save now</button>
+            <button id="notes-save-now" type="button" class="button small" title="Save now (Cmd/Ctrl+S)">Save now</button>
           </div>
 
-          <section id="notes-sensitive-card" class="sensitive-card" aria-label="Sensitive section">
-            <div class="sensitive-head">
-              <span class="sensitive-title">
-                <span>Sensitive section</span>
-                <span id="notes-sensitive-pill" class="notes-meta-pill">Local Vault</span>
-              </span>
-              <button id="notes-sensitive-action" type="button" class="button small">Manage in Logins</button>
+          <div class="notes-plaintext-cue">
+            <span>Plaintext · Find with <code>note:</code> · Omitted from MCP</span>
+          </div>
+        </div>
+
+        <div id="secure-panel-body" class="notes-body" hidden>
+          <div class="notes-toolbar">
+            <div id="secure-seg" class="notes-seg" role="group" aria-label="Secure note view mode" hidden>
+              <button id="secure-mode-read" type="button" aria-pressed="true" data-tip="Reading view (Cmd/Ctrl+E)">Read</button>
+              <button id="secure-mode-edit" type="button" aria-pressed="false" data-tip="Edit Markdown (Cmd/Ctrl+E)">Edit</button>
+              <button id="secure-mode-split" type="button" aria-pressed="false" data-tip="Side-by-side Edit and Preview">Split</button>
             </div>
-            <p id="notes-sensitive-desc" class="sensitive-desc"></p>
-            <div id="notes-sensitive-links" class="sensitive-links" hidden></div>
-          </section>
+            <div class="notes-toolbar-actions">
+              <button id="secure-copy" type="button" class="app-pw-icon" data-tip="Copy secure note" aria-label="Copy secure note" hidden>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
+              </button>
+              <button id="secure-toggle" type="button" class="app-pw-icon" data-tip="Show secure note" aria-label="Show secure note" hidden>
+                <svg class="eye-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+                  <svg class="eye-off" hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.53 13.53 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <div id="secure-md-toolbar" class="notes-md-toolbar" data-editor="secure-editor" role="toolbar" aria-label="Markdown formatting" hidden>
+            <button type="button" class="notes-md-tool is-accent" data-md="dated" data-tip="Insert dated running-log heading (Cmd/Ctrl+Shift+D)">+ Dated entry</button>
+            <span class="notes-md-sep" aria-hidden="true"></span>
+            <button type="button" class="notes-md-tool" data-md="bold" data-tip="Bold (Cmd/Ctrl+B)"><strong>B</strong></button>
+            <button type="button" class="notes-md-tool" data-md="italic" data-tip="Italic (Cmd/Ctrl+I)"><em>I</em></button>
+            <button type="button" class="notes-md-tool" data-md="code" data-tip="Code">&lt;/&gt;</button>
+            <button type="button" class="notes-md-tool" data-md="link" data-tip="Link (Cmd/Ctrl+K) · or paste URL onto selection">Link</button>
+            <button type="button" class="notes-md-tool" data-md="task" data-tip="Insert checklist item">☑ Task</button>
+            <button type="button" class="notes-md-tool" data-md="h2" data-tip="Heading 2">H2</button>
+          </div>
+
+          <div id="secure-cover" class="secure-cover">
+            <svg class="secure-cover-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+            <p id="secure-cover-text" class="secure-cover-text"></p>
+            <button id="secure-cover-btn" type="button" class="button small primary"></button>
+            <div id="secure-links" class="secure-links" hidden></div>
+          </div>
+
+          <div id="secure-workspace" class="notes-workspace" hidden>
+            <textarea id="secure-editor" class="notes-area" spellcheck="false" aria-label="Secure Markdown note" placeholder="Recovery codes, API keys, license keys… Encrypted in your Local Vault as you type." hidden></textarea>
+            <div id="secure-preview" class="notes-preview" aria-label="Secure note preview" title="Double-click to edit"></div>
+          </div>
+
+          <p id="secure-error" class="form-error" role="alert"></p>
+
+          <div class="notes-foot">
+            <div class="notes-status-group">
+              <span id="secure-state" class="notes-save-state" title="Saves automatically as you type · Cmd/Ctrl+S saves now">Encrypted</span>
+              <span id="secure-bytes" class="notes-bytes" hidden></span>
+            </div>
+          </div>
 
           <div class="notes-plaintext-cue">
-            <span>Unencrypted Markdown · Keep passwords in Logins · Omitted from MCP by default</span>
-            <span class="notes-keys"><kbd>⌘E</kbd> Read/Edit · <kbd>⌘⇧D</kbd> Date · <kbd>⌘S</kbd> Save</span>
+            <span>Encrypted in your Local Vault · Not searched · Omitted from MCP</span>
           </div>
         </div>
 
         <div id="logins-panel-body" class="notes-body" hidden>
-          <div class="cred-provider-box">
-            <div class="cred-provider-row">
-              <span class="field-label">Credential owner</span>
-              <div class="notes-seg" role="group" aria-label="Credential provider">
-                <button id="cred-provider-builtin" type="button" aria-pressed="true">Built-in Local Vault</button>
-                <button id="cred-provider-external" type="button" aria-pressed="false">Existing Manager</button>
-              </div>
-            </div>
-            <div id="cred-manager-row" class="cred-provider-row" hidden>
-              <label class="field-label" for="cred-manager-select">Password manager</label>
-              <select id="cred-manager-select" class="cred-select">
-                <option value="keepassxc">KeePassXC</option>
-                <option value="1password">1Password</option>
-                <option value="bitwarden">Bitwarden</option>
-                <option value="custom">Other manager</option>
-              </select>
-            </div>
-            <p class="field-note">Credentials stay outside <code>tablibrary.db</code>, library JSON exports, history snapshots, and MCP. Notes remain editable while locked.</p>
-          </div>
-
           <div id="logins-profile-warn" class="notes-banner warn" role="alert" hidden>
             <div class="notes-banner-text">
               <strong id="logins-profile-warn-title">Intended browser profile unavailable.</strong>
-              Login actions never silently fall back to another profile. Pick an available profile below before opening.
+              Pick an available profile below before opening.
               <div class="logins-profile-override">
                 <select id="logins-override-select" class="cred-select"></select>
               </div>
@@ -779,61 +1177,35 @@
           <p id="logins-error" class="form-error" role="alert"></p>
 
           <div id="logins-builtin-view" class="logins-section">
-            <div class="cred-kv-box">
-              <div class="cred-kv-row">
-                <span class="cred-kv-label">Encrypted vault</span>
-                <span id="vault-status-init" class="notes-meta-pill">Checking…</span>
-              </div>
-              <div class="cred-kv-row">
-                <span class="cred-kv-label">Native messaging host</span>
-                <span id="vault-status-host" class="notes-meta-pill">Checking…</span>
-              </div>
-              <div class="cred-kv-row">
-                <span class="cred-kv-label">Linked entries on this page</span>
-                <span id="vault-page-counts" class="cred-kv-val">0 logins</span>
-              </div>
-              <div class="cred-kv-row">
-                <span class="cred-kv-label">Passwords in dashboard</span>
-                <span class="cred-kv-val is-safe">Never exposed over HTTP</span>
-              </div>
-            </div>
-
-            <div class="notes-banner">
+            <div id="vault-setup-banner" class="notes-banner" hidden>
               <div class="notes-banner-text">
-                <strong>Native secret boundary:</strong> Secrets are encrypted with Argon2id + AES-256-GCM in <code>tablibrary.vault</code> (<code>0600</code>) and unlocked only through the native broker (<code>tablibrary vault-host</code>), never via <code>127.0.0.1</code> HTTP.
+                <strong>Local Vault not initialized.</strong>
+              </div>
+              <div class="notes-banner-actions">
+                <button id="builtin-open-setup-btn" type="button" class="button small primary">Create Vault</button>
               </div>
             </div>
 
-            <div class="cred-cli-box">
-              <div class="field-label">Quick setup</div>
-              <code>tablibrary vault init</code>
-              <code>tablibrary vault install-host --browser chrome</code>
-            </div>
-
-            <div class="logins-actions-row">
-              <button id="builtin-open-login-btn" type="button" class="button primary">Open login page →</button>
-              <button id="builtin-refresh-status" type="button" class="button small">Refresh status</button>
-            </div>
-            <p class="field-note">Opening a login page launches your browser profile only and does not release or fill credentials.</p>
+            <div id="builtin-links-list" class="external-links-list"></div>
           </div>
 
           <div id="logins-external-view" class="logins-section" hidden>
             <div id="external-links-list" class="external-links-list"></div>
 
             <details id="external-link-details" class="org-details">
-              <summary><span>+ Link login or secure note</span><svg class="details-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="m3 4.5 3 3 3-3" /></svg></summary>
+              <summary><span>+ Link login</span><svg class="details-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="m3 4.5 3 3 3-3" /></svg></summary>
               <form id="external-link-form" class="external-link-form">
-                <label>Account or item label
+                <label>Label
                   <input id="ext-link-label" maxlength="160" required placeholder="e.g. Work — Prod Admin">
                 </label>
                 <label>Kind
                   <select id="ext-link-kind">
-                    <option value="login">Login (password in manager)</option>
-                    <option value="sso">SSO (identity provider only)</option>
-                    <option value="sensitive-note">Sensitive note (manager Secure Note)</option>
+                    <option value="login">Login</option>
+                    <option value="sso">SSO</option>
+                    <option value="sensitive-note">Secure note</option>
                   </select>
                 </label>
-                <label id="ext-link-url-wrap">Approved HTTPS login destination
+                <label id="ext-link-url-wrap">Approved HTTPS login URL
                   <input id="ext-link-url" type="url" placeholder="https://login.example.com/sign-in">
                 </label>
                 <label>Manager item link (optional)
@@ -841,10 +1213,10 @@
                 </label>
                 <label class="checkbox-label">
                   <input id="ext-link-preferred" type="checkbox">
-                  Preferred entry for this page
+                  Preferred login
                 </label>
                 <div class="logins-actions-row">
-                  <button type="submit" class="button primary small">Save association</button>
+                  <button type="submit" class="button primary small">Save</button>
                 </div>
               </form>
             </details>

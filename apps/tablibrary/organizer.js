@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { PINNED_CATEGORY, isPinnedTab } from "./query.js";
+import { isPinnedTab, PINNED_CATEGORY } from "./query.js";
 
 export const BATCH_THRESHOLD = 180;
 export const DEFAULT_BATCH_SIZE = 150;
@@ -146,8 +146,7 @@ export function canonicalUrlKey(rawUrl) {
     return trimmed;
   }
   const host = parsed.hostname.toLowerCase();
-  const port =
-    parsed.port === "80" || parsed.port === "443" ? "" : parsed.port;
+  const port = parsed.port === "80" || parsed.port === "443" ? "" : parsed.port;
   let pathname = parsed.pathname || "/";
   if (pathname.length > 1) {
     pathname = pathname.replace(/\/+$/, "") || "/";
@@ -170,7 +169,12 @@ export function canonicalUrlKey(rawUrl) {
 }
 
 /** The page saved in a library under the same canonical URL, if any. */
-export function findPageByUrl(tabs, workspaceId, url, { excludeId = null } = {}) {
+export function findPageByUrl(
+  tabs,
+  workspaceId,
+  url,
+  { excludeId = null } = {},
+) {
   const key = canonicalUrlKey(url);
   if (!key) return null;
   return tabs.find((tab) =>
@@ -188,6 +192,23 @@ export function uniqueByCanonicalUrl(tabs) {
     seen.add(key);
     return true;
   });
+}
+
+/**
+ * Whether an open page starts checked when saving open pages: web pages only,
+ * excluding TabLibrary itself. Browser, extension, and file pages stay
+ * selectable but unchecked.
+ */
+export function isImportPreselected(url, libraryOrigin = "") {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return false;
+    }
+    return !libraryOrigin || parsed.origin !== libraryOrigin;
+  } catch {
+    return false;
+  }
 }
 
 function keeperScore(tab, originalIndex) {
@@ -505,7 +526,7 @@ export function buildOrganizationPrompt({
     `Pages (${sanitizedPages.length}):`,
     JSON.stringify(sanitizedPages),
     "",
-    'Return ONLY the JSON plan object, not the input pages array or a category/group mapping. Before replying, verify schemaVersion is 1, both updates and removals are arrays, and every referenced ID belongs to the pages above.',
+    "Return ONLY the JSON plan object, not the input pages array or a category/group mapping. Before replying, verify schemaVersion is 1, both updates and removals are arrays, and every referenced ID belongs to the pages above.",
   );
 
   const prompt = lines.join("\n");
@@ -741,7 +762,9 @@ export function parseAndValidatePlan(rawText, {
 
   // Reject chained removals where duplicateOf itself is removed
   for (const rem of aiRemovals) {
-    if (rem.duplicateOfLibraryId && aiRemovedSet.has(rem.duplicateOfLibraryId)) {
+    if (
+      rem.duplicateOfLibraryId && aiRemovedSet.has(rem.duplicateOfLibraryId)
+    ) {
       return failPlan(
         `Invalid removal: kept page "${
           rem.duplicateOfTab?.title || rem.duplicateOfLibraryId

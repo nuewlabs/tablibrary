@@ -1319,6 +1319,7 @@ impl Library {
         &self,
         backup_dir: &Path,
         retain: usize,
+        credential_library_id: Option<&str>,
     ) -> Result<PathBuf, LibraryError> {
         ensure_private_dir(backup_dir)?;
         let stamp = Timestamp::now().strftime("%Y%m%d-%H%M%S%.3f").to_string();
@@ -1329,8 +1330,40 @@ impl Library {
             counter += 1;
         }
         self.backup_to(&candidate)?;
+        if let Some(id) = credential_library_id {
+            Connection::open(&candidate)?.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES ('credential_backup_identity', ?1)",
+                [id],
+            )?;
+        }
         prune_backups(backup_dir, BACKUP_PREFIX, retain)?;
         Ok(candidate)
+    }
+}
+
+pub struct VaultRestoreLibrary {
+    pub backup_identity: Option<String>,
+    pub page_ids: std::collections::HashSet<String>,
+}
+
+impl VaultRestoreLibrary {
+    pub fn read(path: &Path) -> Result<Self, LibraryError> {
+        let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let backup_identity = conn
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'credential_backup_identity'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let mut stmt = conn.prepare("SELECT library_id FROM pages")?;
+        let page_ids = stmt
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            backup_identity,
+            page_ids,
+        })
     }
 }
 

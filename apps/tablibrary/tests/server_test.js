@@ -299,7 +299,8 @@ Deno.test("loadSeedLibrary prefers categorized seeds, normalizes raw exports, an
     assert.equal(missing, undefined);
 
     const empty = await Library.open(dbPath, {
-      seed: async () => (await loadSeedLibrary([join(directory, "missing.json")]))?.data,
+      seed: async () =>
+        (await loadSeedLibrary([join(directory, "missing.json")]))?.data,
     });
     assert.deepEqual(empty.read().data.tabs, []);
     assert.deepEqual(empty.read().data.groups, []);
@@ -400,7 +401,12 @@ Deno.test("multiple workspaces persist with colors, archived state, and validati
     assert.deepEqual(saved.data.workspaces, [
       { id: "personal", name: "Personal", color: 158, archived: false },
       { id: "client-a", name: "Client A", color: 210, archived: false },
-      { id: "old-client", name: "Old Client", color: undefined, archived: true }.color === undefined
+      ({
+          id: "old-client",
+          name: "Old Client",
+          color: undefined,
+          archived: true,
+        }).color === undefined
         ? { id: "old-client", name: "Old Client", archived: true }
         : {},
     ]);
@@ -409,8 +415,10 @@ Deno.test("multiple workspaces persist with colors, archived state, and validati
       const invalid of [
         (d) => d.workspaces = [],
         (d) => d.workspaces.push({ id: "all", name: "All", archived: false }),
-        (d) => d.workspaces.push({ id: "bad/id", name: "Bad", archived: false }),
-        (d) => d.workspaces.push({ id: "dup", name: "personal", archived: false }),
+        (d) =>
+          d.workspaces.push({ id: "bad/id", name: "Bad", archived: false }),
+        (d) =>
+          d.workspaces.push({ id: "dup", name: "personal", archived: false }),
         (d) => d.workspaces.forEach((ws) => ws.archived = true),
         (d) => d.workspaces[0].color = 400,
       ]
@@ -563,7 +571,11 @@ Deno.test("site icons API saves validated icons without changing the library rev
       const put = (body, headers = {}) =>
         fetch(origin + "/api/icons", {
           method: "PUT",
-          headers: { Origin: origin, "Content-Type": "application/json", ...headers },
+          headers: {
+            Origin: origin,
+            "Content-Type": "application/json",
+            ...headers,
+          },
           body: JSON.stringify(body),
         });
       const auth = { "X-Library-Token": initial.token };
@@ -605,7 +617,10 @@ Deno.test("site icons API saves validated icons without changing the library rev
 
       const openTargets = await fetch(origin + "/open-targets.js");
       assert.equal(openTargets.status, 200);
-      assert.match(await openTargets.text(), /export function resolvePageOpenTarget/);
+      assert.match(
+        await openTargets.text(),
+        /export function resolvePageOpenTarget/,
+      );
     } finally {
       await server.shutdown();
       await server.finished;
@@ -767,7 +782,9 @@ Deno.test("history API supports labeled snapshots, export, restore, delete, and 
 
       const qNeg = await (await fetch(
         origin +
-          `/api/ws/default/pages?q=${encodeURIComponent("-cat:Research -is:pinned")}`,
+          `/api/ws/default/pages?q=${
+            encodeURIComponent("-cat:Research -is:pinned")
+          }`,
       )).json();
       assert.equal(qNeg.total, 0);
 
@@ -846,7 +863,9 @@ Deno.test("history API supports labeled snapshots, export, restore, delete, and 
 
       const searchStructured = await (await fetch(
         `${origin}/api/ws/default/pages?q=${
-          encodeURIComponent('site:github.com is:stale cat:Documentation -is:pinned')
+          encodeURIComponent(
+            "site:github.com is:stale cat:Documentation -is:pinned",
+          )
         }`,
       )).json();
       assert.equal(searchStructured.total, 1);
@@ -931,7 +950,10 @@ Deno.test("library archive snapshots preserve across history limit and support c
         body: "{}",
       });
       assert.equal(emptyArch.status, 400);
-      assert.match(await emptyArch.text(), /Empty libraries cannot be archived/);
+      assert.match(
+        await emptyArch.text(),
+        /Empty libraries cannot be archived/,
+      );
 
       const archResp = await fetch(`${origin}/api/ws/client/archive`, {
         method: "POST",
@@ -1127,8 +1149,7 @@ Deno.test("moving a category to a new library and merging libraries persist atom
         name: "Research",
         archived: false,
       });
-      moveData.tabs.find((t) => t.libraryId === "p-1").workspaceId =
-        "research";
+      moveData.tabs.find((t) => t.libraryId === "p-1").workspaceId = "research";
 
       const moveResp = await fetch(`${origin}/api/library`, {
         method: "PUT",
@@ -1334,7 +1355,12 @@ Deno.test("browser discovery, target validation, /api/browsers, and workspace.op
     assert.equal(Boolean(browsers[2].permissionDenied), false);
 
     if (Deno.build.os !== "windows") {
-      const chromeLocalState = join(supportDir, "Google", "Chrome", "Local State");
+      const chromeLocalState = join(
+        supportDir,
+        "Google",
+        "Chrome",
+        "Local State",
+      );
       await Deno.chmod(chromeLocalState, 0o000);
       try {
         let blocked = false;
@@ -1344,13 +1370,20 @@ Deno.test("browser discovery, target validation, /api/browsers, and workspace.op
           blocked = true;
         }
         if (blocked) {
-          const deniedBrowsers = await discoverBrowsersWithRoots([appsDir], supportDir);
+          const deniedBrowsers = await discoverBrowsersWithRoots(
+            [appsDir],
+            supportDir,
+          );
           assert.equal(deniedBrowsers[0].id, "chrome");
           assert.deepEqual(deniedBrowsers[0].profiles, []);
           assert.equal(deniedBrowsers[0].permissionDenied, true);
 
           mergeConfiguredProfiles(deniedBrowsers, {
-            chrome: [{ id: "Profile 2", name: "Work", email: "w@example.test" }],
+            chrome: [{
+              id: "Profile 2",
+              name: "Work",
+              email: "w@example.test",
+            }],
           });
           assert.equal(Boolean(deniedBrowsers[0].permissionDenied), false);
           assert.equal(deniedBrowsers[0].profiles[0].id, "Profile 2");
@@ -1464,7 +1497,8 @@ Deno.test("browser discovery, target validation, /api/browsers, and workspace.op
       assert.equal(persistedConfig.port, 9123);
       assert.equal(persistedConfig.browserProfiles.chrome.length, 2);
 
-      const browsersAfterSave = await (await fetch(`${origin}/api/browsers`)).json();
+      const browsersAfterSave = await (await fetch(`${origin}/api/browsers`))
+        .json();
       assert.deepEqual(
         browsersAfterSave.configuredProfiles.chrome.map((p) => p.id),
         ["Default", "Profile 2"],

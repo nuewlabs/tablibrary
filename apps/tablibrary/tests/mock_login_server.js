@@ -161,6 +161,28 @@ const CHANGE_PASSWORD_HTML = htmlPage(
 </form>`,
 );
 
+const SPA_SHADOW_HTML = htmlPage(
+  "Acme Portal — SPA Shadow DOM Login",
+  `<h1>SPA Shadow DOM Login (No &lt;form&gt; Tag)</h1>
+<p class="sub">Inputs live inside an open ShadowRoot with generic attributes and no wrapping &lt;form&gt;.</p>
+<div id="shadow-host"></div>
+<script>
+  const host = document.getElementById("shadow-host");
+  const shadow = host.attachShadow({ mode: "open" });
+  shadow.innerHTML = \`
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <input id="spa-id" type="text" placeholder="Enter ID">
+      <input id="spa-secret" type="password" placeholder="Secret">
+      <button id="spa-go" type="button">Continue</button>
+    </div>
+  \`;
+  window.__readShadowValues = () => ({
+    id: shadow.getElementById("spa-id").value,
+    secret: shadow.getElementById("spa-secret").value,
+  });
+</script>`,
+);
+
 function handleRequest(req) {
   const path = new URL(req.url).pathname;
   const headers = {
@@ -178,6 +200,9 @@ function handleRequest(req) {
   }
   if (path === "/change-password") {
     return new Response(CHANGE_PASSWORD_HTML, { status: 200, headers });
+  }
+  if (path === "/login-spa-shadow") {
+    return new Response(SPA_SHADOW_HTML, { status: 200, headers });
   }
   return new Response("Not found", { status: 404 });
 }

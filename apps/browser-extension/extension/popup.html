@@ -9,134 +9,287 @@
     <script type="module" src="popup.js"></script>
   </head>
   <body>
-    <header class="head">
-      <img src="icons/icon-32.png" alt="" width="24" height="24">
-      <div class="head-text">
-        <h1>TabLibrary</h1>
-        <span id="port-badge" class="port-badge">:8765</span>
-      </div>
-      <button id="vault-lock-btn" type="button" class="btn small" hidden>Lock</button>
-    </header>
+    <div class="popup-shell">
+      <header class="head" id="main-head">
+        <img src="icons/icon-32.png" alt="" class="logo" width="22" height="22">
+        <span class="brand">TabLibrary</span>
+        <button id="btn-settings" type="button" class="icon-btn" title="Settings" aria-label="Settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>
+        </button>
+        <button id="lock-btn" type="button" class="icon-btn" title="Lock vault" aria-label="Lock vault" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+        </button>
+      </header>
 
-    <div class="tabs" role="tablist" aria-label="Extension views">
-      <button id="view-library" type="button" role="tab" aria-selected="true">Library</button>
-      <button id="view-vault" type="button" role="tab" aria-selected="false">Vault</button>
-    </div>
+      <header class="head sub" id="sub-head" hidden>
+        <button id="sub-back" type="button" class="icon-btn" title="Back" aria-label="Back">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+        <strong id="sub-title"></strong>
+        <span id="sub-ctx" class="sub-ctx"></span>
+      </header>
 
-    <div id="library-panel">
-      <main class="actions">
-        <button id="open-library" type="button" class="btn primary">
-          Open TabLibrary
-        </button>
-        <button id="save-current" type="button" class="btn">
-          Save this page…
-        </button>
-        <button id="import-open" type="button" class="btn">
-          Save open pages…
-        </button>
-        <div class="sep"></div>
-        <button id="export-json" type="button" class="btn secondary">
-          Export open pages as JSON…
-        </button>
-      </main>
-
-      <details id="settings" class="settings">
-        <summary>Settings</summary>
-        <form id="port-form" class="port-form">
-          <label>Local port
-            <input id="port-input" type="number" min="1" max="65535" required>
-          </label>
-          <div class="port-actions">
-            <button id="port-reset" type="button" class="link-btn">Default</button>
-            <button type="submit" class="btn small">Save</button>
+      <!-- Current page -->
+      <div id="main-view" class="view">
+        <main class="body">
+          <div class="page-card">
+            <span class="fav" id="page-fav" aria-hidden="true"></span>
+            <div class="page-meta">
+              <div class="page-title" id="page-title"></div>
+              <div class="page-host" id="page-host"></div>
+            </div>
+            <button id="page-open" type="button" class="save-toggle is-saved" title="Open in TabLibrary" aria-label="Open in TabLibrary" hidden>
+              <svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+            </button>
+            <button id="page-save" type="button" class="save-toggle" title="Save page" aria-label="Save page" hidden>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/><path d="M12 7v6M9 10h6"/></svg>
+            </button>
           </div>
-        </form>
-      </details>
+
+          <div id="capture-banner" class="banner" hidden>
+            <div>
+              <div class="banner-title" id="capture-title"></div>
+              <div class="banner-sub" id="capture-sub"></div>
+            </div>
+            <div class="banner-acts">
+              <button id="capture-save" type="button" class="btn primary sm grow"></button>
+              <button id="capture-dismiss" type="button" class="btn ghost sm">Not now</button>
+            </div>
+          </div>
+
+          <section id="notes-sec" class="section" hidden>
+            <div class="sec-head">
+              <span class="sec-title">Notes</span>
+              <button id="notes-copy" type="button" class="icon-btn" title="Copy notes" aria-label="Copy notes" data-icon="copy"></button>
+              <button id="notes-edit" type="button" class="icon-btn" title="Edit note" aria-label="Edit note" data-icon="edit"></button>
+              <button id="notes-open-app" type="button" class="icon-btn" title="Open notes in TabLibrary" aria-label="Open notes in TabLibrary" data-icon="external"></button>
+            </div>
+            <div id="notes-text" class="notes-text"></div>
+            <button id="notes-empty" type="button" class="empty-add" hidden>
+              <span class="plus" data-icon="plus"></span><span>Add a note</span>
+            </button>
+          </section>
+
+          <section id="logins-sec" class="section" hidden>
+            <div class="sec-head">
+              <span class="sec-title">Logins</span>
+              <button id="login-add" type="button" class="icon-btn" title="Add login" aria-label="Add login" data-icon="plus"></button>
+            </div>
+            <div id="logins-list"></div>
+            <button id="logins-empty" type="button" class="empty-add" hidden>
+              <span class="plus" data-icon="plus"></span><span>Add a login for <b id="logins-empty-host"></b></span>
+            </button>
+            <p id="logins-http-hint" class="sec-hint" hidden>Fill works on HTTPS pages only.</p>
+          </section>
+
+          <section id="secure-sec" class="section" hidden>
+            <div class="sec-head"><span class="sec-title">Secure note</span></div>
+            <div id="secure-list"></div>
+            <button id="secure-empty" type="button" class="empty-add" hidden>
+              <span class="plus" data-icon="plus"></span><span>Add a secure note</span>
+            </button>
+          </section>
+
+          <section id="locked-sec" class="section" hidden>
+            <div class="sec-head"><span class="sec-title">Logins &amp; secure note</span></div>
+            <div class="locked-box">
+              <div class="locked-sum"><span data-icon="lock"></span><span id="locked-sum"></span></div>
+              <div id="quick-unlock-box" class="stack" hidden>
+                <button id="quick-unlock-btn" type="button" class="btn primary">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4"/><path d="M14 13.12c0 2.38 0 6.38-1 8.88"/><path d="M17.29 21.02c.12-.6.43-2.3.5-3.02"/><path d="M2 12a10 10 0 0 1 18-6"/><path d="M2 16h.01"/><path d="M21.8 16c.2-2 .131-5.354 0-6"/><path d="M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2"/><path d="M8.65 22c.21-.66.45-1.32.57-2"/><path d="M9 6.8a6 6 0 0 1 9 5.2v2"/></svg>
+                  Unlock with Touch ID
+                </button>
+                <button id="use-passphrase" type="button" class="link">Use master passphrase</button>
+              </div>
+              <form id="unlock-form" class="stack" hidden>
+                <div class="inline-unlock">
+                  <input id="unlock-pass" class="input" type="password" autocomplete="off" placeholder="Master passphrase" aria-label="Master passphrase">
+                  <input id="unlock-recovery" class="input" type="password" autocomplete="off" placeholder="Offline recovery key" aria-label="Offline recovery key" hidden>
+                  <button type="submit" class="btn primary">Unlock</button>
+                </div>
+                <input id="unlock-totp" class="input" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="Authenticator code" aria-label="Authenticator code" hidden>
+                <p id="unlock-hint" class="hint" hidden>Leave the code empty to approve with Touch ID.</p>
+                <button id="toggle-recovery" type="button" class="link">Use offline recovery key</button>
+              </form>
+            </div>
+          </section>
+
+          <section id="setup-sec" class="section" hidden>
+            <div class="sec-head"><span class="sec-title">Logins &amp; secure note</span></div>
+            <div id="setup-enable" class="setup-box" hidden>
+              <p>Fill logins and read secure notes from your Local Vault on this computer.</p>
+              <button id="enable-btn" type="button" class="btn primary">Enable Local Vault</button>
+            </div>
+            <div id="setup-host" class="setup-box" hidden>
+              <p id="setup-host-msg"></p>
+              <div class="cmd-row">
+                <code>tablibrary vault init</code>
+                <button type="button" class="icon-btn" title="Copy command" aria-label="Copy command" data-icon="copy" data-copy-cmd="tablibrary vault init"></button>
+              </div>
+              <div class="cmd-row">
+                <code>tablibrary vault install-host --browser chrome</code>
+                <button type="button" class="icon-btn" title="Copy command" aria-label="Copy command" data-icon="copy" data-copy-cmd="tablibrary vault install-host --browser chrome"></button>
+              </div>
+              <button id="retry-btn" type="button" class="btn">Retry</button>
+            </div>
+            <form id="pair-form" class="setup-box" hidden>
+              <p>Pair this browser profile with your Local Vault.</p>
+              <div class="inline-unlock">
+                <input id="pair-label" class="input" type="text" value="Browser profile" maxlength="80" required aria-label="Profile name">
+                <button type="submit" class="btn primary">Pair</button>
+              </div>
+            </form>
+          </section>
+
+          <div id="other-notice" class="notice" hidden>This tab can't be saved. Logins and notes work on web pages.</div>
+        </main>
+        <footer class="foot">
+          <button id="save-all" type="button" class="btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+            <span id="save-all-label">Save pages</span>
+          </button>
+          <span class="spacer"></span>
+          <button id="open-library" type="button" class="btn ghost">
+            Open TabLibrary
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg>
+          </button>
+        </footer>
+      </div>
+
+      <form id="notes-form" class="view" hidden>
+        <div class="body">
+          <label class="field">
+            <span class="field-label">Markdown</span>
+            <textarea id="notes-editor" class="input note-edit" placeholder="Notes for this page…" spellcheck="true"></textarea>
+          </label>
+        </div>
+        <footer class="foot">
+          <span class="hint">Stored unencrypted</span>
+          <span class="spacer"></span>
+          <button id="notes-cancel" type="button" class="btn">Cancel</button>
+          <button id="notes-save" type="submit" class="btn primary">Save</button>
+        </footer>
+      </form>
+
+      <!-- Add or edit login -->
+      <form id="login-form" class="view" hidden>
+        <input id="login-id" type="hidden">
+        <div class="body">
+          <label class="field">
+            <span class="field-label">Username or email</span>
+            <input id="login-user" class="input" type="text" autocomplete="off" placeholder="name@example.com">
+          </label>
+          <label id="login-pass-wrap" class="field">
+            <span class="field-label"><span>Password</span><span id="login-gen-meta" class="meta" hidden></span></span>
+            <span class="pw-box">
+              <input id="login-pass" class="input" type="password" autocomplete="off" placeholder="Enter or generate">
+              <span class="pw-acts">
+                <button id="login-pass-toggle" type="button" class="icon-btn" title="Show password" aria-label="Show password">
+                  <svg class="eye-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+                  <svg class="eye-off" hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.53 13.53 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/></svg>
+                </button>
+                <button id="login-gen" type="button" class="icon-btn accent" title="Generate password" aria-label="Generate password">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z"/></svg>
+                </button>
+              </span>
+            </span>
+          </label>
+          <button id="login-more-toggle" type="button" class="disclosure" aria-expanded="false">More options</button>
+          <div id="login-more" class="stack" hidden>
+            <label class="field">
+              <span class="field-label">Label</span>
+              <input id="login-label" class="input" type="text" maxlength="160">
+            </label>
+            <label class="field">
+              <span class="field-label">Sign-in page</span>
+              <input id="login-url" class="input" type="url" placeholder="https://login.example.com/sign-in">
+            </label>
+            <label class="field">
+              <span class="field-label">Only for paths starting with</span>
+              <input id="login-path" class="input" type="text" maxlength="256" placeholder="/portal/hr">
+            </label>
+            <label class="check">
+              <input id="login-sso" type="checkbox">
+              <span>Signs in with SSO (no password)</span>
+            </label>
+          </div>
+          <p id="login-save-hint" class="hint" hidden>Saving also opens TabLibrary to save this page.</p>
+        </div>
+        <footer class="foot">
+          <button id="login-delete" type="button" class="btn danger-subtle" hidden>Delete</button>
+          <span class="spacer"></span>
+          <button id="login-cancel" type="button" class="btn">Cancel</button>
+          <button type="submit" class="btn primary">Save</button>
+        </footer>
+      </form>
+
+      <!-- Secure note -->
+      <div id="secure-view" class="view" hidden>
+        <div class="body">
+          <div id="secure-toolbar" class="toolbar">
+            <div class="seg" role="group" aria-label="Secure note mode">
+              <button id="secure-mode-read" type="button" aria-pressed="true">Read</button>
+              <button id="secure-mode-edit" type="button" aria-pressed="false">Edit</button>
+            </div>
+            <span class="spacer"></span>
+            <button id="secure-copy" type="button" class="icon-btn" title="Copy secure note" aria-label="Copy secure note" data-icon="copy"></button>
+            <button id="secure-hide" type="button" class="icon-btn" title="Hide secure note" aria-label="Hide secure note" data-icon="eye-off"></button>
+          </div>
+          <pre id="secure-read" class="note-read"></pre>
+          <textarea id="secure-edit" class="input note-edit" placeholder="Recovery codes, API keys, license keys…" aria-label="Secure note" hidden></textarea>
+        </div>
+        <footer class="foot">
+          <span id="secure-hint" class="hint">Encrypted in your Local Vault</span>
+          <button id="secure-delete" type="button" class="btn danger-subtle" hidden>Delete</button>
+          <span class="spacer"></span>
+          <button id="secure-cancel" type="button" class="btn" hidden>Cancel</button>
+          <button id="secure-save" type="button" class="btn primary" hidden>Save</button>
+        </footer>
+      </div>
+
+      <!-- Settings -->
+      <div id="settings-view" class="view" hidden>
+        <div class="body">
+          <section class="section">
+            <label class="kv switch-row">
+              <span>
+                <b>Detect sign-ins</b>
+                <span class="kv-sub">Offer to save new logins and password changes</span>
+              </span>
+              <input id="automonitor-toggle" type="checkbox" class="switch">
+            </label>
+          </section>
+          <section class="section">
+            <div class="kv"><span>Local Vault</span><b id="settings-vault-state">Checking…</b></div>
+            <div class="kv"><span>Auto-lock</span><b>5 minutes idle</b></div>
+            <form id="port-form" class="kv">
+              <span>Local port</span>
+              <span class="port-inline">
+                <input id="port-input" class="input port" type="number" min="1" max="65535" required aria-label="Local port">
+                <button type="submit" class="btn sm">Save</button>
+                <button id="port-reset" type="button" class="btn ghost sm" hidden>Default</button>
+              </span>
+            </form>
+          </section>
+          <section class="section">
+            <div class="kv"><span>Open pages</span><button id="export-json" type="button" class="btn sm">Export as JSON</button></div>
+            <div class="kv"><span>Vault security</span><button id="open-vault-settings" type="button" class="btn sm">Open in TabLibrary</button></div>
+          </section>
+        </div>
+      </div>
+
+      <p id="status" class="status" role="status" hidden></p>
+      <button id="link-retry" type="button" class="btn" hidden>Retry page links</button>
     </div>
 
-    <section id="vault-panel" class="vault-panel" hidden>
-      <!-- 1. Opt-in permissions onboarding -->
-      <div id="vault-onboard" class="vault-box" hidden>
-        <p class="vault-note">
-          <strong>Opt-in Local Vault:</strong> Connects to your local encrypted
-          <code>tablibrary.vault</code> via native messaging and fills only the
-          active HTTPS tab when you click <strong>Fill</strong>. Never requests
-          access to all websites.
-        </p>
-        <button id="vault-enable-btn" type="button" class="btn primary">
-          Enable Local Vault
-        </button>
-      </div>
-
-      <!-- 2. Host or vault not ready -->
-      <div id="vault-host-missing" class="vault-box" hidden>
-        <p id="vault-host-msg" class="vault-note"></p>
-        <code class="vault-cmd">tablibrary vault init</code>
-        <code class="vault-cmd">tablibrary vault install-host --browser chrome</code>
-        <button id="vault-retry-btn" type="button" class="btn">Retry connection</button>
-      </div>
-
-      <!-- 3. Per-profile pairing -->
-      <form id="vault-pair-form" class="vault-box" hidden>
-        <p class="vault-note">
-          Pair this browser profile with your local vault. Pairing credentials
-          stay device-local and can be revoked anytime.
-        </p>
-        <label class="vault-field">Profile name
-          <input id="vault-pair-label" type="text" value="Browser profile" maxlength="80" required>
-        </label>
-        <button type="submit" class="btn primary">Pair this profile</button>
-      </form>
-
-      <!-- 4. Locked vault -->
-      <form id="vault-unlock-form" class="vault-box" hidden>
-        <p class="vault-note">
-          <strong>Vault is locked.</strong> Unlocks in-memory inside the native
-          broker and locks automatically after idle timeout.
-        </p>
-        <label id="vault-pass-wrap" class="vault-field">Master passphrase
-          <input id="vault-passphrase" type="password" autocomplete="off">
-        </label>
-        <label id="vault-totp-wrap" class="vault-field" hidden>6-digit authenticator code
-          <input id="vault-totp" type="text" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="off">
-          <span class="vault-hint">Local unlock verification (does not replace passphrase key protection).</span>
-        </label>
-        <label id="vault-recovery-wrap" class="vault-field" hidden>Offline recovery key
-          <input id="vault-recovery" type="password" placeholder="XXXX-XXXX-…" autocomplete="off">
-        </label>
-        <div class="vault-row">
-          <button type="submit" class="btn primary" style="flex:1">Unlock Vault</button>
-          <button id="vault-toggle-recovery" type="button" class="link-btn">Recovery key</button>
-        </div>
-      </form>
-
-      <!-- 5. Unlocked vault -->
-      <div id="vault-unlocked-view" class="vault-box" hidden>
-        <div id="vault-origin-strip" class="origin-strip"></div>
-        <div id="vault-entries-list" class="vault-entries"></div>
-
-        <details id="vault-add-details" class="settings">
-          <summary>+ Save login for this origin</summary>
-          <form id="vault-add-form" class="vault-box" style="margin-top:8px">
-            <label class="vault-field">Label
-              <input id="vault-add-label" type="text" maxlength="160" required placeholder="e.g. Work Admin">
-            </label>
-            <label class="vault-field">Username or email
-              <input id="vault-add-user" type="text" autocomplete="off" placeholder="name@example.com">
-            </label>
-            <label class="vault-field">Password
-              <div class="vault-row">
-                <input id="vault-add-pass" type="password" autocomplete="off" style="flex:1">
-                <button id="vault-gen-btn" type="button" class="btn small">Generate</button>
-              </div>
-              <span id="vault-gen-meta" class="vault-hint" hidden></span>
-            </label>
-            <button type="submit" class="btn primary">Save to Local Vault</button>
-          </form>
-        </details>
-      </div>
-    </section>
-
-    <p id="status" class="status" role="status" hidden></p>
+    <template id="icon-defs">
+      <svg data-name="copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+      <svg data-name="edit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+      <svg data-name="eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+      <svg data-name="eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.53 13.53 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/></svg>
+      <svg data-name="lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+      <svg data-name="plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      <svg data-name="external" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg>
+    </template>
   </body>
 </html>

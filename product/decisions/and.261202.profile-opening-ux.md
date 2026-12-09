@@ -32,15 +32,14 @@ workspaces, but opening pages into the right profile has three gaps:
   library, or search results without changing saved settings.
 - Keep default-profile editing inside each level's Edit dialog so there is one
   place to manage saved settings.
-- Replace duplicate hover icon bars with a single always-visible `⋯` trigger
-  that opens smoothly on mouse hover and pins on click.
+- Use a single always-visible vertical `⋮` menu trigger across page rows,
+  category headers, and displayed-pages actions that opens on click and
+  supports keyboard access.
 - Fall back gracefully down `Page → Category → Library → System default` when a
   saved profile is unavailable, avoiding blocking modals during opening.
 
 ### Non-Goals
-- Opening pages on hover without a click.
-- Adding a row-wide hover trigger for context menus (resting on a row while
-  reading or clicking a title should stay quiet).
+- Opening pages or action menus on hover.
 - Changing SQLite table schemas or requiring a database migration.
 
 ## 3. Accepted Design
@@ -75,34 +74,34 @@ Every page resolves its opening target from most specific to broadest:
   badge representing the library baseline.
 - **Category headers & page rows:** show a profile badge only when the category
   or page defines its own setting (not when inheriting). On page rows, the
-  override badge aligns in a right-hand cluster beside the saved age and `⋯` so
-  long domains never clip it.
+  override badge sits at the right end of the URL line beside the page details
+  button and saved age, so long URLs never clip it.
 - Clicking any profile badge opens that level's Edit dialog and focuses its
   **Opens in** control.
 
-### 3.3 Always-visible `⋯` and hover-to-open menus
+### 3.3 Page-row actions and click-open menus
 
 - **Page title click:** clicking a page title opens it in its resolved saved
-  profile.
-- **Single trigger:** page rows and category headers always display `⋯` (muted
-  at rest, full contrast on hover, focus, or when open). The desktop hover icon
-  bars on rows and category cards are removed.
-- **Mouse hover behavior:**
-  - Resting a mouse pointer on `⋯` opens the menu after `150 ms` (`75 ms` when
-    switching from another hover-opened menu) without moving keyboard focus.
-  - Moving across the gap between `⋯` and the menu keeps the menu open via an
-    invisible hover bridge.
-  - Leaving both `⋯` and the menu closes it after `250 ms`. Scrolling closes a
-    hover-opened menu immediately.
-  - Clicking `⋯` pins the menu open and moves focus into it; clicking again or
-    pressing `Esc` closes it.
-  - Touch and keyboard users open the menu via tap or `Enter`/`Space`.
+  profile. Cmd/Ctrl-click retains the browser's background-tab behavior.
+- **Page pane:** clicking outside the title and other controls on a page row
+  opens its page pane. Each row also has a visible **Page** button.
+- **Keyboard actions:** **Enter** opens the selected page, **Cmd/Ctrl+I** opens
+  its pane, **Cmd/Ctrl+K** opens its action menu, and **Cmd/Ctrl+Enter** opens
+  the page in a background tab when the extension is connected. Cmd is used on
+  macOS and Ctrl on Windows/Linux. On macOS, Ctrl-click remains the browser's
+  secondary-click gesture.
+- **Action menus:** page rows and category headers always display `⋯` (muted at
+  rest, full contrast on hover, focus, or when open). Click `⋯` to open the
+  menu and move focus into it; click it again or press `Esc` to close it. Menus
+  do not open on hover.
+- **Shortcut hints:** the row menu trigger shows **Cmd/Ctrl+K** in its tooltip;
+  the **Page** action shows **Cmd/Ctrl+I** in the menu.
 - **Responsive menu layout:**
   - Actions render as compact horizontal icon-only tiles with instant tooltips
     (`data-tip`) when space allows, and stack vertically with text labels via a
     CSS container query (`@container`) when the menu is narrow.
-  - **Page menu:** **`👤 ▾`** (opens the one-time profile dropdown), **Copy**,
-    **Edit**, **Remove**, plus a footer line showing where clicking the title
+  - **Page menu:** **`👤 ▾`** (opens the one-time profile dropdown), **Page**,
+    **Copy**, **Remove**, plus a footer line showing where clicking the title
     opens the page.
   - **Category menu:** **`↗ ▾`** (opens the profile dropdown with new-window
     grouping), **Filter**, **Edit**, **Order**, plus a footer showing the
@@ -151,10 +150,10 @@ Every page resolves its opening target from most specific to broadest:
 - **No schema migration:** storing `categoryOpenTargets` and `tab.openTarget`
   in `extra` JSON columns keeps existing databases, exports, and snapshots
   backward compatible.
-- **Clean keyboard access:** because `⋯` is always visible in the DOM, keyboard
-  navigation (`Enter` on the selected row still opens the page, and `⋯` is
-  reachable and focusable) works consistently across desktop and touch
-  viewports.
+- **Keyboard access:** **Enter** opens the selected page, **Cmd/Ctrl+I** opens
+  its pane, **Cmd/Ctrl+K** opens its action menu, and **Cmd/Ctrl+Enter** opens a
+  background tab when the extension is connected. The visible **Page** and `⋯`
+  buttons remain reachable by keyboard across desktop and touch viewports.
 - **Discovery dependency:** availability checks only flag a profile as
   unavailable after `/api/browsers` has successfully loaded, preventing false
   warnings while browser discovery is in flight or unavailable.

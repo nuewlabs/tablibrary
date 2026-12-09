@@ -17,7 +17,7 @@ use tablibrary::paths::{
 };
 use tablibrary::server::{ServerConfig, probe_health, start_server, wait_for_shutdown_signal};
 use tablibrary::service::{migrate_db, open_browser, service_command};
-use tablibrary::storage::Library;
+use tablibrary::storage::{Library, VaultRestoreLibrary};
 use tablibrary::vault::{CredentialStore, KdfParams};
 use zeroize::Zeroizing;
 
@@ -161,10 +161,18 @@ enum VaultAction {
         #[arg(long, value_enum, default_value_t = BrowserCliTarget::Chrome)]
         browser: BrowserCliTarget,
     },
-    /// Export an authenticated encrypted vault backup (excludes device pairings)
+    /// Export an encrypted vault backup (excludes device pairings and quick unlock)
     Backup { path: PathBuf },
     /// Restore an authenticated encrypted vault backup
-    Restore { path: PathBuf },
+    Restore {
+        path: PathBuf,
+        /// Confirm replacement of an existing vault
+        #[arg(long)]
+        replace: bool,
+        /// Restore credentials without any page links
+        #[arg(long)]
+        entries_only: bool,
+    },
     /// List device-local extension pairings
     Pairings,
     /// Revoke an extension pairing by ID
@@ -340,7 +348,12 @@ fn run() -> Result<(), LibraryError> {
             let retention =
                 retain.unwrap_or(config.backup_retention.unwrap_or(DEFAULT_BACKUP_RETENTION));
             let library = open_library(&paths, None, None)?;
-            let dest = library.create_rotated_backup(&paths.backups_dir, retention)?;
+            let settings = CredentialStore::new(&paths.data_dir).load_or_create_settings()?;
+            let dest = library.create_rotated_backup(
+                &paths.backups_dir,
+                retention,
+                Some(&settings.library_instance_id),
+            )?;
             println!("Backup saved: {}", dest.display());
             Ok(())
         }
@@ -482,8 +495,24 @@ fn run() -> Result<(), LibraryError> {
                     println!("Encrypted vault backup saved: {}", path.display());
                     Ok(())
                 }
-                VaultAction::Restore { path } => {
-                    store.restore_encrypted_backup(&path, None)?;
+                VaultAction::Restore {
+                    path,
+                    replace,
+                    entries_only,
+                } => {
+                    let library = if !entries_only && paths.db_path.try_exists()? {
+                        Some(VaultRestoreLibrary::read(&paths.db_path)?)
+                    } else {
+                        None
+                    };
+                    let pass = read_vault_passphrase("Enter the backup's master passphrase: ")?;
+                    store.restore_encrypted_backup(
+                        &path,
+                        &pass,
+                        library.as_ref(),
+                        replace,
+                        entries_only,
+                    )?;
                     println!("Encrypted vault restored from: {}", path.display());
                     Ok(())
                 }
@@ -517,21 +546,24 @@ fn run() -> Result<(), LibraryError> {
 }
 
 fn read_new_passphrase() -> Result<Zeroizing<String>, LibraryError> {
+    let first = read_vault_passphrase("Enter new master passphrase (min 8 chars): ")?;
     if io::stdin().is_terminal() {
-        eprint!("Enter new master passphrase (min 8 chars): ");
-        io::stderr().flush()?;
-        let first = Zeroizing::new(rpassword::read_password()?);
-        eprint!("Confirm master passphrase: ");
-        io::stderr().flush()?;
-        let confirm = Zeroizing::new(rpassword::read_password()?);
+        let confirm = read_vault_passphrase("Confirm master passphrase: ")?;
         if *first != *confirm {
             return Err(LibraryError::Validation(
                 "Passphrases did not match.".into(),
             ));
         }
-        return Ok(first);
     }
-    // Non-interactive piped stdin (e.g. scripts/tests): read one line without echo.
+    Ok(first)
+}
+
+fn read_vault_passphrase(prompt: &str) -> Result<Zeroizing<String>, LibraryError> {
+    if io::stdin().is_terminal() {
+        eprint!("{prompt}");
+        io::stderr().flush()?;
+        return Ok(Zeroizing::new(rpassword::read_password()?));
+    }
     let mut line = Zeroizing::new(String::new());
     io::stdin().lock().read_line(&mut line)?;
     let trimmed = line.trim_end_matches(&['\r', '\n'][..]).to_string();

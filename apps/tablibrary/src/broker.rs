@@ -2,12 +2,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::extension::BrowserTarget;
-use crate::model::LibraryError;
+use crate::model::{LibraryError, validate_note_markdown};
+use crate::organizer::canonical_url_key;
+use crate::paths::DB_FILE_NAME;
+use crate::presence::{request_user_presence, user_presence_available};
+use crate::storage::{Library, now_iso_utc};
 use crate::vault::{
     CredentialEntry, CredentialStore, EntryKind, GeneratorPolicy, VaultSession, generate_secret,
-    normalize_https_origin, origin_matches_approved,
+    normalize_https_origin, origin_matches_approved, path_matches_prefix,
 };
 use directories::BaseDirs;
+use rusqlite::{Connection, OpenFlags};
 use serde_json::{Value, json};
 use std::fs;
 use std::io::{self, Read, Write};
@@ -16,6 +21,7 @@ use std::path::{Path, PathBuf};
 pub const NATIVE_HOST_NAME: &str = "com.nuewlabs.tablibrary.vault";
 pub const DEFAULT_EXTENSION_ID: &str = "knamkfagnbeolkffeiphkomdbkncoebe";
 pub const MAX_NATIVE_MESSAGE_BYTES: usize = 1024 * 1024;
+const TOUCH_ID_UNLOCK_REASON: &str = "unlock your TabLibrary Local Vault";
 
 pub fn native_host_manifest_path(browser: BrowserTarget) -> Result<PathBuf, LibraryError> {
     let base = BaseDirs::new()
@@ -192,6 +198,7 @@ impl VaultBroker {
         let op = req.get("op").and_then(Value::as_str).unwrap_or("").trim();
         let res = match op {
             "status" => self.op_status(),
+            "ping" => Ok(json!({ "locked": !self.is_unlocked() })),
             "pair" => self.op_pair(req),
             "unlock" => self.op_unlock(req),
             "lock" => {
@@ -200,9 +207,17 @@ impl VaultBroker {
             }
             "generate" => self.op_generate(req),
             "list_entries_for_origin" => self.op_list_entries_for_origin(req),
+            "list_all_entries" => self.op_list_all_entries(req),
+            "list_saved_pages" => self.op_list_saved_pages(req),
+            "page_context" => self.op_page_context(req),
+            "update_page_note" => self.op_update_page_note(req),
             "get_fill_secret" => self.op_get_fill_secret(req),
+            "get_entry_secret" => self.op_get_entry_secret(req),
             "upsert_entry" => self.op_upsert_entry(req),
+            "approve_origin" => self.op_approve_origin(req),
+            "delete_entry" => self.op_delete_entry(req),
             "bind_page" => self.op_bind_page(req),
+            "unbind_page" => self.op_unbind_page(req),
             "get_sensitive_note" => self.op_get_sensitive_note(req),
             _ => Err(LibraryError::Validation(format!(
                 "Unsupported broker operation '{op}'."
@@ -221,7 +236,10 @@ impl VaultBroker {
             "provider": settings.provider,
             "initialized": self.store.vault_exists(),
             "locked": locked,
-            "totpEnabled": self.store.has_totp_enabled().unwrap_or(false)
+            "totpEnabled": self.store.has_totp_enabled().unwrap_or(false),
+            "touchIdEnabled": self.store.has_user_presence_unlock().unwrap_or(false),
+            "touchIdAvailable": user_presence_available(),
+            "quickUnlockExpiresAt": self.store.quick_unlock_expires_at()
         }))
     }
 
@@ -251,15 +269,29 @@ impl VaultBroker {
 
     fn op_unlock(&mut self, req: &Value) -> Result<Value, LibraryError> {
         self.require_paired(req)?;
-        let session = if let Some(rec) = req.get("recoveryKey").and_then(Value::as_str) {
+        let session = if req.get("quickUnlock").and_then(Value::as_bool) == Some(true) {
+            self.store
+                .unlock_with_quick_unlock(|| request_user_presence(TOUCH_ID_UNLOCK_REASON))?
+        } else if let Some(rec) = req.get("recoveryKey").and_then(Value::as_str) {
             self.store.unlock_with_recovery_key(rec)?
         } else {
             let passphrase = req
                 .get("passphrase")
                 .and_then(Value::as_str)
                 .ok_or_else(|| LibraryError::Validation("passphrase is required.".into()))?;
-            let totp = req.get("totpCode").and_then(Value::as_str);
-            self.store.unlock_with_passphrase(passphrase, totp)?
+            let totp = req
+                .get("totpCode")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            if totp.is_none() && req.get("userPresence").and_then(Value::as_bool) == Some(true) {
+                self.store
+                    .unlock_with_passphrase_and_presence(passphrase, || {
+                        request_user_presence(TOUCH_ID_UNLOCK_REASON)
+                    })?
+            } else {
+                self.store.unlock_with_passphrase(passphrase, totp)?
+            }
         };
         self.session = Some(session);
         Ok(json!({ "locked": false }))
@@ -297,7 +329,8 @@ impl VaultBroker {
                     "label": e.label,
                     "username": e.username,
                     "tenantHint": e.tenant_hint,
-                    "approvedOrigins": e.approved_origins
+                    "approvedOrigins": e.approved_origins,
+                    "matchPathPrefix": e.match_path_prefix
                 })
             })
             .collect();
@@ -305,6 +338,229 @@ impl VaultBroker {
             "origin": normalized,
             "entries": summaries
         }))
+    }
+
+    fn op_list_all_entries(&mut self, req: &Value) -> Result<Value, LibraryError> {
+        self.require_paired(req)?;
+        let settings = self.store.load_or_create_settings()?;
+        let session = self
+            .session
+            .as_mut()
+            .ok_or_else(|| LibraryError::Validation("Vault is locked.".into()))?;
+        let (entries, bindings) = self.store.list_entries_and_bindings(session)?;
+        let summaries: Vec<Value> = entries
+            .into_iter()
+            .map(|e| {
+                let linked_pages: Vec<String> = bindings
+                    .iter()
+                    .filter(|b| {
+                        b.library_instance_id == settings.library_instance_id && b.entry_id == e.id
+                    })
+                    .map(|b| b.page_id.clone())
+                    .collect();
+                json!({
+                    "id": e.id,
+                    "kind": e.kind,
+                    "label": e.label,
+                    "username": e.username,
+                    "loginUrl": e.login_url,
+                    "approvedOrigins": e.approved_origins,
+                    "matchPathPrefix": e.match_path_prefix,
+                    "tenantHint": e.tenant_hint,
+                    "linkedPageIds": linked_pages,
+                    "updatedAt": e.updated_at
+                })
+            })
+            .collect();
+        Ok(json!({ "entries": summaries }))
+    }
+
+    fn op_update_page_note(&self, req: &Value) -> Result<Value, LibraryError> {
+        self.require_paired(req)?;
+        let page_id = req
+            .get("pageId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| LibraryError::Validation("pageId is required.".into()))?;
+        let page_url = req
+            .get("pageUrl")
+            .and_then(Value::as_str)
+            .ok_or_else(|| LibraryError::Validation("pageUrl is required.".into()))?;
+        let expected = req
+            .get("expectedNotesMarkdown")
+            .and_then(Value::as_str)
+            .ok_or_else(|| LibraryError::Validation("expectedNotesMarkdown is required.".into()))?;
+        let text = req
+            .get("notesMarkdown")
+            .and_then(Value::as_str)
+            .ok_or_else(|| LibraryError::Validation("notesMarkdown must be text.".into()))?;
+        let note = validate_note_markdown(text)?;
+        let db_path = self.store.data_dir().join(DB_FILE_NAME);
+        if !db_path.is_file() {
+            return Err(LibraryError::NotFound(
+                "Save the page in TabLibrary first.".into(),
+            ));
+        }
+        let mut library = Library::open(&db_path, None, None)?;
+        let state = library.read()?;
+        let mut document = state.data;
+        let page = document
+            .get_mut("tabs")
+            .and_then(Value::as_array_mut)
+            .and_then(|tabs| {
+                tabs.iter_mut()
+                    .find(|page| page["libraryId"].as_str() == Some(page_id))
+            })
+            .ok_or_else(|| LibraryError::NotFound("The saved page no longer exists.".into()))?;
+        if page["url"]
+            .as_str()
+            .is_none_or(|url| canonical_url_key(url) != canonical_url_key(page_url))
+        {
+            return Err(LibraryError::Conflict(
+                "The page URL changed. Close and reopen the popup before saving.".into(),
+            ));
+        }
+        let current = page["notesMarkdown"].as_str().unwrap_or("");
+        if current != expected {
+            return Err(LibraryError::Conflict(
+                "The note changed elsewhere. Close and reopen the popup before saving.".into(),
+            ));
+        }
+        let saved_text = note.as_deref().unwrap_or("");
+        if current == saved_text {
+            return Ok(json!({ "pageId": page_id, "notesMarkdown": saved_text }));
+        }
+        let fields = page
+            .as_object_mut()
+            .ok_or_else(|| LibraryError::Validation("Invalid page record.".into()))?;
+        if let Some(text) = &note {
+            fields.insert("notesMarkdown".into(), json!(text));
+            fields.insert("noteUpdatedAt".into(), json!(now_iso_utc()));
+        } else {
+            fields.remove("notesMarkdown");
+            fields.remove("noteUpdatedAt");
+        }
+        library.save_with_label(&document, &state.version, Some("Before updating page note"))?;
+        Ok(json!({ "pageId": page_id, "notesMarkdown": saved_text }))
+    }
+
+    fn op_list_saved_pages(&self, req: &Value) -> Result<Value, LibraryError> {
+        self.require_paired(req)?;
+        let db_path = self.store.data_dir().join(DB_FILE_NAME);
+        if !db_path.is_file() {
+            return Ok(json!({ "pages": [] }));
+        }
+        let conn = Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let mut stmt =
+            conn.prepare("SELECT library_id, title, url FROM pages ORDER BY position LIMIT 1000")?;
+        let rows = stmt.query_map([], |row| {
+            Ok(json!({
+                "libraryId": row.get::<_, String>(0)?,
+                "title": row.get::<_, Option<String>>(1)?,
+                "url": row.get::<_, Option<String>>(2)?
+            }))
+        })?;
+        let mut pages = Vec::new();
+        for row in rows {
+            pages.push(row?);
+        }
+        Ok(json!({ "pages": pages }))
+    }
+
+    /// Non-secret details of the saved page matching `pageUrl`, available while the vault is
+    /// locked: title, category, Markdown notes, and how many logins and secure notes it has.
+    fn op_page_context(&self, req: &Value) -> Result<Value, LibraryError> {
+        self.require_paired(req)?;
+        let page_url = req
+            .get("pageUrl")
+            .and_then(Value::as_str)
+            .ok_or_else(|| LibraryError::Validation("pageUrl is required.".into()))?;
+        let key = canonical_url_key(page_url);
+        let db_path = self.store.data_dir().join(DB_FILE_NAME);
+        if key.is_empty() || !db_path.is_file() {
+            return Ok(json!({ "page": null }));
+        }
+        let conn = Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let mut stmt = conn.prepare(
+            "SELECT p.library_id, p.workspace_id, p.title, p.url, p.category, p.extra
+             FROM pages p JOIN workspaces w ON w.id = p.workspace_id
+             WHERE p.url IS NOT NULL
+             ORDER BY w.archived, w.position, p.position",
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let url: String = row.get(3)?;
+            if canonical_url_key(&url) != key {
+                continue;
+            }
+            let library_id: String = row.get(0)?;
+            let extra: Value = serde_json::from_str(&row.get::<_, String>(5)?)?;
+            let notes = extra
+                .get("notesMarkdown")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let counts = self
+                .store
+                .public_page_counts()
+                .ok()
+                .and_then(|mut all| all.remove(&library_id))
+                .unwrap_or_default();
+            return Ok(json!({
+                "page": {
+                    "libraryId": library_id,
+                    "workspaceId": row.get::<_, String>(1)?,
+                    "title": row.get::<_, Option<String>>(2)?,
+                    "url": url,
+                    "category": row.get::<_, String>(4)?,
+                    "notesMarkdown": notes,
+                    "loginCount": counts.login_count,
+                    "hasSecureNote": counts.has_sensitive_note
+                }
+            }));
+        }
+        Ok(json!({ "page": null }))
+    }
+
+    fn op_get_entry_secret(&mut self, req: &Value) -> Result<Value, LibraryError> {
+        self.require_paired(req)?;
+        let entry_id = req
+            .get("entryId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| LibraryError::Validation("entryId is required.".into()))?;
+        let session = self
+            .session
+            .as_mut()
+            .ok_or_else(|| LibraryError::Validation("Vault is locked.".into()))?;
+        let entries = self.store.list_entries(session)?;
+        let entry = entries
+            .into_iter()
+            .find(|e| e.id == entry_id)
+            .ok_or_else(|| LibraryError::NotFound(format!("Entry '{entry_id}' not found.")))?;
+        Ok(json!({
+            "id": entry.id,
+            "kind": entry.kind,
+            "label": entry.label,
+            "username": entry.username,
+            "password": entry.password,
+            "secureNote": entry.secure_note,
+            "loginUrl": entry.login_url,
+            "approvedOrigins": entry.approved_origins,
+            "matchPathPrefix": entry.match_path_prefix,
+            "tenantHint": entry.tenant_hint
+        }))
+    }
+
+    fn op_delete_entry(&mut self, req: &Value) -> Result<Value, LibraryError> {
+        self.require_paired(req)?;
+        let entry_id = req
+            .get("entryId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| LibraryError::Validation("entryId is required.".into()))?;
+        let session = self
+            .session
+            .as_mut()
+            .ok_or_else(|| LibraryError::Validation("Vault is locked.".into()))?;
+        self.store.delete_entry(session, entry_id)?;
+        Ok(json!({ "deleted": true, "entryId": entry_id }))
     }
 
     fn op_get_fill_secret(&mut self, req: &Value) -> Result<Value, LibraryError> {
@@ -333,6 +589,15 @@ impl VaultBroker {
                     .into(),
             ));
         }
+        let target_url = req
+            .get("pageUrl")
+            .and_then(Value::as_str)
+            .unwrap_or(origin_url);
+        if !path_matches_prefix(target_url, entry.match_path_prefix.as_deref()) {
+            return Err(LibraryError::Validation(
+                "Refused secret release: current path does not match entry path prefix.".into(),
+            ));
+        }
         Ok(json!({
             "entryId": entry.id,
             "origin": normalized,
@@ -351,11 +616,43 @@ impl VaultBroker {
             .session
             .as_mut()
             .ok_or_else(|| LibraryError::Validation("Vault is locked.".into()))?;
-        let saved = self.store.upsert_entry(session, entry)?;
+        let link = req
+            .get("bindPageId")
+            .and_then(Value::as_str)
+            .filter(|page| !page.is_empty())
+            .map(|page| {
+                (
+                    page,
+                    req.get("preferred").and_then(Value::as_bool) == Some(true),
+                )
+            });
+        let saved = self.store.upsert_entry_with_binding(session, entry, link)?;
         Ok(json!({
             "id": saved.id,
             "kind": saved.kind,
             "label": saved.label,
+            "approvedOrigins": saved.approved_origins,
+            "matchPathPrefix": saved.match_path_prefix
+        }))
+    }
+
+    fn op_approve_origin(&mut self, req: &Value) -> Result<Value, LibraryError> {
+        self.require_paired(req)?;
+        let entry_id = req
+            .get("entryId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| LibraryError::Validation("entryId is required.".into()))?;
+        let origin_url = req
+            .get("originUrl")
+            .and_then(Value::as_str)
+            .ok_or_else(|| LibraryError::Validation("originUrl is required.".into()))?;
+        let session = self
+            .session
+            .as_mut()
+            .ok_or_else(|| LibraryError::Validation("Vault is locked.".into()))?;
+        let saved = self.store.approve_origin(session, entry_id, origin_url)?;
+        Ok(json!({
+            "id": saved.id,
             "approvedOrigins": saved.approved_origins
         }))
     }
@@ -384,6 +681,26 @@ impl VaultBroker {
         Ok(serde_json::to_value(binding)?)
     }
 
+    fn op_unbind_page(&mut self, req: &Value) -> Result<Value, LibraryError> {
+        self.require_paired(req)?;
+        let page_id = req
+            .get("pageId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| LibraryError::Validation("pageId is required.".into()))?;
+        let entry_id = req
+            .get("entryId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| LibraryError::Validation("entryId is required.".into()))?;
+        let session = self
+            .session
+            .as_mut()
+            .ok_or_else(|| LibraryError::Validation("Vault is locked.".into()))?;
+        let removed = self
+            .store
+            .unbind_entry_from_page(session, page_id, entry_id)?;
+        Ok(json!({ "unbound": removed }))
+    }
+
     fn op_get_sensitive_note(&mut self, req: &Value) -> Result<Value, LibraryError> {
         self.require_paired(req)?;
         let page_id = req
@@ -395,8 +712,7 @@ impl VaultBroker {
             .session
             .as_mut()
             .ok_or_else(|| LibraryError::Validation("Vault is locked.".into()))?;
-        let bindings = self.store.list_bindings(session)?;
-        let entries = self.store.list_entries(session)?;
+        let (entries, bindings) = self.store.list_entries_and_bindings(session)?;
         let note_entry = bindings
             .into_iter()
             .filter(|b| {
@@ -468,6 +784,7 @@ mod tests {
                     pending_password: None,
                     login_url: Some("https://login.acme.example/sign-in".into()),
                     approved_origins: vec![],
+                    match_path_prefix: None,
                     tenant_hint: Some("prod".into()),
                     secure_note: None,
                     created_at: String::new(),
@@ -523,6 +840,24 @@ mod tests {
         }));
         assert_eq!(wrong_origin["ok"], false);
 
+        // Explicitly approving a sibling origin enables secret release for that origin.
+        let approved = broker.handle_message(&json!({
+            "op": "approve_origin",
+            "pairingId": pairing_id,
+            "pairingToken": pairing_token,
+            "entryId": entry.id,
+            "originUrl": "https://app.acme.example/dashboard"
+        }));
+        assert_eq!(approved["ok"], true);
+        let after_approve = broker.handle_message(&json!({
+            "op": "get_fill_secret",
+            "pairingId": pairing_id,
+            "pairingToken": pairing_token,
+            "entryId": entry.id,
+            "originUrl": "https://app.acme.example/login"
+        }));
+        assert_eq!(after_approve["ok"], true);
+
         let http_downgrade = broker.handle_message(&json!({
             "op": "get_fill_secret",
             "pairingId": pairing_id,
@@ -542,6 +877,57 @@ mod tests {
         }));
         assert_eq!(released["ok"], true);
         assert_eq!(released["data"]["password"], "canary-fill-secret-55");
+
+        // Bind to page, list_all_entries (passwordless), get_entry_secret, ping, and delete_entry.
+        let bound = broker.handle_message(&json!({
+            "op": "bind_page",
+            "pairingId": pairing_id,
+            "pairingToken": pairing_token,
+            "pageId": "page-ux-1",
+            "entryId": entry.id,
+            "preferred": true
+        }));
+        assert_eq!(bound["ok"], true);
+
+        let all = broker.handle_message(&json!({
+            "op": "list_all_entries",
+            "pairingId": pairing_id,
+            "pairingToken": pairing_token
+        }));
+        assert_eq!(all["ok"], true);
+        assert_eq!(all["data"]["entries"].as_array().unwrap().len(), 1);
+        assert_eq!(all["data"]["entries"][0]["linkedPageIds"][0], "page-ux-1");
+        assert!(!all.to_string().contains("canary-fill-secret-55"));
+
+        let detail = broker.handle_message(&json!({
+            "op": "get_entry_secret",
+            "pairingId": pairing_id,
+            "pairingToken": pairing_token,
+            "entryId": entry.id
+        }));
+        assert_eq!(detail["ok"], true);
+        assert_eq!(detail["data"]["password"], "canary-fill-secret-55");
+
+        let ping = broker.handle_message(&json!({ "op": "ping" }));
+        assert_eq!(ping["ok"], true);
+        assert_eq!(ping["data"]["locked"], false);
+
+        let saved_pages = broker.handle_message(&json!({
+            "op": "list_saved_pages",
+            "pairingId": pairing_id,
+            "pairingToken": pairing_token
+        }));
+        assert_eq!(saved_pages["ok"], true);
+        assert!(saved_pages["data"]["pages"].is_array());
+
+        let deleted = broker.handle_message(&json!({
+            "op": "delete_entry",
+            "pairingId": pairing_id,
+            "pairingToken": pairing_token,
+            "entryId": entry.id
+        }));
+        assert_eq!(deleted["ok"], true);
+        assert!(store.public_page_counts().unwrap().is_empty());
 
         // Lock immediately blocks further release.
         let locked = broker.handle_message(&json!({ "op": "lock" }));
@@ -564,6 +950,177 @@ mod tests {
             "passphrase": "broker-test-passphrase"
         }));
         assert_eq!(revoked["ok"], false);
+    }
+
+    #[test]
+    fn broker_page_note_saves_are_paired_conflict_checked_and_snapshot_preserving() {
+        let dir = TempDir::new().unwrap();
+        let mut library = Library::open(
+            &dir.path().join(DB_FILE_NAME),
+            Some(json!({
+                "schemaVersion": 1,
+                "workspaces": [{ "id": "default", "name": "Default", "archived": false }],
+                "groups": [],
+                "tabs": [{
+                    "libraryId": "note-page",
+                    "workspaceId": "default",
+                    "title": "Acme",
+                    "url": "https://acme.example/",
+                    "category": "Work",
+                    "groupId": -1,
+                    "tags": [],
+                    "notesMarkdown": "Original note"
+                }]
+            })),
+            None,
+        )
+        .unwrap();
+        let history_before = library.history(100).unwrap().len();
+        let mut broker = VaultBroker::new(CredentialStore::with_test_kdf(dir.path()));
+        let paired = broker.handle_message(&json!({ "op": "pair" }));
+        let mut request = json!({
+            "op": "update_page_note",
+            "pageId": "note-page",
+            "pageUrl": "https://acme.example/?utm_source=mail",
+            "expectedNotesMarkdown": "Original note",
+            "notesMarkdown": "\n## Running note\nKeep whitespace. \n"
+        });
+        assert_eq!(broker.handle_message(&request)["ok"], false);
+        request["pairingId"] = paired["data"]["pairingId"].clone();
+        request["pairingToken"] = paired["data"]["pairingToken"].clone();
+        let saved = broker.handle_message(&request);
+        assert_eq!(saved["ok"], true, "{saved}");
+        assert!(!broker.is_unlocked());
+        let state = library.read().unwrap();
+        assert_eq!(
+            state.data["tabs"][0]["notesMarkdown"],
+            request["notesMarkdown"]
+        );
+        assert_eq!(state.data["tabs"][0]["title"], "Acme");
+        assert_eq!(state.data["tabs"][0]["category"], "Work");
+        assert!(state.data["tabs"][0]["noteUpdatedAt"].is_string());
+        assert_eq!(library.history(100).unwrap().len(), history_before + 1);
+
+        let stale = broker.handle_message(&request);
+        assert_eq!(stale["ok"], false);
+        assert!(
+            stale["error"]
+                .as_str()
+                .unwrap()
+                .contains("changed elsewhere")
+        );
+        request["expectedNotesMarkdown"] = request["notesMarkdown"].clone();
+        assert_eq!(broker.handle_message(&request)["ok"], true);
+        assert_eq!(library.read().unwrap().version, state.version);
+
+        for (field, value) in [
+            ("pageId", json!("missing-page")),
+            ("pageUrl", json!("https://elsewhere.example/")),
+            (
+                "notesMarkdown",
+                json!("x".repeat(crate::model::MAX_NOTE_BYTES + 1)),
+            ),
+        ] {
+            let mut invalid = request.clone();
+            invalid[field] = value;
+            assert_eq!(broker.handle_message(&invalid)["ok"], false);
+            assert_eq!(library.read().unwrap().version, state.version);
+        }
+        assert_eq!(library.history(100).unwrap().len(), history_before + 1);
+
+        request["notesMarkdown"] = json!("");
+        let cleared = broker.handle_message(&request);
+        assert_eq!(cleared["ok"], true, "{cleared}");
+        let state = library.read().unwrap();
+        assert!(state.data["tabs"][0].get("notesMarkdown").is_none());
+        assert!(state.data["tabs"][0].get("noteUpdatedAt").is_none());
+    }
+
+    #[test]
+    fn broker_page_context_and_touch_id_unlock_work_without_prompting_when_off() {
+        let dir = TempDir::new().unwrap();
+        let store = CredentialStore::with_test_kdf(dir.path());
+        store
+            .init_vault(
+                "broker-touch-passphrase",
+                KdfParams {
+                    memory_kib: 1024,
+                    iterations: 1,
+                    parallelism: 1,
+                },
+            )
+            .unwrap();
+        crate::storage::Library::open(
+            &dir.path().join(DB_FILE_NAME),
+            Some(json!({
+                "schemaVersion": 1,
+                "workspaces": [{ "id": "default", "name": "Default", "archived": false }],
+                "groups": [],
+                "tabs": [{
+                    "libraryId": "page-ctx-1",
+                    "workspaceId": "default",
+                    "title": "Acme Admin",
+                    "url": "https://login.acme.example/portal/",
+                    "category": "Work",
+                    "groupId": -1,
+                    "tags": [],
+                    "notesMarkdown": "Use the **ops** account."
+                }]
+            })),
+            None,
+        )
+        .unwrap();
+
+        let mut broker = VaultBroker::new(CredentialStore::with_test_kdf(dir.path()));
+        let paired = broker.handle_message(&json!({ "op": "pair", "label": "Chrome" }));
+        let pairing_id = paired["data"]["pairingId"].as_str().unwrap().to_string();
+        let pairing_token = paired["data"]["pairingToken"].as_str().unwrap().to_string();
+
+        let status = broker.handle_message(&json!({ "op": "status" }));
+        assert_eq!(status["data"]["touchIdEnabled"], false);
+        assert!(status["data"]["quickUnlockExpiresAt"].is_null());
+
+        let unpaired = broker.handle_message(&json!({
+            "op": "page_context",
+            "pageUrl": "https://login.acme.example/portal"
+        }));
+        assert_eq!(unpaired["ok"], false);
+
+        let context = broker.handle_message(&json!({
+            "op": "page_context",
+            "pairingId": pairing_id,
+            "pairingToken": pairing_token,
+            "pageUrl": "https://login.acme.example/portal?utm_source=mail"
+        }));
+        assert_eq!(context["ok"], true, "{context}");
+        assert_eq!(context["data"]["page"]["libraryId"], "page-ctx-1");
+        assert_eq!(context["data"]["page"]["category"], "Work");
+        assert_eq!(
+            context["data"]["page"]["notesMarkdown"],
+            "Use the **ops** account."
+        );
+        assert_eq!(context["data"]["page"]["loginCount"], 0);
+
+        let unknown = broker.handle_message(&json!({
+            "op": "page_context",
+            "pairingId": pairing_id,
+            "pairingToken": pairing_token,
+            "pageUrl": "https://elsewhere.example/"
+        }));
+        assert!(unknown["data"]["page"].is_null());
+
+        for unlock in [
+            json!({ "quickUnlock": true }),
+            json!({ "passphrase": "broker-touch-passphrase", "userPresence": true }),
+        ] {
+            let mut req = unlock.clone();
+            req["op"] = json!("unlock");
+            req["pairingId"] = json!(pairing_id);
+            req["pairingToken"] = json!(pairing_token);
+            let res = broker.handle_message(&req);
+            assert_eq!(res["ok"], false, "{unlock}");
+            assert!(res["error"].as_str().unwrap().contains("not turned on"));
+        }
     }
 
     #[test]

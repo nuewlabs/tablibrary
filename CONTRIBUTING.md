@@ -37,7 +37,7 @@ binary. The binary also embeds the extension and stages it with
 
 ## Develop
 
-Requires a [Rust toolchain](https://rustup.rs) (1.88+) and
+Requires a [Rust toolchain](https://rustup.rs) (1.89+) and
 [Deno](https://deno.com) for the JavaScript tests. [mise](https://mise.jdx.dev)
 installs the pinned license tools (`cargo-deny`, `cargo-about`) with
 `mise install`.
@@ -46,22 +46,27 @@ Dev mode serves the dashboard files from disk on port `8766` with its own
 database in `.dev/`, so your live library stays untouched:
 
 ```sh
-cargo run --manifest-path apps/tablibrary/Cargo.toml -- serve --dev
+cargo run --locked --manifest-path apps/tablibrary/Cargo.toml -- serve --dev
 ```
 
 ## Check your change
 
-The Deno suites run the release binary, so build it first:
+The Deno suites run the release binary, so build it first. Set
+`TABLIBRARY_CHROMIUM` to the Chrome for Testing executable for the staged
+extension test. The browser suites require Chromium and use temporary data
+directories and browser profiles.
 
 ```sh
+deno lint apps/tablibrary apps/browser-extension ops/github
+git ls-files -z '*.js' '*.mjs' | xargs -0 deno fmt --check
 cargo fmt --manifest-path apps/tablibrary/Cargo.toml --check
-cargo clippy --manifest-path apps/tablibrary/Cargo.toml --all-targets -- -D warnings
-cargo build --release --manifest-path apps/tablibrary/Cargo.toml
-cargo test --manifest-path apps/tablibrary/Cargo.toml
+cargo clippy --locked --manifest-path apps/tablibrary/Cargo.toml --all-targets -- -D warnings
+cargo build --locked --release --manifest-path apps/tablibrary/Cargo.toml
+cargo test --locked --manifest-path apps/tablibrary/Cargo.toml
 deno test --allow-read --allow-write --allow-net=127.0.0.1 --allow-run=/bin/bash --allow-env apps/tablibrary/tests
 deno test --allow-read --allow-write --allow-run=/bin/bash --allow-env apps/browser-extension/tests
 deno test ops/github/tests
-(cd apps/tablibrary && cargo deny check licenses bans sources)
+(cd apps/tablibrary && cargo deny --locked check advisories licenses bans sources)
 ops/checks/name-check.sh
 ops/checks/license-headers.sh
 ```
@@ -74,8 +79,8 @@ record.
 
 - **Branch from `main`** in your fork. `main` accepts changes only through
   pull requests.
-- **CI runs the checks above** on every pull request. Both the **Test** and
-  **Repository checks** jobs must pass.
+- **CI runs the checks above** on every pull request and builds the locked
+  release on Rust 1.89 and stable. Both required jobs must pass.
 - **The CLA check** asks each commit author who has not yet accepted the CLA
   to reply with the exact sentence it gives. Commits must use an email linked
   to your GitHub account.

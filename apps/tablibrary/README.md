@@ -12,7 +12,7 @@ development server.
 Build the standalone binary (requires Rust / Cargo):
 
 ```sh
-cargo build --release --manifest-path apps/tablibrary/Cargo.toml
+cargo build --locked --release --manifest-path apps/tablibrary/Cargo.toml
 ```
 
 ### Live background service (`127.0.0.1:8765`)
@@ -40,7 +40,7 @@ tablibrary backup [--retain 14]
 tablibrary history | restore <id>
 tablibrary seed <path> | import <path>
 tablibrary mcp [--allow-writes] [--print-config]
-tablibrary vault status | init | install-host | backup <path> | restore <path> | pairings | revoke-pairing <id>
+tablibrary vault status | init | install-host | backup <path> | restore <path> [--replace] [--entries-only] | pairings | revoke-pairing <id>
 ```
 
 ### Dev mode (`127.0.0.1:8766`, isolated DB)
@@ -76,8 +76,10 @@ hidden until you ask for it.
 - **Search:** the library opens without focusing the search box or showing
   suggestions. Click the search box or press **⌘/** (**Ctrl+/** on Windows/Linux)
   to search. Every word must match a title, domain, tag, category, or URL; title
-  matches rank first. Use ↑/↓ to move, **Enter** to open the highlighted page in
-  a new tab, and **Esc** to clear the search, then the filter.
+  matches rank first. Use ↑/↓ to move, **Enter** to open the highlighted page,
+  **⌘Enter** (**Ctrl+Enter**) to open it in a background tab when the extension
+  is connected, **⌘I** (**Ctrl+I**) to open its page pane, or **⌘K** (**Ctrl+K**)
+  to open its action menu. Use **Esc** to clear the search, then the filter.
 - **Structured query operators:** filter directly in the search box, via
   `GET /api/ws/<handle>/pages?q=...`, or via MCP `search_pages`:
   - `#tag` / `tag:` / `t:` / `tags:` (e.g. `#chat`, `t:aws`, `tag: aws, azure`,
@@ -87,8 +89,10 @@ hidden until you ask for it.
   - `cat:` / `category:` (e.g. `cat:"Needs Review"` or `cat:email`)
   - `is:pinned`, `is:review`, `is:dupe` (`is:duplicate` / `is:duplicates`),
     `is:stale`, `is:note`
-  - `note:` / `notes:` (explicitly search inside page notes without affecting
-    default title/domain search ranking; omitted from MCP `search_pages`)
+  - `note:` / `notes:` (search plaintext page notes without affecting default
+    title/domain search ranking; matching rows show a highlighted excerpt that
+    opens the note. Encrypted secure notes are never searched. Omitted from
+    MCP `search_pages`)
   - Prefix any operator or word with `-` to exclude (e.g. `-site:google.com`,
     `-tag:stale`, `-cat:"Needs Review"`, `-is:note`, `-"release candidate"`)
 - **Categories and quick filters:** click into the empty search box to see every
@@ -96,14 +100,19 @@ hidden until you ask for it.
   as chips. Picking one shows a chip inside the search box; click its × or
   press Esc to return to all pages. Each card on the home view shows five pages
   and a **Show all** link.
-- **Scannable rows:** each row shows the site's icon (captured from the
-  browser's local favicon cache on import; a colored letter otherwise), a
-  page-type badge, a clean title with its ID (`#4521`, `PROJ-1182`), a green
-  dot when the page is open in a browser tab, `×N` and `stale` badges, colored
-  tags while searching, and how long ago it was saved. Cards group 3 or more
-  pages from one domain under a collapsible header, the Pages view lines up
-  domains in a fixed column, and **Ordering → Rows** switches between
-  Comfortable and Compact.
+- **Scannable rows:** each row has two lines. The first holds a clean title
+  with its ID (`#4521`, `PROJ-1182`) across the full width, after a green dot
+  when the page is open in a browser tab. The second shows the two-tone URL
+  (full URL on hover), then tinted semantic chips ordered **Logins → Notes →
+  Secure notes** (key with a count above one, note, padlock), the category,
+  `×N` and `stale` badges, colored tags while searching, and any page profile
+  override pill. The right edge holds the page-pane inspector icon directly to
+  the left of the vertical **⋮** menu. Saved date appears in the Page Detail
+  Pane header. The site's icon (captured from the browser's local favicon cache
+  on import; a colored letter otherwise) carries a page-type badge. Cards group
+  3 or more pages from one domain under a collapsible header, grouped rows show
+  only the URL path, and **Ordering → Rows** switches between Comfortable and
+  Compact.
 - **Pinned category:** pin a page by choosing the **Pinned** category, which the
   category picker always lists first. The Pinned card leads the board in every
   sort order and appears once it holds a page. Pinned Chrome tabs import into
@@ -133,36 +142,76 @@ hidden until you ask for it.
 - **Launcher & PWA:** bookmark or trigger `http://localhost:8765/ws/<handle>?q=<query>`
   from Raycast/Alfred/Shortcuts, or install TabLibrary as a per-profile app
   window in Chrome/Edge via its web app manifest (`/manifest.webmanifest`).
-- **Running Markdown notes:** open a page's note from the subtle **Note** row
-  badge or its **⋯ → Notes** action (or attach an optional note while saving in
+- **Running Markdown notes:** open a page's note from its note glyph on the
+  row or from the page pane's **Notes** tab (or attach an optional note while saving in
   **Add/Edit page**). Existing notes open in sanitized **Read** view (raw HTML
   and remote images blocked, validated `http:`/`https:` links only) with
   clickable `- [ ]` checkboxes, copyable fenced code blocks, and an automatic
   **Outline** for 3+ headings; empty notes open straight to **Edit**. Switch
   between **Read**, **Edit**, and **Split** (`⌘E` / `Ctrl+E`), widen the drawer,
   insert dated entries (`⌘⇧D` / `Ctrl+Shift+D`), paste URLs onto selected text,
-  or export with **Copy MD** / **Export .md**. Edits autosave with
+  or use the **Copy Markdown** and **Download as .md** icons. Edits autosave with
   session-coalesced history snapshots and optimistic conflict detection. Notes
   are unencrypted (included in library JSON exports; excluded from MCP and AI
   prompts by default; max 256 KiB UTF-8 per page).
-- **Linked logins & Sensitive section:** open **Logins** from the page **⋯**
-  menu, a row's generic **Login** badge, or the **Logins** tab inside Page
-  Details. Choose between **Built-in Local Vault** (Argon2id + AES-256-GCM
-  encrypted in `tablibrary.vault`, `0600`, unlocked only through the native
-  messaging broker `tablibrary vault-host`, never exposed over `127.0.0.1`
-  HTTP) or **Existing Manager** (KeePassXC, 1Password, Bitwarden, or custom —
+  The extension can add or edit the same running note on a saved page without
+  unlocking the vault. Its **Save** and **Cancel** editor preserves library
+  history and leaves drafts intact when another edit conflicts.
+- **Page pane tabs:** click the page-pane icon beside **⋮**, click anywhere
+  else on a row, or press **⌘I** (**Ctrl+I**) on the selected row to open its
+  pane with icon-labeled **Logins**, **Notes**, **Secure notes**, and **Page**
+  (edit details) tabs matching the row's content glyphs. A row's login, note,
+  or secure-note glyph opens the matching tab. The pane header shows when the
+  page was saved.
+- **Linked logins & Secure notes:** Choose between **Built-in Local Vault**
+  (Argon2id and AES-256-GCM, stored in the owner-only `tablibrary.vault`) or
+  **Existing Manager** (KeePassXC, 1Password, Bitwarden, or custom —
   local HTTPS login associations stored outside `tablibrary.db` with
-  profile-safe login opening and manager handoff). Freeform secrets live in
-  the separate **Sensitive section** card rather than inside `notesMarkdown`.
-- **Page & category actions:** clicking a page title opens it in its resolved
-  browser profile (inheriting `Page → Category → Library → System default`).
-  Every page row and category header displays **⋯**; resting a mouse on **⋯**
-  opens its action menu without taking focus, and clicking **⋯** pins it open.
-  Page actions offer **`👤 ▾`** (one-time profile picker), **Notes**,
-  **Logins**, **Copy**, **Edit**, and **Remove**; category actions offer
-  **`↗ ▾`** (profile dropdown with new-window grouping), **Filter**, **Edit**,
-  and **Order**. Override badges appear only where a category or page sets its
-  own profile, and each level's **Edit** dialog controls its saved default.
+  profile-safe login opening and manager handoff). Extension fill uses a
+  paired native messaging broker and never submits the form. The dashboard
+  manages vault entries through authenticated loopback requests with an
+  in-memory unlock token. **Open login** can reuse an exact destination in
+  the connected browser profile when no profile is explicitly selected.
+  In the built-in vault, **Add login** and **Add secure note** remain available
+  while the vault is locked. Choosing either opens the unlock or setup flow,
+  then resumes the requested action for the current page. Freeform secrets
+  live in the **Secure notes** tab: one encrypted Markdown note per page with
+  the same
+  **Read**, **Edit**, **Split**, and formatting tools as Notes, hidden until you
+  choose to show it, and never stored in `notesMarkdown`, searched, or sent to
+  MCP.
+- **Vault unlock steps:** the master passphrase decrypts the vault. After
+  **Authenticator app** setup (scan the QR code or enter the setup key), unlock
+  also asks for the 6-digit code.
+  - **Unlock with Touch ID or Apple Watch** in Vault settings (macOS) lets an
+    approval alone unlock the vault for 30 days after your last passphrase
+    unlock. The unlock dialog asks for the approval first; **Use master
+    passphrase** switches back.
+  - During a passphrase unlock, the approval can also stand in for the code.
+  - The extension popup offers the same Touch ID unlock.
+  - macOS cancels the approval when you press Cancel, when the prompt is
+    dismissed, or when Touch ID is unavailable, such as with the Mac lid
+    closed. The setting stays on; open the lid and try again, or use the
+    master passphrase.
+  - The quick-unlock key lives in the login Keychain; turning the setting off
+    deletes it.
+  - The app and extension lock separately. Inactivity, macOS sleep, and an
+    inactive macOS session end the unlock. Automatic locking clears revealed
+    secrets and any unsaved secure-note text.
+- **Page & category actions:** clicking a page title switches to the page's
+  tab when it is already open in the connected browser profile; otherwise it
+  opens the page in its resolved browser profile (inheriting
+  `Page → Category → Library → System default`).
+  Clicking anywhere else on a page row opens its page pane. Every page row,
+  category header, and displayed-pages menu uses **⋮**; click it to open the
+  action menu, or select a page and press **⌘K** (**Ctrl+K**). Menus do not open on hover.
+  Page actions offer **`👤 ▾`** (one-time profile picker),
+  **Copy**, and **Remove** above an `Opens in <profile> <browser>` footer;
+  category actions offer **`↗ ▾`** (profile dropdown with new-window grouping),
+  **Filter**, **Edit**, and **Order**. Override badges appear only where a
+  category or page sets its own profile, and each level's **Edit** dialog
+  controls its saved default. A top-right padlock toggles Local Vault
+  (`Vault unlock` / `Vault lock · ⌘⇧L` / `Ctrl+Shift+L`).
   Chrome-only, file, and `about:` URLs are copied instead of opened, because
   ordinary web pages cannot open those schemes.
 - **Rename category:** filter to a category and use the link next to the page
@@ -220,6 +269,30 @@ sqlite3 "$HOME/Library/Application Support/TabLibrary/tablibrary.db" "SELECT wor
   Chrome metadata and group records are preserved; each page has a stable
   `libraryId`.
 
+### Recover pages and vault entries
+
+1. Run `tablibrary backup` and `tablibrary vault backup /path/to/vault.backup`.
+   Keep both files. The SQLite backup contains pages and ordinary notes in
+   plaintext; the vault backup contains encrypted credentials, secure notes,
+   and the links between them and saved pages.
+2. On the receiving Mac, close the extension and stop the app service before
+   restoring. Run `tablibrary migrate-db --from /path/to/library-backup.db`.
+   If a database exists, review it before using `--force`.
+3. Run `tablibrary vault restore /path/to/vault.backup` and enter the backup's
+   master passphrase at the prompt. Use `--replace` only to replace a vault
+   you have backed up separately. If the matching SQLite backup is missing,
+   `--entries-only` restores secrets without page links.
+4. Open TabLibrary, unlock the restored vault, and verify a login and a secure
+   note on their saved pages. Touch ID quick unlock must be configured on the
+   receiving Mac. Pairings do not travel with the backup. Create a new pair of
+   backups on the receiving Mac; its vault links use the receiving library's
+   identity.
+
+Restore authenticates every encrypted entry, page link, and TOTP seed. The
+master passphrase cannot verify the separate recovery-key envelope; keep the
+recovery key offline and verify it separately. An incorrect key, damaged record,
+or different library leaves an existing vault intact.
+
 ## Add pages from open Chrome/Edge windows
 
 1. Install (or update) the
@@ -229,17 +302,20 @@ sqlite3 "$HOME/Library/Application Support/TabLibrary/tablibrary.db" "SELECT wor
    tablibrary extension install --browser chrome   # or edge | brave | arc
    ```
 2. Click the **TabLibrary** extension toolbar icon (`Alt+Shift+L`) and choose
-   **Save open pages…**—this automatically connects that browser profile's
+   **Save pages**—this automatically connects that browser profile's
    extension ID and opens the import picker. (Or open **TabLibrary ▾ → Connect
    Chrome…** to connect manually.)
 3. Select pages from all accessible windows. A page open in several tabs is
    listed once. Pages already saved in the target workspace (matched by URL,
    ignoring tracking parameters and trailing slashes) start unchecked;
-   checking one updates its title instead of adding a copy.
+   checking one updates its title instead of adding a copy. Browser pages
+   (`chrome://`, `about:`), extension pages, local files, and TabLibrary
+   itself also start unchecked; check them to save them. **New** selects new
+   web pages only.
 4. Choose a target workspace and default category for uncategorized pages and
    save. Existing categories and tags from JSON imports are retained.
 
-You can also use **Save this page…** from the extension popup (a page already
+You can also use **Save page** from the extension popup (a page already
 in the library opens as an update), or open a saved category, library, or search
 result back into the browser using the **`↗ ▾`** dropdown button in the status
 bar or any category's **⋯** menu—toggling new-window grouping and choosing
@@ -269,7 +345,7 @@ URLs as text and only makes HTTP(S) pages clickable.
 ## Tests
 
 ```sh
-cargo test --manifest-path apps/tablibrary/Cargo.toml
+cargo test --locked --manifest-path apps/tablibrary/Cargo.toml
 deno test --allow-read --allow-write --allow-net=127.0.0.1 --allow-run=/bin/bash --allow-env apps/tablibrary/tests
 deno test --allow-read --allow-write --allow-run=/bin/bash --allow-env apps/browser-extension/tests
 ```

@@ -2,20 +2,55 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import {
+  classifyEntryForUrl,
+  detectLoginFormInDocument,
   fillCredentialsInDocument,
+  findMatchingLoginForCapture,
   normalizeHttpsOrigin,
+  registrableDomain,
 } from "./autofill.js";
 
-export const NATIVE_HOST_NAME = "com.nuewlabs.tablibrary.vault";
-export const VAULT_OPTIONAL_PERMISSIONS = [
-  "nativeMessaging",
-  "activeTab",
-  "scripting",
-];
+const NATIVE_HOST_NAME = "com.nuewlabs.tablibrary.vault";
+export const VAULT_OPTIONAL_PERMISSIONS = ["nativeMessaging", "scripting"];
+export const VAULT_AUTO_MONITOR_ORIGINS = ["https://*/*"];
+const CONTENT_MONITOR_SCRIPT_ID = "tablibrary-login-monitor";
 export const STORAGE_PAIRING_KEY = "tabLibraryVaultPairing";
+const PENDING_CAPTURE_TTL_MS = 120_000;
 
 let nativePort = null;
 const pendingQueue = [];
+let keepaliveTimer = null;
+const KEEPALIVE_INTERVAL_MS = 20_000;
+// Strictly in-memory pending save prompts (auto-expiring, never written to disk).
+const pendingCapturesByTab = new Map();
+
+function stopVaultKeepalive() {
+  if (keepaliveTimer !== null) {
+    clearInterval(keepaliveTimer);
+    keepaliveTimer = null;
+  }
+}
+
+function startVaultKeepalive() {
+  stopVaultKeepalive();
+  keepaliveTimer = setInterval(() => {
+    if (!nativePort) {
+      stopVaultKeepalive();
+      return;
+    }
+    sendBrokerMessage({ op: "ping" }).then(
+      (data) => {
+        if (data?.locked) {
+          stopVaultKeepalive();
+          disconnectVaultPort();
+        }
+      },
+      () => {
+        stopVaultKeepalive();
+      },
+    );
+  }, KEEPALIVE_INTERVAL_MS);
+}
 
 function rejectAllPending(message) {
   while (pendingQueue.length) {
@@ -25,6 +60,7 @@ function rejectAllPending(message) {
 }
 
 export function disconnectVaultPort() {
+  stopVaultKeepalive();
   if (nativePort) {
     try {
       nativePort.disconnect();
@@ -65,7 +101,7 @@ function ensurePort() {
   return port;
 }
 
-export function sendBrokerMessage(payload) {
+function sendBrokerMessage(payload) {
   return new Promise((resolve, reject) => {
     let port;
     try {
@@ -84,7 +120,7 @@ export function sendBrokerMessage(payload) {
   });
 }
 
-export async function getSavedPairing() {
+async function getSavedPairing() {
   try {
     const stored = await chrome.storage?.local?.get(STORAGE_PAIRING_KEY);
     const pair = stored?.[STORAGE_PAIRING_KEY];
@@ -100,7 +136,7 @@ export async function getSavedPairing() {
   return null;
 }
 
-export async function savePairing(pairing) {
+async function savePairing(pairing) {
   await chrome.storage?.local?.set({
     [STORAGE_PAIRING_KEY]: {
       pairingId: pairing.pairingId,
@@ -111,11 +147,11 @@ export async function savePairing(pairing) {
   });
 }
 
-export async function clearPairing() {
+async function clearPairing() {
   await chrome.storage?.local?.remove(STORAGE_PAIRING_KEY);
 }
 
-export async function hasVaultPermissions() {
+async function hasVaultPermissions() {
   if (!chrome.permissions?.contains) return false;
   try {
     return await chrome.permissions.contains({
@@ -123,6 +159,166 @@ export async function hasVaultPermissions() {
     });
   } catch {
     return false;
+  }
+}
+
+async function hasAutoMonitorPermission() {
+  if (!chrome.permissions?.contains) return false;
+  try {
+    return await chrome.permissions.contains({
+      permissions: ["scripting"],
+      origins: VAULT_AUTO_MONITOR_ORIGINS,
+    });
+  } catch {
+    return false;
+  }
+}
+
+async function syncAutoMonitorScript(
+  enabled,
+  { injectOpenTabs = true } = {},
+) {
+  if (!chrome.scripting?.registerContentScripts) return false;
+  const existing = await chrome.scripting.getRegisteredContentScripts?.({
+    ids: [CONTENT_MONITOR_SCRIPT_ID],
+  }).catch(() => []) || [];
+  if (enabled) {
+    if (!existing.length) {
+      await chrome.scripting.registerContentScripts([{
+        id: CONTENT_MONITOR_SCRIPT_ID,
+        matches: VAULT_AUTO_MONITOR_ORIGINS,
+        js: ["content-monitor.js"],
+        runAt: "document_idle",
+        persistAcrossSessions: true,
+      }]);
+    }
+    if (
+      injectOpenTabs && chrome.tabs?.query && chrome.scripting?.executeScript
+    ) {
+      try {
+        const openTabs = await chrome.tabs.query({ url: "https://*/*" });
+        for (const tab of openTabs) {
+          if (!tab?.id) continue;
+          await chrome.scripting.executeScript({
+            target: { tabId: tab.id, frameIds: [0] },
+            files: ["content-monitor.js"],
+          }).catch(() => {});
+        }
+      } catch {
+        // Ignore restricted or unloaded tabs.
+      }
+    }
+    return true;
+  }
+  if (existing.length) {
+    await chrome.scripting.unregisterContentScripts({
+      ids: [CONTENT_MONITOR_SCRIPT_ID],
+    });
+  }
+  return false;
+}
+
+/**
+ * Ensures `content-monitor.js` is registered and injected into open HTTPS tabs
+ * whenever the user has already granted the optional auto-monitor host permission
+ * (for example after an extension reload or browser restart).
+ */
+export async function ensureAutoMonitorSynced() {
+  const granted = await hasAutoMonitorPermission();
+  if (granted) {
+    await syncAutoMonitorScript(true, { injectOpenTabs: true }).catch(() => {});
+  }
+  return granted;
+}
+
+function getValidPendingCapture(tabId) {
+  if (tabId === undefined || tabId === null) return null;
+  const entry = pendingCapturesByTab.get(tabId);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    pendingCapturesByTab.delete(tabId);
+    return null;
+  }
+  return entry;
+}
+
+function clearPendingCapture(tabId) {
+  if (tabId !== undefined && tabId !== null) {
+    pendingCapturesByTab.delete(tabId);
+    chrome.action?.setBadgeText?.({ tabId, text: "" }).catch?.(() => {});
+  }
+}
+
+export function handleTabRemovedForVault(tabId) {
+  if (tabId !== undefined && tabId !== null) {
+    pendingCapturesByTab.delete(tabId);
+  }
+}
+
+async function applyPendingCaptureBadge(tabId, pending) {
+  await chrome.action?.setBadgeBackgroundColor?.({
+    tabId,
+    color: pending.isUpdate ? "#c27803" : "#12925f",
+  });
+  await chrome.action?.setBadgeText?.({
+    tabId,
+    text: pending.isUpdate ? "UPD" : "SAVE",
+  });
+}
+
+/**
+ * Keeps TabLibrary's badge accurate across page navigations (for example
+ * `/login` -> `/dashboard` or `login.acme.com` -> `app.acme.com`):
+ * - Re-applies unexpired `SAVE` / `UPD` badges after a same-site redirect
+ *   (Chrome automatically wipes per-tab badges on navigation).
+ * - Clears pending captures when navigating away to a different site.
+ * - Updates the match count badge while the vault is unlocked on HTTPS pages.
+ */
+export async function handleTabUpdatedForVault(tabId, changeInfo, tab) {
+  if (tabId === undefined || tabId === null) return;
+  if (changeInfo?.status !== "complete" && !changeInfo?.url) return;
+  const tabUrl = changeInfo?.url || tab?.url || "";
+  const liveOrigin = normalizeHttpsOrigin(tabUrl);
+  const pending = getValidPendingCapture(tabId);
+
+  if (pending) {
+    const sameSite = Boolean(
+      liveOrigin &&
+        registrableDomain(liveOrigin) &&
+        registrableDomain(liveOrigin) === registrableDomain(pending.origin),
+    );
+    if (sameSite) {
+      await applyPendingCaptureBadge(tabId, pending).catch(() => {});
+      return;
+    }
+    if (tabUrl && !tabUrl.startsWith("about:")) {
+      clearPendingCapture(tabId);
+    }
+  }
+
+  if (!liveOrigin || !nativePort) return;
+  try {
+    const auth = await pairedAuthFields();
+    const data = await sendBrokerMessage({
+      op: "list_all_entries",
+      ...auth,
+    });
+    const entries = Array.isArray(data?.entries) ? data.entries : [];
+    const matchCount = entries.filter((e) =>
+      Boolean(classifyEntryForUrl(e, tabUrl, []))
+    ).length;
+    if (matchCount > 0 && !getValidPendingCapture(tabId)) {
+      await chrome.action?.setBadgeBackgroundColor?.({
+        tabId,
+        color: "#5b4fe0",
+      });
+      await chrome.action?.setBadgeText?.({
+        tabId,
+        text: String(matchCount),
+      });
+    }
+  } catch {
+    // Ignore when locked, unpaired, or host unavailable.
   }
 }
 
@@ -137,15 +333,20 @@ async function pairedAuthFields() {
   };
 }
 
-export async function handleVaultMessage(message) {
+export async function handleVaultMessage(message, sender = null) {
   switch (message.type) {
     case "VAULT_STATUS": {
       const permissionsGranted = await hasVaultPermissions();
+      const autoMonitorEnabled = await hasAutoMonitorPermission();
+      if (autoMonitorEnabled) {
+        syncAutoMonitorScript(true, { injectOpenTabs: true }).catch(() => {});
+      }
       const pairing = await getSavedPairing();
       if (!permissionsGranted) {
         return {
           ok: true,
           permissionsGranted: false,
+          autoMonitorEnabled,
           paired: Boolean(pairing),
           pairingLabel: pairing?.label || null,
           hostConnected: false,
@@ -157,6 +358,7 @@ export async function handleVaultMessage(message) {
         return {
           ok: true,
           permissionsGranted: true,
+          autoMonitorEnabled,
           paired: Boolean(pairing),
           pairingLabel: pairing?.label || null,
           hostConnected: true,
@@ -166,6 +368,7 @@ export async function handleVaultMessage(message) {
         return {
           ok: true,
           permissionsGranted: true,
+          autoMonitorEnabled,
           paired: Boolean(pairing),
           pairingLabel: pairing?.label || null,
           hostConnected: false,
@@ -173,6 +376,146 @@ export async function handleVaultMessage(message) {
           broker: null,
         };
       }
+    }
+
+    case "VAULT_SET_AUTO_MONITOR": {
+      const enabled = Boolean(message.enabled);
+      await syncAutoMonitorScript(enabled);
+      return { ok: true, autoMonitorEnabled: enabled };
+    }
+
+    case "VAULT_LOGIN_FORM_DETECTED": {
+      const tabId = sender?.tab?.id;
+      const origin = normalizeHttpsOrigin(message.originUrl);
+      if (!tabId || !origin || !nativePort) return { ok: true };
+      try {
+        const auth = await pairedAuthFields();
+        const data = await sendBrokerMessage({
+          op: "list_entries_for_origin",
+          ...auth,
+          originUrl: origin,
+        });
+        const count = Array.isArray(data?.entries) ? data.entries.length : 0;
+        if (count > 0 && !getValidPendingCapture(tabId)) {
+          await chrome.action?.setBadgeBackgroundColor?.({
+            tabId,
+            color: "#5b4fe0",
+          });
+          await chrome.action?.setBadgeText?.({ tabId, text: String(count) });
+        }
+      } catch {
+        // Ignore when locked or unpaired.
+      }
+      return { ok: true };
+    }
+
+    case "VAULT_CAPTURE_CANDIDATE": {
+      const tabId = sender?.tab?.id ?? message.tabId;
+      const origin = normalizeHttpsOrigin(
+        message.originUrl || message.loginUrl,
+      );
+      const password = typeof message.password === "string"
+        ? message.password
+        : "";
+      if (tabId === undefined || tabId === null || !origin || !password) {
+        return { ok: false, error: "Invalid capture candidate." };
+      }
+      const username = String(message.username || "").trim().slice(0, 256);
+      const isPasswordChange = Boolean(message.isPasswordChange);
+      let isUpdate = false;
+      if (nativePort) {
+        try {
+          const auth = await pairedAuthFields();
+          const listRes = await sendBrokerMessage({
+            op: "list_all_entries",
+            ...auth,
+          });
+          const matched = findMatchingLoginForCapture(
+            listRes?.entries || [],
+            origin,
+            username,
+            isPasswordChange,
+          );
+          if (matched) {
+            const secretRes = await sendBrokerMessage({
+              op: "get_entry_secret",
+              ...auth,
+              entryId: matched.id,
+            });
+            if ((secretRes?.password || "") === password) {
+              clearPendingCapture(tabId);
+              return { ok: true, unchanged: true };
+            }
+            isUpdate = true;
+          }
+        } catch {
+          // Locked, unpaired, or host unavailable: keep capture in RAM until user unlocks.
+        }
+      }
+      const pendingObj = {
+        origin,
+        loginUrl: typeof message.loginUrl === "string"
+          ? message.loginUrl
+          : origin,
+        title: String(message.title || origin).slice(0, 160),
+        username,
+        password,
+        isPasswordChange,
+        isUpdate,
+        expiresAt: Date.now() + PENDING_CAPTURE_TTL_MS,
+      };
+      pendingCapturesByTab.set(tabId, pendingObj);
+      await applyPendingCaptureBadge(tabId, pendingObj);
+      return { ok: true, isUpdate };
+    }
+
+    case "VAULT_DETECT_ACTIVE_TAB": {
+      const [activeTab] = await chrome.tabs.query({
+        active: true,
+        currentWindow: true,
+      });
+      const tabId = activeTab?.id;
+      const liveOrigin = normalizeHttpsOrigin(
+        activeTab?.url || activeTab?.pendingUrl || "",
+      );
+      const pending = getValidPendingCapture(tabId);
+      let detected = null;
+      if (tabId && liveOrigin && chrome.scripting?.executeScript) {
+        try {
+          const results = await chrome.scripting.executeScript({
+            target: { tabId, frameIds: [0] },
+            func: detectLoginFormInDocument,
+            args: [liveOrigin],
+          });
+          detected = results?.[0]?.result || null;
+        } catch {
+          detected = null;
+        }
+      }
+      return {
+        ok: true,
+        origin: liveOrigin,
+        detected,
+        pendingCapture: pending
+          ? {
+            origin: pending.origin,
+            loginUrl: pending.loginUrl,
+            title: pending.title,
+            username: pending.username,
+            password: pending.password,
+            isPasswordChange: Boolean(pending.isPasswordChange),
+          }
+          : null,
+      };
+    }
+
+    case "VAULT_DISMISS_PENDING_CAPTURE": {
+      const [activeTab] = await chrome.tabs.query({
+        active: true,
+        currentWindow: true,
+      });
+      clearPendingCapture(activeTab?.id);
+      return { ok: true };
     }
 
     case "VAULT_PAIR": {
@@ -205,19 +548,27 @@ export async function handleVaultMessage(message) {
     case "VAULT_UNLOCK": {
       const auth = await pairedAuthFields();
       const req = { op: "unlock", ...auth };
-      if (typeof message.recoveryKey === "string" && message.recoveryKey.trim()) {
+      if (message.quickUnlock === true) {
+        req.quickUnlock = true;
+      } else if (
+        typeof message.recoveryKey === "string" && message.recoveryKey.trim()
+      ) {
         req.recoveryKey = message.recoveryKey.trim();
       } else {
         req.passphrase = String(message.passphrase || "");
         if (typeof message.totpCode === "string" && message.totpCode.trim()) {
           req.totpCode = message.totpCode.trim();
+        } else if (message.userPresence === true) {
+          req.userPresence = true;
         }
       }
       const data = await sendBrokerMessage(req);
+      startVaultKeepalive();
       return { ok: true, data };
     }
 
     case "VAULT_LOCK": {
+      stopVaultKeepalive();
       try {
         if (nativePort) {
           await sendBrokerMessage({ op: "lock" });
@@ -247,6 +598,79 @@ export async function handleVaultMessage(message) {
       return { ok: true, ...data };
     }
 
+    case "VAULT_LIST_ALL": {
+      const auth = await pairedAuthFields();
+      const data = await sendBrokerMessage({
+        op: "list_all_entries",
+        ...auth,
+      });
+      return { ok: true, ...data };
+    }
+
+    case "VAULT_LIST_SAVED_PAGES": {
+      const auth = await pairedAuthFields();
+      const data = await sendBrokerMessage({
+        op: "list_saved_pages",
+        ...auth,
+      });
+      return { ok: true, ...data };
+    }
+
+    case "VAULT_PAGE_CONTEXT": {
+      const auth = await pairedAuthFields();
+      const data = await sendBrokerMessage({
+        op: "page_context",
+        ...auth,
+        pageUrl: String(message.pageUrl || ""),
+      });
+      return { ok: true, page: data?.page || null };
+    }
+
+    case "VAULT_UPDATE_PAGE_NOTE": {
+      const auth = await pairedAuthFields();
+      const data = await sendBrokerMessage({
+        op: "update_page_note",
+        ...auth,
+        pageId: message.pageId,
+        pageUrl: message.pageUrl,
+        expectedNotesMarkdown: message.expectedNotesMarkdown,
+        notesMarkdown: message.notesMarkdown,
+      });
+      return { ok: true, ...data };
+    }
+
+    case "VAULT_GET_ENTRY_SECRET": {
+      const auth = await pairedAuthFields();
+      const data = await sendBrokerMessage({
+        op: "get_entry_secret",
+        ...auth,
+        entryId: String(message.entryId || ""),
+      });
+      return { ok: true, entry: data };
+    }
+
+    case "VAULT_DELETE_ENTRY": {
+      const auth = await pairedAuthFields();
+      const data = await sendBrokerMessage({
+        op: "delete_entry",
+        ...auth,
+        entryId: String(message.entryId || ""),
+      });
+      return { ok: true, ...data };
+    }
+
+    case "VAULT_BIND_PAGE": {
+      const auth = await pairedAuthFields();
+      const data = await sendBrokerMessage({
+        op: "bind_page",
+        ...auth,
+        pageId: String(message.pageId || ""),
+        entryId: String(message.entryId || ""),
+        preferred: Boolean(message.preferred),
+      });
+      return { ok: true, binding: data };
+    }
+
     case "VAULT_GENERATE": {
       const auth = await pairedAuthFields();
       const data = await sendBrokerMessage({
@@ -263,6 +687,27 @@ export async function handleVaultMessage(message) {
         op: "upsert_entry",
         ...auth,
         entry: message.entry,
+        ...(message.bindPageId
+          ? {
+            bindPageId: message.bindPageId,
+            preferred: message.preferred === true,
+          }
+          : {}),
+      });
+      return { ok: true, entry: data };
+    }
+
+    case "VAULT_APPROVE_ORIGIN": {
+      const auth = await pairedAuthFields();
+      const origin = normalizeHttpsOrigin(message.originUrl);
+      if (!origin) {
+        throw new Error("Only exact https:// origins can be approved.");
+      }
+      const data = await sendBrokerMessage({
+        op: "approve_origin",
+        ...auth,
+        entryId: String(message.entryId || ""),
+        originUrl: origin,
       });
       return { ok: true, entry: data };
     }
@@ -276,9 +721,8 @@ export async function handleVaultMessage(message) {
       if (!activeTab?.id) {
         throw new Error("No active browser tab to fill.");
       }
-      const liveOrigin = normalizeHttpsOrigin(
-        activeTab.url || activeTab.pendingUrl || "",
-      );
+      const liveUrl = activeTab.url || activeTab.pendingUrl || "";
+      const liveOrigin = normalizeHttpsOrigin(liveUrl);
       if (!liveOrigin) {
         throw new Error("Refused: active tab is not an https:// page.");
       }
@@ -296,6 +740,7 @@ export async function handleVaultMessage(message) {
         ...auth,
         entryId: String(message.entryId || ""),
         originUrl: liveOrigin,
+        pageUrl: liveUrl,
       });
 
       // Re-check active tab right before script injection to guard against races.
@@ -306,7 +751,10 @@ export async function handleVaultMessage(message) {
       const recheckedOrigin = normalizeHttpsOrigin(
         rechecked?.url || rechecked?.pendingUrl || "",
       );
-      if (!rechecked || rechecked.id !== activeTab.id || recheckedOrigin !== liveOrigin) {
+      if (
+        !rechecked || rechecked.id !== activeTab.id ||
+        recheckedOrigin !== liveOrigin
+      ) {
         throw new Error("Fill cancelled: active tab changed before injection.");
       }
 

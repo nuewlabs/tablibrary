@@ -4,10 +4,12 @@
 pub mod broker;
 pub mod browsers;
 pub mod extension;
+pub mod keychain;
 pub mod mcp;
 pub mod model;
 pub mod organizer;
 pub mod paths;
+pub mod presence;
 pub mod query;
 pub mod server;
 pub mod service;

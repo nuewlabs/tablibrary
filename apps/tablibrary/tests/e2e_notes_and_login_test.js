@@ -4,7 +4,10 @@
 import assert from "node:assert/strict";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { fillCredentialsInDocument } from "../../browser-extension/extension/autofill.js";
+import {
+  detectLoginFormInDocument,
+  fillCredentialsInDocument,
+} from "../../browser-extension/extension/autofill.js";
 import {
   disconnectVaultPort,
   handleVaultMessage,
@@ -253,11 +256,26 @@ Deno.test("E2E: real tablibrary vault-host binary + vault-bridge.js + exact HTTP
     assert.equal(saved.ok, true);
 
     // Verify encrypted tablibrary.vault on disk holds zero plaintext secrets.
-    const vaultDisk = await Deno.readTextFile(join(homeDir, "tablibrary.vault"));
+    const vaultDisk = await Deno.readTextFile(
+      join(homeDir, "tablibrary.vault"),
+    );
     assert.ok(!vaultDisk.includes(generatedPassword));
     assert.ok(!vaultDisk.includes("e2e-ops@acme.example"));
 
-    // 5. Picker returns matching entry WITHOUT password.
+    // 5. Bind to a page, verify VAULT_LIST_ALL (passwordless) + VAULT_LIST_FOR_ORIGIN.
+    const bound = await handleVaultMessage({
+      type: "VAULT_BIND_PAGE",
+      pageId: "e2e-page-1",
+      entryId: saved.entry.id,
+      preferred: true,
+    });
+    assert.equal(bound.ok, true);
+
+    const allRes = await handleVaultMessage({ type: "VAULT_LIST_ALL" });
+    assert.equal(allRes.entries.length, 1);
+    assert.deepEqual(allRes.entries[0].linkedPageIds, ["e2e-page-1"]);
+    assert.ok(!JSON.stringify(allRes).includes(generatedPassword));
+
     const listed = await handleVaultMessage({
       type: "VAULT_LIST_FOR_ORIGIN",
       originUrl: `${mockServers.httpsOrigin}/login`,
@@ -279,6 +297,58 @@ Deno.test("E2E: real tablibrary vault-host binary + vault-bridge.js + exact HTTP
     assert.equal(lastInjectedArgs.args[0], mockServers.httpsOrigin);
     assert.equal(lastInjectedArgs.args[1], "e2e-ops@acme.example");
     assert.equal(lastInjectedArgs.args[2], generatedPassword);
+
+    // 6b. Real-broker password-change detection & in-place update without duplicating entry.
+    const sameCap = await handleVaultMessage(
+      {
+        type: "VAULT_CAPTURE_CANDIDATE",
+        originUrl: mockServers.httpsOrigin,
+        username: "e2e-ops@acme.example",
+        password: generatedPassword,
+      },
+      { tab: { id: 42 } },
+    );
+    assert.equal(sameCap.ok, true);
+    assert.equal(sameCap.unchanged, true);
+
+    const rotatedPassword = "Rotated-Real-Broker-Pass-2026!";
+    const changedCap = await handleVaultMessage(
+      {
+        type: "VAULT_CAPTURE_CANDIDATE",
+        originUrl: mockServers.httpsOrigin,
+        loginUrl: `${mockServers.httpsOrigin}/change-password`,
+        username: "",
+        password: rotatedPassword,
+      },
+      { tab: { id: 42 } },
+    );
+    assert.equal(changedCap.ok, true);
+    assert.equal(changedCap.isUpdate, true);
+
+    const updated = await handleVaultMessage({
+      type: "VAULT_UPSERT_ENTRY",
+      entry: {
+        id: saved.entry.id,
+        kind: "login",
+        label: "Mock Acme Login",
+        username: "e2e-ops@acme.example",
+        password: rotatedPassword,
+        loginUrl: `${mockServers.httpsOrigin}/login`,
+        approvedOrigins: [mockServers.httpsOrigin],
+        createdAt: "",
+        updatedAt: "",
+      },
+    });
+    assert.equal(updated.ok, true);
+    assert.equal(updated.entry.id, saved.entry.id);
+    const afterUpdateAll = await handleVaultMessage({ type: "VAULT_LIST_ALL" });
+    assert.equal(afterUpdateAll.entries.length, 1);
+    assert.deepEqual(afterUpdateAll.entries[0].linkedPageIds, ["e2e-page-1"]);
+    const afterUpdateSecret = await handleVaultMessage({
+      type: "VAULT_GET_ENTRY_SECRET",
+      entryId: saved.entry.id,
+    });
+    assert.equal(afterUpdateSecret.entry.password, rotatedPassword);
 
     // 7. HTTP downgrade tab is refused before broker secret release.
     activeUrl = `${mockServers.httpOrigin}/login`;
@@ -315,7 +385,16 @@ Deno.test("E2E: real tablibrary vault-host binary + vault-bridge.js + exact HTTP
 });
 
 async function findChromiumBinary() {
+  const configured = Deno.env.get("TABLIBRARY_CHROMIUM");
+  if (configured) {
+    assert(
+      (await Deno.stat(configured)).isFile,
+      "TABLIBRARY_CHROMIUM must point to an executable.",
+    );
+    return configured;
+  }
   const candidates = [
+    "/Applications/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
     "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
@@ -328,26 +407,31 @@ async function findChromiumBinary() {
       // Try next candidate.
     }
   }
-  return null;
+  throw new Error(
+    "Chromium is required. Install Chrome or set TABLIBRARY_CHROMIUM.",
+  );
 }
 
 async function startTempTablibraryServer(homeDir) {
-  const port = 18800 + Math.floor(Math.random() * 1000);
   const cmd = new Deno.Command("/bin/bash", {
     args: [
       "-lc",
       `exec env HOME=${shellQuote(homeDir)} TABLIBRARY_HOME=${
         shellQuote(homeDir)
-      } ${shellQuote(RELEASE_BIN)} serve --port ${port}`,
+      } ${shellQuote(RELEASE_BIN)} serve --port 0`,
     ],
     stdin: "null",
     stdout: "null",
-    stderr: "null",
+    stderr: "inherit",
   });
   const child = cmd.spawn();
-  const baseUrl = `http://127.0.0.1:${port}`;
   for (let i = 0; i < 60; i++) {
     try {
+      const { pid, port } = JSON.parse(
+        await Deno.readTextFile(join(homeDir, "runtime.json")),
+      );
+      assert.equal(pid, child.pid);
+      const baseUrl = `http://127.0.0.1:${port}`;
       const res = await fetch(`${baseUrl}/api/health`);
       if (res.ok) {
         await res.body?.cancel();
@@ -375,153 +459,265 @@ async function startTempTablibraryServer(homeDir) {
   throw new Error("TabLibrary test server failed to start.");
 }
 
-async function launchHeadlessChrome(chromePath, profileDir) {
-  const cdpPort = 19200 + Math.floor(Math.random() * 600);
+async function launchHeadlessChrome(
+  chromePath,
+  profileDir,
+  { homeDir = profileDir, extension } = {},
+) {
+  const args = [
+    "--headless=new",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-gpu",
+    "--disable-background-networking",
+    "--disable-sync",
+    "--use-mock-keychain",
+    "--ignore-certificate-errors",
+    "--remote-debugging-port=0",
+    `--user-data-dir=${profileDir}`,
+    ...(extension ? [`--load-extension=${extension}`] : []),
+    "about:blank",
+  ];
   const cmd = new Deno.Command("/bin/bash", {
+    env: { HOME: homeDir, TABLIBRARY_HOME: homeDir },
     args: [
       "-lc",
-      `exec ${shellQuote(chromePath)} --headless=new --no-first-run --no-default-browser-check --disable-gpu --ignore-certificate-errors --remote-debugging-port=${cdpPort} --user-data-dir=${
-        shellQuote(profileDir)
-      } about:blank`,
+      `exec ${[chromePath, ...args].map(shellQuote).join(" ")}`,
     ],
     stdin: "null",
     stdout: "null",
     stderr: "null",
   });
   const child = cmd.spawn();
-  let wsUrl = null;
+  let devTools = null;
   for (let i = 0; i < 60; i++) {
     try {
-      const res = await fetch(`http://127.0.0.1:${cdpPort}/json/list`);
-      if (res.ok) {
-        const targets = await res.json();
-        const page = targets.find((t) =>
-          t.type === "page" && t.webSocketDebuggerUrl
+      const [port] =
+        (await Deno.readTextFile(join(profileDir, "DevToolsActivePort"))).split(
+          "\n",
         );
-        if (page) {
-          wsUrl = page.webSocketDebuggerUrl;
-          break;
-        }
-      }
+      devTools = `http://127.0.0.1:${port}`;
+      break;
     } catch {
       // Wait for DevTools endpoint.
     }
     await new Promise((r) => setTimeout(r, 100));
   }
-  if (!wsUrl) {
+  if (!devTools) {
     child.kill("SIGKILL");
     await child.status.catch(() => {});
     throw new Error("Headless Chrome DevTools endpoint did not come up.");
   }
 
-  const ws = new WebSocket(wsUrl);
-  await new Promise((resolve, reject) => {
-    ws.onopen = () => resolve();
-    ws.onerror = (e) => reject(e);
-  });
-
-  let nextId = 1;
-  const inflight = new Map();
-  ws.onmessage = (evt) => {
-    const msg = JSON.parse(String(evt.data));
-    if (msg.id && inflight.has(msg.id)) {
-      const { resolve, reject } = inflight.get(msg.id);
-      inflight.delete(msg.id);
-      if (msg.error) reject(new Error(msg.error.message || "CDP error"));
-      else resolve(msg.result);
-    }
+  const sockets = [];
+  const targets = async () => {
+    const response = await fetch(`${devTools}/json/list`, {
+      signal: AbortSignal.timeout(4000),
+    });
+    assert(response.ok, "Chromium could not list DevTools targets.");
+    return await response.json();
   };
-
-  const send = (method, params = {}) =>
-    new Promise((resolve, reject) => {
-      const id = nextId++;
-      inflight.set(id, { resolve, reject });
-      ws.send(JSON.stringify({ id, method, params }));
-    });
-
-  await send("Page.enable");
-  await send("Runtime.enable");
-
-  const evaluate = async (expression) => {
-    const res = await send("Runtime.evaluate", {
-      expression,
-      awaitPromise: true,
-      returnByValue: true,
-    });
-    if (res.exceptionDetails) {
-      throw new Error(
-        res.exceptionDetails.exception?.description ||
-          res.exceptionDetails.text || "Browser evaluation error",
+  const connect = async (target) => {
+    assert(
+      target?.webSocketDebuggerUrl,
+      "Chromium did not expose the expected target.",
+    );
+    const ws = new WebSocket(target.webSocketDebuggerUrl);
+    sockets.push(ws);
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error("Timed out connecting to DevTools.")),
+        5000,
       );
-    }
-    return res.result?.value;
-  };
+      ws.onopen = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      ws.onerror = () => {
+        clearTimeout(timer);
+        reject(new Error("DevTools WebSocket failed to connect."));
+      };
+    });
 
-  const waitFor = async (predicateExpr, timeoutMs = 6000) => {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      const ok = await evaluate(`Boolean(${predicateExpr})`);
-      if (ok) return;
-      await new Promise((r) => setTimeout(r, 80));
-    }
-    throw new Error(`Timed out waiting for: ${predicateExpr}`);
-  };
-
-  const goto = async (url) => {
-    await send("Page.navigate", { url });
-    await waitFor('document.readyState === "complete"', 8000);
-  };
-
-  return {
-    goto,
-    evaluate,
-    waitFor,
-    async close() {
-      try {
-        ws.close();
-      } catch {
-        // Ignore close error.
+    let nextId = 1;
+    const inflight = new Map();
+    ws.onclose = () => {
+      for (const { reject } of inflight.values()) {
+        reject(new Error("DevTools target closed."));
       }
-      try {
-        child.kill("SIGTERM");
-      } catch {
-        // Ignore exit error.
+      inflight.clear();
+    };
+    ws.onmessage = (evt) => {
+      const msg = JSON.parse(String(evt.data));
+      if (msg.id && inflight.has(msg.id)) {
+        const { resolve, reject } = inflight.get(msg.id);
+        inflight.delete(msg.id);
+        if (msg.error) reject(new Error(msg.error.message || "CDP error"));
+        else resolve(msg.result);
       }
-      await child.status.catch(() => {});
-    },
+    };
+
+    const send = (method, params = {}) =>
+      new Promise((resolve, reject) => {
+        const id = nextId++;
+        const timeout = setTimeout(() => {
+          inflight.delete(id);
+          reject(new Error(`DevTools timed out on ${method}.`));
+        }, 12000);
+        inflight.set(id, {
+          resolve(value) {
+            clearTimeout(timeout);
+            resolve(value);
+          },
+          reject(error) {
+            clearTimeout(timeout);
+            reject(error);
+          },
+        });
+        ws.send(JSON.stringify({ id, method, params }));
+      });
+
+    await send("Page.enable");
+    await send("Runtime.enable");
+
+    const evaluate = async (expression, { userGesture = false } = {}) => {
+      const res = await send("Runtime.evaluate", {
+        expression,
+        awaitPromise: true,
+        returnByValue: true,
+        userGesture,
+      });
+      if (res.exceptionDetails) {
+        throw new Error(
+          res.exceptionDetails.exception?.description ||
+            res.exceptionDetails.text || "Browser evaluation error",
+        );
+      }
+      return res.result?.value;
+    };
+
+    const waitFor = async (predicateExpr, timeoutMs = 6000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        const ok = await evaluate(`Boolean(${predicateExpr})`);
+        if (ok) return;
+        await new Promise((r) => setTimeout(r, 80));
+      }
+      throw new Error(`Timed out waiting for: ${predicateExpr}`);
+    };
+
+    const goto = async (url) => {
+      const { loaderId, errorText } = await send("Page.navigate", { url });
+      if (errorText) {
+        throw new Error(`Navigation to ${url} failed: ${errorText}`);
+      }
+      if (loaderId) {
+        const deadline = Date.now() + 8000;
+        for (;;) {
+          const { frameTree } = await send("Page.getFrameTree");
+          if (frameTree.frame.loaderId === loaderId) break;
+          if (Date.now() >= deadline) {
+            throw new Error(`Navigation timed out: ${url}`);
+          }
+          await new Promise((resolve) => setTimeout(resolve, 80));
+        }
+      }
+      const expected = new URL(url);
+      await waitFor(
+        `location.protocol === ${JSON.stringify(expected.protocol)} &&
+         location.host === ${JSON.stringify(expected.host)} &&
+         document.readyState === "complete"`,
+        8000,
+      );
+    };
+    return {
+      goto,
+      evaluate,
+      waitFor,
+      addInitScript(source) {
+        return send("Page.addScriptToEvaluateOnNewDocument", { source });
+      },
+    };
   };
+  const close = async () => {
+    for (const ws of sockets) ws.close();
+    try {
+      child.kill("SIGTERM");
+    } catch {
+      // Ignore exit error.
+    }
+    await child.status.catch(() => {});
+  };
+  try {
+    const initial = (await targets()).find((target) =>
+      target.type === "page" && target.url === "about:blank"
+    );
+    const page = await connect(initial);
+    return {
+      ...page,
+      targets,
+      connect,
+      async newTab(url) {
+        const response = await fetch(
+          `${devTools}/json/new?${encodeURIComponent(url)}`,
+          { method: "PUT" },
+        );
+        assert(response.ok, "Chromium could not create a DevTools target.");
+        return await connect(await response.json());
+      },
+      async activate(url) {
+        const target = (await targets()).find((candidate) =>
+          candidate.url === url
+        );
+        assert(target, `Could not activate ${url}.`);
+        const response = await fetch(`${devTools}/json/activate/${target.id}`);
+        assert(response.ok);
+        await response.body?.cancel();
+      },
+      close,
+    };
+  } catch (error) {
+    await close();
+    throw error;
+  }
 }
 
-Deno.test("E2E (Chromium): dashboard Notes & Logins persistence + real HTTPS/HTTP mock login autofill", async () => {
-  const chromePath = await findChromiumBinary();
-  if (!chromePath) {
-    console.warn("Skipping Chromium E2E: no local Chromium binary found.");
-    return;
-  }
-
-  const homeDir = await Deno.makeTempDir({ prefix: "tablibrary-e2e-ui-" });
-  const profileDir = await Deno.makeTempDir({ prefix: "tablibrary-e2e-chr-" });
+async function fixture(stack, withApp = false) {
+  const homeDir = await Deno.makeTempDir({ prefix: "tablibrary-e2e-" });
+  stack.defer(() => Deno.remove(homeDir, { recursive: true }));
+  const profileDir = join(homeDir, "chromium");
+  await Deno.mkdir(profileDir);
   const mockServers = await startMockLoginServers();
-  const appServer = await startTempTablibraryServer(homeDir);
-  const browser = await launchHeadlessChrome(chromePath, profileDir);
+  stack.defer(() => mockServers.close());
+  const appServer = withApp ? await startTempTablibraryServer(homeDir) : null;
+  if (appServer) stack.defer(() => appServer.close());
+  const chromePath = await findChromiumBinary();
+  return { homeDir, profileDir, mockServers, appServer, chromePath };
+}
 
-  try {
-    // --- Part A: Dashboard Running Notes + Logins E2E ---
-    await browser.goto(`${appServer.baseUrl}/`);
-    await browser.waitFor(
-      'document.querySelector(".empty-actions button") !== null',
-    );
+Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { homeDir, profileDir, mockServers, appServer, chromePath } =
+    await fixture(stack, true);
+  const browser = await launchHeadlessChrome(chromePath, profileDir, {
+    homeDir,
+  });
+  stack.defer(() => browser.close());
+  await browser.goto(`${appServer.baseUrl}/`);
+  await browser.waitFor(
+    'document.querySelector(".empty-actions button") !== null',
+  );
 
-    // Add a page with a capture-time running note (3 headings, task, code, XSS/image test).
-    await browser.evaluate(`(() => {
+  // Add a page with a capture-time running note (3 headings, task, code, XSS/image test).
+  await browser.evaluate(`(() => {
       const addBtn = [...document.querySelectorAll("button")].find((b) =>
         b.textContent.includes("Add a page")
       );
       addBtn.click();
       document.getElementById("page-title").value = "Mock Acme Login";
       document.getElementById("page-url").value = ${
-      JSON.stringify(`${mockServers.httpsOrigin}/login`)
-    };
+    JSON.stringify(`${mockServers.httpsOrigin}/login`)
+  };
       document.getElementById("page-category").value = "Operations";
       document.getElementById("page-note-details").open = true;
       document.getElementById("page-note-input").value = [
@@ -538,82 +734,790 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence + real HTTPS/HTT
       document.getElementById("editor-save").click();
     })()`);
 
-    await browser.waitFor('document.querySelector(".note-ind") !== null');
-    await browser.evaluate('document.querySelector(".note-ind").click()');
-    await browser.waitFor('!document.getElementById("notes-backdrop").hidden');
+  await browser.waitFor('document.querySelector(".note-ind") !== null');
+  assert.deepEqual(
+    await browser.evaluate(`(() => {
+      const row = document.querySelector(".row");
+      const tip = (sel) => row.querySelector(sel)?.dataset.tip;
+      const text = (sel) => row.querySelector(sel)?.textContent.trim();
+      return {
+        twoRows: row.querySelector(".body > .title-line + .meta") !== null,
+        noRowAge: row.querySelector(".age") === null,
+        url: tip(".meta > .page-url"),
+        pageBesideMenu: row.querySelector(".row-actions > .row-page-btn + .row-menu-btn") !== null,
+        page: tip(".row-page-btn"),
+        pageText: text(".row-page-btn"),
+        note: tip(".row-chips .note-ind"),
+        noteText: text(".row-chips .note-ind"),
+        menu: tip(".row-menu-btn"),
+        menuText: text(".row-menu-btn"),
+        cardMenuVertical: document.querySelector(".card-menu-btn .more-v-svg") !== null,
+        vaultBtnHidden: document.getElementById("vault-lock-btn").hidden,
+      };
+    })()`),
+    {
+      twoRows: true,
+      noRowAge: true,
+      url: `${mockServers.httpsOrigin}/login`,
+      pageBesideMenu: true,
+      page: "Page details · ⌘I",
+      pageText: "",
+      note: "Note",
+      noteText: "",
+      menu: "Page actions · ⌘K",
+      menuText: "",
+      cardMenuVertical: true,
+      vaultBtnHidden: true,
+    },
+  );
+  // Search popup stays closed on focus/blur, opens on click with tabs & quick filters,
+  // stays open after selection, and closes on Esc.
+  assert.deepEqual(
+    await browser.evaluate(`(() => {
+      const q = document.getElementById("q");
+      q.focus();
+      const hiddenAfterFocus = document.getElementById("suggest").hidden;
+      q.blur();
+      const hiddenAfterBlur = document.getElementById("suggest").hidden;
+      q.click();
+      const openAfterClick = !document.getElementById("suggest").hidden;
+      const noFooter = document.querySelector("#suggest .suggest-footer") === null;
+      const tabTips = [...document.querySelectorAll("#suggest .suggest-tab")].map((t) => t.dataset.tip);
+      const noteChip = [...document.querySelectorAll("#suggest .chip-btn")].find((b) =>
+        b.textContent.includes("Notes")
+      );
+      noteChip.click();
+      const staysOpenAfterFilter = !document.getElementById("suggest").hidden;
+      const libTab = [...document.querySelectorAll("#suggest .suggest-tab")].find((t) =>
+        t.textContent === "Libraries"
+      );
+      libTab.click();
+      const staysOpenOnLibTab = !document.getElementById("suggest").hidden;
+      return {
+        hiddenAfterFocus,
+        hiddenAfterBlur,
+        openAfterClick,
+        noFooter,
+        tabTips,
+        staysOpenAfterFilter,
+        staysOpenOnLibTab,
+      };
+    })()`),
+    {
+      hiddenAfterFocus: true,
+      hiddenAfterBlur: true,
+      openAfterClick: true,
+      noFooter: true,
+      tabTips: ["Search & Filters · ⌘/", "Libraries · ⌘;", "Commands · ⌘>"],
+      staysOpenAfterFilter: true,
+      staysOpenOnLibTab: true,
+    },
+  );
+  await browser.evaluate(`document.dispatchEvent(new KeyboardEvent("keydown", {
+    key: "Escape", bubbles: true, cancelable: true,
+  }))`);
+  await browser.waitFor('document.getElementById("suggest").hidden');
+  // ⌘; opens the Libraries tab directly inside the search popup.
+  await browser.evaluate(`document.dispatchEvent(new KeyboardEvent("keydown", {
+    key: ";", metaKey: true, bubbles: true, cancelable: true,
+  }))`);
+  await browser.waitFor(
+    '!document.getElementById("suggest").hidden && document.querySelector("#suggest .suggest-tab[aria-selected=\\"true\\"]")?.textContent === "Libraries"',
+  );
+  await browser.evaluate(`document.dispatchEvent(new KeyboardEvent("keydown", {
+    key: "Escape", bubbles: true, cancelable: true,
+  }))`);
+  await browser.waitFor('document.getElementById("suggest").hidden');
+  await browser.evaluate('document.getElementById("clear-search").click()');
 
-    // Verify Read-first default, Outline, zero XSS execution, blocked remote image, and Sensitive card.
-    const noteCheck = await browser.evaluate(`({
+  await browser.evaluate(`(() => {
+    document.querySelector(".row-menu-btn").dispatchEvent(
+      new PointerEvent("pointerenter", { pointerType: "mouse" }),
+    );
+  })()`);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(
+    await browser.evaluate('document.getElementById("ctx-menu").hidden'),
+    true,
+  );
+
+  await browser.evaluate(`(() => {
+    const search = document.getElementById("q");
+    search.focus();
+    search.dispatchEvent(new KeyboardEvent("keydown", {
+      key: "k", metaKey: true, bubbles: true, cancelable: true,
+    }));
+  })()`);
+  await browser.waitFor('!document.getElementById("ctx-menu").hidden');
+  assert.equal(
+    await browser.evaluate(
+      "document.querySelector('#ctx-menu [data-act=\"page\"]') === null",
+    ),
+    true,
+  );
+  await browser.evaluate(`document.dispatchEvent(new KeyboardEvent("keydown", {
+    key: "Escape", bubbles: true, cancelable: true,
+  }))`);
+  await browser.waitFor('document.getElementById("ctx-menu").hidden');
+
+  await browser.evaluate(`(() => {
+    const search = document.getElementById("q");
+    search.focus();
+    search.dispatchEvent(new KeyboardEvent("keydown", {
+      key: "i", metaKey: true, bubbles: true, cancelable: true,
+    }));
+  })()`);
+  await browser.waitFor('!document.getElementById("notes-backdrop").hidden');
+  assert.deepEqual(
+    await browser.evaluate(`({
+      savedPill: document.querySelector("#notes-meta-pills .notes-saved-pill")?.textContent.startsWith("Saved "),
+      tabIcons: [...document.querySelectorAll("#notes-drawer .details-tab")].map((t) => t.querySelector(".details-tab-icon") !== null),
+    })`),
+    {
+      savedPill: true,
+      tabIcons: [true, true, true, true],
+    },
+  );
+  await browser.evaluate('document.getElementById("notes-close-btn").click()');
+  await browser.waitFor('document.getElementById("notes-backdrop").hidden');
+  await browser.evaluate('document.querySelector(".row .body").click()');
+  await browser.waitFor('!document.getElementById("notes-backdrop").hidden');
+  await browser.evaluate('document.getElementById("notes-close-btn").click()');
+  await browser.waitFor('document.getElementById("notes-backdrop").hidden');
+  assert.equal(
+    await browser.evaluate(
+      'typeof chrome?.runtime?.sendMessage === "function"',
+    ),
+    false,
+  );
+  await browser.evaluate('document.querySelector(".row a.title").click()', {
+    userGesture: true,
+  });
+  const loginUrl = `${mockServers.httpsOrigin}/login`;
+  const matchingTabs = async () =>
+    (await browser.targets()).filter(
+      (target) => target.type === "page" && target.url === loginUrl,
+    );
+  const openDeadline = Date.now() + 6000;
+  while (!(await matchingTabs()).length && Date.now() < openDeadline) {
+    await new Promise((resolve) => setTimeout(resolve, 80));
+  }
+  assert.equal((await matchingTabs()).length, 1);
+  await browser.evaluate('document.querySelector(".note-ind").click()');
+  await browser.waitFor('!document.getElementById("notes-backdrop").hidden');
+
+  // Verify Read-first default, Outline, zero XSS execution, blocked remote image, and no secure editor inside Notes.
+  const noteCheck = await browser.evaluate(`({
       editorHidden: document.getElementById("notes-editor").hidden,
       outlineChips: document.querySelectorAll(".notes-outline-chip").length,
       xssRan: Boolean(window.__xssRan),
       renderedImgs: document.querySelectorAll("#notes-preview img").length,
-      sensitiveVisible: !document.getElementById("notes-sensitive-card").hidden,
+      secureInNotes: document.querySelector("#notes-panel-body #secure-editor") !== null,
     })`);
-    assert.deepEqual(noteCheck, {
-      editorHidden: true,
-      outlineChips: 3,
-      xssRan: false,
-      renderedImgs: 0,
-      sensitiveVisible: true,
-    });
+  assert.deepEqual(noteCheck, {
+    editorHidden: true,
+    outlineChips: 3,
+    xssRan: false,
+    renderedImgs: 0,
+    secureInNotes: false,
+  });
 
-    // Toggle second task checkbox directly in Read view and wait for coalesced autosave.
-    await browser.evaluate(`(() => {
+  // Icon-only controls use the app tooltip, including inside modal dialogs.
+  await browser.evaluate('document.getElementById("notes-expand-btn").click()');
+  assert.deepEqual(
+    await browser.evaluate(`({
+        copy: document.getElementById("notes-copy-md").dataset.tip,
+        exportMd: document.getElementById("notes-export-md").dataset.tip,
+        expand: document.getElementById("notes-expand-btn").dataset.tip,
+        untipped: [...document.querySelectorAll(".app-pw-icon, .dialog-close")]
+          .filter((b) => !b.dataset.tip).map((b) => b.id || b.className),
+      })`),
+    {
+      copy: "Copy Markdown",
+      exportMd: "Download as .md",
+      expand: "Compact",
+      untipped: [],
+    },
+  );
+  await browser.evaluate('document.getElementById("notes-expand-btn").click()');
+
+  // Toggle second task checkbox directly in Read view and wait for coalesced autosave.
+  await browser.evaluate(`(() => {
       const cb = document.querySelectorAll('#notes-preview input[type="checkbox"]')[1];
       cb.click();
     })()`);
-    await browser.waitFor(
-      'document.getElementById("notes-save-state").textContent.includes("Saved") && document.getElementById("notes-snapshot-pill").textContent.includes("1 snapshot")',
-      5000,
-    );
+  await browser.waitFor(
+    'document.getElementById("notes-save-state").textContent.includes("Saved") && document.getElementById("notes-snapshot-pill").textContent.includes("1 snapshot")',
+    5000,
+  );
 
-    // Switch to Logins tab, toggle to Existing Manager (KeePassXC), and link an HTTPS login.
-    await browser.evaluate(
-      'document.getElementById("page-tab-logins").click()',
-    );
-    await browser.evaluate(
-      'document.getElementById("cred-provider-external").click()',
-    );
-    await browser.waitFor(
-      '!document.getElementById("logins-external-view").hidden',
-    );
-    await browser.evaluate(`(() => {
+  await browser.evaluate(`(() => {
+      const fetch = globalThis.fetch;
+      globalThis.fetch = (url, options) => {
+        if (options?.method === "PATCH") {
+          globalThis.fetch = fetch;
+          return Promise.resolve(new Response(JSON.stringify({ error: "Synthetic note write failure" }), {
+            status: 503, headers: { "Content-Type": "application/json" },
+          }));
+        }
+        return fetch(url, options);
+      };
+      document.getElementById("notes-mode-edit").click();
+      const editor = document.getElementById("notes-editor");
+      editor.value += "\\nDraft retained.";
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+      document.getElementById("notes-close-btn").click();
+    })()`);
+  await browser.waitFor(
+    'document.getElementById("notes-error").textContent.includes("Synthetic note write failure")',
+  );
+  assert.equal(
+    await browser.evaluate('document.getElementById("notes-backdrop").hidden'),
+    false,
+  );
+  assert.match(
+    await browser.evaluate('document.getElementById("notes-editor").value'),
+    /Draft retained/,
+  );
+
+  await browser.evaluate(`(() => {
+    const fetch = globalThis.fetch;
+    globalThis.fetch = async (url, options) => {
+      if (options?.method === "PATCH") {
+        globalThis.fetch = fetch;
+        await new Promise((resolve) => { globalThis.releasePlainSave = resolve; });
+      }
+      return fetch(url, options);
+    };
+    document.getElementById("notes-close-btn").click();
+  })()`);
+  await browser.waitFor('typeof globalThis.releasePlainSave === "function"');
+  assert.equal(
+    await browser.evaluate('document.getElementById("notes-backdrop").hidden'),
+    false,
+  );
+  await browser.evaluate(`(() => {
+    const editor = document.getElementById("notes-editor");
+    editor.value += "\\nEdited during close.";
+    editor.dispatchEvent(new Event("input", { bubbles: true }));
+    globalThis.releasePlainSave();
+  })()`);
+  await browser.waitFor('document.getElementById("notes-backdrop").hidden');
+
+  // note: searches plaintext notes and shows a highlighted snippet that opens the Notes tab.
+  await browser.evaluate(`(() => {
+      const q = document.getElementById("q");
+      q.value = "note:healthy";
+      q.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`);
+  await browser.waitFor(
+    'document.querySelector(".note-hit mark")?.textContent === "healthy"',
+  );
+  assert.equal(
+    await browser.evaluate('document.getElementById("topbar-vault-btn")'),
+    null,
+  );
+  await browser.evaluate('document.querySelector(".note-hit").click()');
+  await browser.waitFor(
+    '!document.getElementById("notes-backdrop").hidden && document.getElementById("page-tab-notes").getAttribute("aria-selected") === "true"',
+  );
+  await browser.evaluate(`(() => {
+      const q = document.getElementById("q");
+      q.value = "";
+      q.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`);
+
+  // Switch to Logins tab, open Vault & Logins settings dialog via Commands popup, toggle to Existing Manager (KeePassXC), and link an HTTPS login.
+  await browser.evaluate(`(() => {
+      document.getElementById("page-tab-logins").click();
+      document.getElementById("vault-settings-dialog").showModal();
+      document.getElementById("cred-provider-external").click();
+      document.getElementById("vault-settings-dialog").close();
+    })()`);
+  await browser.waitFor(
+    '!document.getElementById("logins-external-view").hidden',
+  );
+  await browser.evaluate(`(() => {
       document.getElementById("external-link-details").open = true;
       document.getElementById("ext-link-label").value = "E2E Work Admin";
       document.getElementById("ext-link-url").value = ${
-      JSON.stringify(`${mockServers.httpsOrigin}/login`)
-    };
+    JSON.stringify(`${mockServers.httpsOrigin}/login`)
+  };
       document.getElementById("ext-link-uri").value = "keepassxc://entry/e2e-admin";
       document.getElementById("ext-link-preferred").checked = true;
       document.querySelector('#external-link-form button[type="submit"]').click();
     })()`);
-    await browser.waitFor(
-      'document.querySelector(".external-link-card") !== null',
-    );
+  await browser.waitFor(
+    'document.querySelector(".external-link-card") !== null',
+  );
 
-    // Reload dashboard and confirm BOTH the checked checkbox AND linked Login badge persisted.
-    await browser.goto(`${appServer.baseUrl}/`);
-    await browser.waitFor(
-      'document.querySelector(".note-ind") !== null && document.querySelector(".login-ind") !== null',
-    );
-    await browser.evaluate('document.querySelector(".note-ind").click()');
-    await browser.waitFor('!document.getElementById("notes-backdrop").hidden');
-    const persistedChecked = await browser.evaluate(
-      'document.querySelectorAll(\'#notes-preview input[type="checkbox"]\')[1].checked',
-    );
-    assert.equal(persistedChecked, true);
+  const libraryUrl = `${appServer.baseUrl}/api/library`;
+  const { data, version, token } = await fetch(libraryUrl).then((res) =>
+    res.json()
+  );
+  assert.match(
+    data.tabs[0].notesMarkdown,
+    /Draft retained\.\nEdited during close\./,
+  );
+  data.tabs[0].openTarget = {
+    browserId: "chrome",
+    profileId: "Missing fixture profile",
+  };
+  const saveFixture = await fetch(libraryUrl, {
+    method: "PUT",
+    headers: { "X-Library-Token": token, "Content-Type": "application/json" },
+    body: JSON.stringify({ data, version, skipSnapshot: true }),
+  });
+  assert.equal(saveFixture.status, 200, await saveFixture.text());
+  await browser.addInitScript(`(() => {
+    const fetch = globalThis.fetch;
+    globalThis.fetch = (url, options) => {
+      if (url === "/api/browsers") {
+        return Promise.resolve(Response.json({
+          browsers: [{ id: "chrome", name: "Google Chrome", profiles: [{ id: "Fixture", name: "Fixture" }] }],
+        }));
+      }
+      return fetch(url, options);
+    };
+  })()`);
 
-    // --- Part B: Real HTTPS & HTTP Mock Login Page Autofill E2E ---
-    const fillFnSrc = fillCredentialsInDocument.toString();
+  // Reload dashboard and confirm BOTH the checked checkbox AND linked Login badge persisted.
+  await browser.goto(`${appServer.baseUrl}/`);
+  await browser.waitFor(
+    'document.querySelector(".note-ind") !== null && document.querySelector(".login-ind") !== null',
+  );
+  assert.deepEqual(
+    await browser.evaluate(`(() => {
+      const login = document.querySelector(".row-chips .login-ind");
+      return { tip: login.dataset.tip, text: login.textContent.trim() };
+    })()`),
+    { tip: "Login", text: "" },
+  );
+  // The Page details icon sits directly left of the row menu (not duplicated inside it).
+  await browser.evaluate('document.querySelector(".row-menu-btn").click()');
+  await browser.waitFor('!document.getElementById("ctx-menu").hidden');
+  const paneEntry = await browser.evaluate(`({
+      rowPaneButtons: document.querySelectorAll(".row-actions > .row-page-btn").length,
+      menuPageAct: document.querySelectorAll('#ctx-menu [data-act="page"]').length,
+      legacyActs: document.querySelectorAll('[data-act="notes"], [data-act="logins"], [data-act="edit"]').length,
+      tabOrder: [...document.querySelectorAll("#notes-drawer .details-tab")].map((t) => t.id),
+    })`);
+  assert.deepEqual(paneEntry, {
+    rowPaneButtons: 1,
+    menuPageAct: 0,
+    legacyActs: 0,
+    tabOrder: [
+      "page-tab-logins",
+      "page-tab-notes",
+      "page-tab-secure",
+      "page-tab-edit",
+    ],
+  });
+  await browser.evaluate('document.querySelector(".row-page-btn").click()');
+  await browser.waitFor(
+    '!document.getElementById("notes-backdrop").hidden && document.getElementById("page-tab-logins").getAttribute("aria-selected") === "true"',
+  );
+  await browser.evaluate('document.getElementById("notes-close-btn").click()');
+  await browser.waitFor('document.getElementById("notes-backdrop").hidden');
+  await browser.evaluate('document.querySelector(".note-ind").click()');
+  await browser.waitFor('!document.getElementById("notes-backdrop").hidden');
+  const persistedChecked = await browser.evaluate(
+    "document.querySelectorAll('#notes-preview input[type=\"checkbox\"]')[1].checked",
+  );
+  assert.equal(persistedChecked, true);
 
-    // 1. Standard 1-step HTTPS login page
-    await browser.goto(`${mockServers.httpsOrigin}/login`);
-    const stdResult = await browser.evaluate(`(() => {
+  // Switch back to Built-in Local Vault and verify full in-app Vault init + Secure notes tab + Reveal + Lock.
+  await browser.evaluate(`(() => {
+      document.getElementById("page-tab-logins").click();
+      document.getElementById("vault-settings-dialog").showModal();
+      document.getElementById("cred-provider-builtin").click();
+      document.getElementById("vault-settings-dialog").close();
+    })()`);
+  await browser.waitFor(
+    '!document.getElementById("logins-builtin-view").hidden',
+  );
+  await browser.waitFor(
+    '!document.getElementById("logins-profile-warn").hidden',
+  );
+  assert.deepEqual(
+    await browser.evaluate(`({
+      noProfileStrip: document.getElementById("logins-profile-strip") === null,
+      addText: document.getElementById("logins-add-btn")?.textContent.trim(),
+      expandNextToClose: document.querySelector(".notes-head-actions > #notes-expand-btn + #notes-close-btn") !== null,
+      profileLabel: document.querySelector("#pane-page-open-target-wrap > span")?.textContent,
+    })`),
+    {
+      noProfileStrip: true,
+      addText: "Add login",
+      expandNextToClose: true,
+      profileLabel: "Browser profile",
+    },
+  );
+  await browser.evaluate('document.getElementById("logins-add-btn").click()');
+  await browser.waitFor('document.getElementById("vault-unlock-dialog").open');
+  assert.equal(
+    await browser.evaluate(
+      'document.getElementById("vu-title").textContent',
+    ),
+    "Create Local Vault",
+  );
+  await browser.evaluate(
+    'document.querySelector("#vault-unlock-dialog [data-close]").click()',
+  );
+  await browser.evaluate('document.getElementById("page-tab-secure").click()');
+  await browser.waitFor('!document.getElementById("secure-panel-body").hidden');
+  assert.equal(
+    await browser.evaluate(
+      'document.getElementById("secure-cover-btn").textContent',
+    ),
+    "Add secure note",
+  );
+  await browser.evaluate('document.getElementById("secure-cover-btn").click()');
+  await browser.waitFor('document.getElementById("vault-unlock-dialog").open');
+  // Init mode shows only the init form, and vault dialogs keep the standard panel inset.
+  const unlockVis = await browser.evaluate(`(() => ({
+      unlockHidden: getComputedStyle(document.getElementById("vu-unlock-form")).display === "none",
+      initVisible: getComputedStyle(document.getElementById("vu-init-form")).display !== "none",
+      totpHidden: getComputedStyle(document.getElementById("vu-totp-wrap")).display === "none",
+      recoveryHidden: getComputedStyle(document.getElementById("vu-recovery-wrap")).display === "none",
+      panelInset: getComputedStyle(document.querySelector("#vault-unlock-dialog > .dialog-panel")).paddingTop,
+    }))()`);
+  assert.deepEqual(unlockVis, {
+    unlockHidden: true,
+    initVisible: true,
+    totpHidden: true,
+    recoveryHidden: true,
+    panelInset: "20px",
+  });
+  await browser.evaluate(`(() => {
+      document.getElementById("vu-init-pass").value = "e2e-inapp-pass-2026";
+      document.getElementById("vu-init-confirm").value = "e2e-inapp-pass-2026";
+      document.querySelector('#vu-init-form button[type="submit"]').click();
+    })()`);
+  await browser.waitFor(
+    '!document.getElementById("vu-recovery-created").hidden',
+    10000,
+  );
+  await browser.evaluate('document.getElementById("vu-recovery-done").click()');
+  // Top-right vault button reflects unlocked state with simple "Vault lock" tooltip.
+  assert.deepEqual(
+    await browser.evaluate(`(() => {
+      const btn = document.getElementById("vault-lock-btn");
+      return {
+        hidden: btn.hidden,
+        unlocked: btn.classList.contains("is-unlocked"),
+        tip: btn.dataset.tip,
+      };
+    })()`),
+    {
+      hidden: false,
+      unlocked: true,
+      tip: "Vault lock · ⌘⇧L",
+    },
+  );
+  // Secure notes edit in the tab: no entry dialog, encrypted autosave, Read/Edit/Split.
+  await browser.waitFor(
+    '!document.getElementById("secure-workspace").hidden && !document.getElementById("secure-editor").hidden',
+  );
+  await browser.evaluate(`(() => {
+      const fetch = globalThis.fetch;
+      let holdFirstCreate = true;
+      globalThis.fetch = async (url, options) => {
+        if (holdFirstCreate && url === "/api/vault/entries/upsert") {
+          holdFirstCreate = false;
+          await new Promise((resolve) => { globalThis.releaseInitialNote = resolve; });
+        }
+        const response = await fetch(url, options);
+        if (url === "/api/vault/entries/list" && response.ok) {
+          const { entries } = await response.clone().json();
+          globalThis.secureNoteCount = entries.filter((entry) => entry.kind === "sensitive-note").length;
+        }
+        return response;
+      };
+      const editor = document.getElementById("secure-editor");
+      editor.value = "Initial in-flight draft";
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+      editor.dispatchEvent(new Event("blur"));
+    })()`);
+  await browser.waitFor('typeof globalThis.releaseInitialNote === "function"');
+  await browser.evaluate(`(() => {
+      const editor = document.getElementById("secure-editor");
+      editor.value = "## Recovery\\nE2E-RECOVERY-CODE-7741";
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+      editor.dispatchEvent(new Event("blur"));
+      globalThis.releaseInitialNote();
+    })()`);
+  await browser.waitFor(
+    'document.getElementById("secure-state").textContent === "Encrypted · Saved" && !document.getElementById("secure-toggle").hidden && !document.getElementById("page-tab-secure-dot").hidden',
+    10000,
+  );
+  assert.equal(await browser.evaluate("globalThis.secureNoteCount"), 1);
+  await browser.evaluate('document.getElementById("secure-mode-read").click()');
+  assert.deepEqual(
+    await browser.evaluate(`({
+        editorHidden: document.getElementById("secure-editor").hidden,
+        heading: document.querySelector("#secure-preview h2")?.textContent,
+        mdToolbarHidden: document.getElementById("secure-md-toolbar").hidden,
+      })`),
+    { editorHidden: true, heading: "Recovery", mdToolbarHidden: true },
+  );
+  await browser.evaluate(`(() => {
+      document.getElementById("secure-mode-edit").click();
+      const editor = document.getElementById("secure-editor");
+      editor.setSelectionRange(editor.value.length, editor.value.length);
+      document.querySelector('#secure-md-toolbar [data-md="task"]').click();
+    })()`);
+  assert.match(
+    await browser.evaluate('document.getElementById("secure-editor").value'),
+    /- \[ \] /,
+  );
+  assert.equal(
+    await browser.evaluate(
+      'document.getElementById("vault-entry-dialog").open',
+    ),
+    false,
+  );
+  // Add-login dialog footer matches other dialogs: Cancel/Save right, no Delete when adding.
+  await browser.evaluate(`(() => {
+      document.getElementById("page-tab-logins").click();
+      document.getElementById("logins-add-btn").click();
+    })()`);
+  await browser.waitFor('document.getElementById("vault-entry-dialog").open');
+  assert.deepEqual(
+    await browser.evaluate(`(() => {
+        const footer = document.getElementById("ve-delete-btn").parentElement;
+        return {
+          split: footer.classList.contains("dialog-actions-split"),
+          deleteHidden: document.getElementById("ve-delete-btn").hidden,
+          right: [...footer.querySelector(".dialog-actions-right").children].map((b) => b.textContent),
+        };
+      })()`),
+    { split: true, deleteHidden: true, right: ["Cancel", "Save"] },
+  );
+  await browser.evaluate(`(() => {
+    document.getElementById("ve-user").value = "synthetic.fixture";
+    document.getElementById("ve-pass").value = "synthetic-password";
+    document.querySelector('#ve-form button[type="submit"]').click();
+  })()`);
+  await browser.waitFor(
+    '!document.getElementById("vault-entry-dialog").open && document.querySelector("#logins-builtin-view .login-card-title-btn") !== null',
+  );
+  assert.deepEqual(
+    await browser.evaluate(
+      '[...document.querySelectorAll("#logins-builtin-view .login-card-actions button")].map((b) => b.dataset.tip)',
+    ),
+    ["Copy username", "Copy password", "Edit login"],
+  );
+  await browser.evaluate(`(() => {
+    const fetch = globalThis.fetch;
+    globalThis.openRequests = [];
+    globalThis.fetch = (url, options) => {
+      if (url === "/api/open") {
+        globalThis.openRequests.push(JSON.parse(options.body));
+        return Promise.resolve(Response.json({ opened: 1, newWindow: false }));
+      }
+      return fetch(url, options);
+    };
+    document.querySelector("#logins-builtin-view .login-card-title-btn").click();
+  })()`);
+  await browser.waitFor(
+    'document.getElementById("logins-error").textContent.includes("Choose an available browser profile")',
+  );
+  assert.deepEqual(await browser.evaluate("globalThis.openRequests"), []);
+  assert.deepEqual(
+    await browser.evaluate(`(() => {
+      const select = document.getElementById("logins-override-select");
+      const open = document.querySelector("#logins-builtin-view .login-card-title-btn");
+      for (const choice of ["Fixture", "System default browser"]) {
+        select.value = [...select.options].find((option) => option.textContent.includes(choice)).value;
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+        open.click();
+      }
+      return globalThis.openRequests;
+    })()`),
+    [
+      {
+        urls: [loginUrl],
+        newWindow: false,
+        target: { browserId: "chrome", profileId: "Fixture" },
+      },
+      { urls: [loginUrl], newWindow: false },
+    ],
+  );
+  // Authenticator setup shows a scannable QR code with the setup key as a fallback.
+  await browser.evaluate(
+    'document.getElementById("vault-totp-setup-btn").click()',
+  );
+  await browser.waitFor(
+    '!document.getElementById("vault-totp-setup-box").hidden',
+  );
+  const totpSetup = await browser.evaluate(`({
+      qrPath: document.querySelector("#vault-totp-qr svg path")?.getAttribute("d") || "",
+      qrViewBox: document.querySelector("#vault-totp-qr svg")?.getAttribute("viewBox") || "",
+      key: document.getElementById("vault-totp-secret-code").textContent,
+      manualOpen: document.querySelector("#vault-totp-setup-box .totp-manual").open,
+    })`);
+  assert.match(totpSetup.qrPath, /^M4 4h1v1h-1z/);
+  assert.match(totpSetup.qrViewBox, /^0 0 \d+ \d+$/);
+  assert.match(totpSetup.key, /^[A-Z2-7]{4}( [A-Z2-7]{1,4})+$/);
+  assert.equal(totpSetup.manualOpen, false);
+  assert.equal(
+    await browser.evaluate(
+      'document.getElementById("vault-totp-setup-btn").hidden',
+    ),
+    true,
+  );
+  await browser.evaluate(
+    'document.getElementById("vault-totp-cancel").click()',
+  );
+  assert.deepEqual(
+    await browser.evaluate(`({
+        qr: document.querySelector("#vault-totp-qr svg"),
+        key: document.getElementById("vault-totp-secret-code").textContent,
+        setupHidden: document.getElementById("vault-totp-setup-btn").hidden,
+      })`),
+    { qr: null, key: "", setupHidden: false },
+  );
+  // Touch ID unlock is opt-in; the server refuses both Touch ID routes
+  // before showing any OS prompt while it is off.
+  assert.deepEqual(
+    await browser.evaluate(`(async () => {
+        const unlock = async (body) => {
+          const res = await fetch("/api/vault/unlock", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          });
+          return [res.status, (await res.json()).error];
+        };
+        const status = await (await fetch("/api/credentials/status")).json();
+        return {
+          presence: await unlock({ passphrase: "e2e-inapp-pass-2026", userPresence: true }),
+          quick: await unlock({ quickUnlock: true }),
+          quickUnlockExpiresAt: status.quickUnlockExpiresAt,
+          rowMatchesAvailability: document.getElementById("vault-touchid-row").hidden ===
+            !status.touchIdAvailable,
+        };
+      })()`),
+    {
+      presence: [400, "Touch ID approval is not turned on for this vault."],
+      quick: [400, "Touch ID unlock is not turned on for this vault."],
+      quickUnlockExpiresAt: null,
+      rowMatchesAvailability: true,
+    },
+  );
+  // Hide clears plaintext from the DOM; Show decrypts it again.
+  await browser.evaluate('document.getElementById("secure-toggle").click()');
+  await browser.waitFor(
+    '!document.getElementById("secure-cover").hidden && document.getElementById("secure-editor").value === ""',
+  );
+  assert.equal(
+    await browser.evaluate(
+      '!!document.querySelector("#secure-cover-btn svg path") && document.getElementById("secure-cover-btn").textContent',
+    ),
+    "Show secure note",
+  );
+  await browser.evaluate('document.getElementById("secure-cover-btn").click()');
+  await browser.waitFor(
+    'document.getElementById("secure-editor").value.includes("E2E-RECOVERY-CODE-7741")',
+  );
+  // Locking clears revealed secure text immediately.
+  await browser.evaluate(`(() => {
+      document.getElementById("vm-lock-btn").click();
+    })()`);
+  await browser.waitFor(
+    'document.getElementById("secure-editor").value === "" && document.getElementById("secure-cover-text").textContent.includes("Unlock")',
+  );
+  // Authenticator code field keeps digits only and unlocks on the 6th digit.
+  await browser.evaluate('document.getElementById("secure-cover-btn").click()');
+  await browser.waitFor('document.getElementById("vault-unlock-dialog").open');
+  await browser.evaluate(`(() => {
+      document.getElementById("vu-totp-wrap").hidden = false;
+      document.getElementById("vu-passphrase").value = "e2e-inapp-pass-2026";
+      const code = document.getElementById("vu-totp");
+      code.value = "12 34 5";
+      code.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`);
+  assert.equal(
+    await browser.evaluate(`({
+        value: document.getElementById("vu-totp").value,
+        open: document.getElementById("vault-unlock-dialog").open,
+      })`).then((r) => `${r.value}|${r.open}`),
+    "12345|true",
+  );
+  await browser.evaluate(`(() => {
+      const code = document.getElementById("vu-totp");
+      code.value += "6";
+      code.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`);
+  await browser.waitFor(
+    '!document.getElementById("vault-unlock-dialog").open',
+    10000,
+  );
+  await browser.evaluate('document.getElementById("vm-lock-btn").click()');
+  await browser.waitFor(
+    'document.getElementById("secure-cover-text").textContent.includes("Unlock")',
+  );
+  // Verify unified Page Pane "Page" tab edits page title in-place.
+  await browser.evaluate(`(() => {
+      document.getElementById("page-tab-edit").click();
+      document.getElementById("pane-page-title").value = "Acme Admin Portal Updated";
+      document.getElementById("pane-page-open-target").value = "inherit";
+      document.getElementById("pane-page-save").click();
+    })()`);
+  await browser.waitFor(
+    'document.getElementById("notes-drawer-title").textContent === "Acme Admin Portal Updated"',
+  );
+  // The saved login keeps Logins as the default Page panel after the edit.
+  await browser.evaluate('document.getElementById("notes-close-btn").click()');
+  await browser.waitFor('document.getElementById("notes-backdrop").hidden');
+  await browser.waitFor(
+    'document.querySelector(".row-chips .secure-ind") !== null',
+  );
+  assert.deepEqual(
+    await browser.evaluate(
+      '[...document.querySelectorAll(".row-chips .row-ind")].map((b) => b.dataset.tip)',
+    ),
+    ["Login", "Note", "Secure note"],
+  );
+  // Top-right vault lock button reflects locked state with simple tooltip.
+  assert.deepEqual(
+    await browser.evaluate(`(() => {
+      const btn = document.getElementById("vault-lock-btn");
+      return {
+        hidden: btn.hidden,
+        unlocked: btn.classList.contains("is-unlocked"),
+        tip: btn.dataset.tip,
+      };
+    })()`),
+    {
+      hidden: false,
+      unlocked: false,
+      tip: "Vault unlock · ⌘⇧L",
+    },
+  );
+  await browser.evaluate('document.querySelector(".row-page-btn").click()');
+  await browser.waitFor(
+    '!document.getElementById("notes-backdrop").hidden && document.getElementById("page-tab-logins").getAttribute("aria-selected") === "true"',
+  );
+});
+
+Deno.test("E2E (Chromium): HTTPS and HTTP login forms in a real DOM", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { homeDir, profileDir, mockServers, chromePath } = await fixture(stack);
+  const browser = await launchHeadlessChrome(chromePath, profileDir, {
+    homeDir,
+  });
+  stack.defer(() => browser.close());
+  const fillFnSrc = fillCredentialsInDocument.toString();
+
+  // 1. Standard 1-step HTTPS login page
+  await browser.goto(`${mockServers.httpsOrigin}/login`);
+  const stdResult = await browser.evaluate(`(() => {
       const fill = ${fillFnSrc};
       const outcome = fill(${
-      JSON.stringify(mockServers.httpsOrigin)
-    }, "ops@acme.example", "Synthetic-Pass-144bit!");
+    JSON.stringify(mockServers.httpsOrigin)
+  }, "ops@acme.example", "Synthetic-Pass-144bit!");
       return {
         outcome,
         email: document.getElementById("email").value,
@@ -623,105 +1527,349 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence + real HTTPS/HTT
         state: window.__loginState,
       };
     })()`);
-    assert.deepEqual(stdResult.outcome, {
-      ok: true,
-      filledUsername: true,
-      filledPassword: true,
-    });
-    assert.equal(stdResult.email, "ops@acme.example");
-    assert.equal(stdResult.password, "Synthetic-Pass-144bit!");
-    assert.equal(stdResult.honeypot, "");
-    assert.equal(stdResult.disabledPass, "");
-    assert.ok(stdResult.state.inputEvents >= 2);
-    assert.ok(stdResult.state.changeEvents >= 2);
-    assert.equal(stdResult.state.submitted, false);
+  assert.deepEqual(stdResult.outcome, {
+    ok: true,
+    filledUsername: true,
+    filledPassword: true,
+  });
+  assert.equal(stdResult.email, "ops@acme.example");
+  assert.equal(stdResult.password, "Synthetic-Pass-144bit!");
+  assert.equal(stdResult.honeypot, "");
+  assert.equal(stdResult.disabledPass, "");
+  assert.ok(stdResult.state.inputEvents >= 2);
+  assert.ok(stdResult.state.changeEvents >= 2);
+  assert.equal(stdResult.state.submitted, false);
+});
 
-    // 2. Framework-style controlled inputs
-    await browser.goto(`${mockServers.httpsOrigin}/login-controlled`);
-    const ctrlResult = await browser.evaluate(`(() => {
+Deno.test("E2E (Chrome for Testing): staged extension saves a page, unlocks the native host, and fills on request", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { homeDir, profileDir, mockServers, appServer, chromePath } =
+    await fixture(stack, true);
+  const extensionId = "knamkfagnbeolkffeiphkomdbkncoebe";
+  const passphrase = "synthetic extension master passphrase";
+  const init = await runTablibrary(["vault", "init"], {
+    homeDir,
+    stdinText: `${passphrase}\n`,
+  });
+  assert(init.success, init.stderr);
+  const stage = await runTablibrary([
+    "extension",
+    "update",
+    "--port",
+    String(appServer.port),
+  ], { homeDir });
+  assert(stage.success, stage.stderr);
+  const host = await runTablibrary(["vault", "install-host"], { homeDir });
+  assert(host.success, host.stderr);
+  const hostFile = "com.nuewlabs.tablibrary.vault.json";
+  const hostDir = join(profileDir, "NativeMessagingHosts");
+  await Deno.mkdir(hostDir);
+  await Deno.copyFile(
+    join(
+      homeDir,
+      "Library",
+      "Application Support",
+      "Google",
+      "Chrome",
+      "NativeMessagingHosts",
+      hostFile,
+    ),
+    join(hostDir, hostFile),
+  );
+
+  const extension = join(homeDir, "extension");
+  const manifestPath = join(extension, "manifest.json");
+  const manifest = JSON.parse(await Deno.readTextFile(manifestPath));
+  // Headless Chromium has no toolbar permission prompt. Grant only the fixture's
+  // host in the disposable copy; the installed code and native host are real.
+  manifest.permissions.push(...manifest.optional_permissions);
+  delete manifest.optional_permissions;
+  manifest.host_permissions = ["https://127.0.0.1/*"];
+  await Deno.writeTextFile(manifestPath, JSON.stringify(manifest));
+
+  const browser = await launchHeadlessChrome(chromePath, profileDir, {
+    homeDir,
+    extension,
+  });
+  stack.defer(() => browser.close());
+  const loginUrl = `${mockServers.httpsOrigin}/login`;
+  await browser.goto(loginUrl);
+  const popupUrl = `chrome-extension://${extensionId}/popup.html`;
+  const popup = await browser.newTab("about:blank");
+  await browser.activate(loginUrl);
+  await popup.goto(popupUrl);
+  await popup.waitFor('!document.getElementById("pair-form").hidden');
+  await popup.evaluate('document.getElementById("pair-form").requestSubmit()');
+  await popup.waitFor('!document.getElementById("unlock-form").hidden');
+  await popup.evaluate(`(() => {
+        document.getElementById("unlock-pass").value = ${
+    JSON.stringify(passphrase)
+  };
+        document.getElementById("unlock-form").requestSubmit();
+      })()`);
+  await popup.waitFor('!document.getElementById("logins-empty").hidden', 10000);
+  await popup.evaluate('document.getElementById("logins-empty").click()');
+  await popup.evaluate(`(() => {
+        document.getElementById("login-user").value = "extension@example.test";
+        document.getElementById("login-pass").value = "Synthetic-installed-extension-passphrase!";
+        document.getElementById("login-form").requestSubmit();
+      })()`);
+
+  let app;
+  for (let i = 0; i < 60; i++) {
+    const tab = (await browser.targets()).find((target) =>
+      target.type === "page" &&
+      [appServer.baseUrl, `http://localhost:${appServer.port}`].includes(
+        new URL(target.url).origin,
+      )
+    );
+    if (tab) {
+      app = await browser.connect(tab);
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert(app, "Saving a login for an unsaved page did not open TabLibrary.");
+  await app.waitFor('document.getElementById("editor")?.open');
+  assert.equal(
+    await app.evaluate('document.getElementById("page-url").value'),
+    loginUrl,
+  );
+  await app.evaluate('document.getElementById("editor-save").click()');
+  await app.waitFor('!document.getElementById("editor").open');
+  const fillPopup = await browser.newTab("about:blank");
+  await fillPopup.addInitScript(`(() => {
+        const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+        let fail = true;
+        chrome.runtime.sendMessage = (message, ...args) => {
+          if (fail && message.type === "VAULT_BIND_PAGE") {
+            fail = false;
+            return Promise.resolve({ ok: false, error: "Synthetic bind failure" });
+          }
+          return send(message, ...args);
+        };
+      })()`);
+  await browser.activate(loginUrl);
+  await fillPopup.goto(popupUrl);
+  await fillPopup.waitFor('!document.getElementById("link-retry").hidden');
+  await fillPopup.evaluate('document.getElementById("link-retry").click()');
+  await fillPopup.waitFor(
+    'document.getElementById("status").textContent === "Page links are up to date."',
+  );
+  assert.deepEqual(
+    await fillPopup.evaluate(
+      `chrome.runtime.sendMessage({ type: "VAULT_LIST_ALL" })
+        .then(({ entries }) => entries.map((entry) => entry.linkedPageIds.length))`,
+    ),
+    [1],
+  );
+  await fillPopup.waitFor(
+    '[...document.querySelectorAll("#logins-list button")].some((b) => b.textContent === "Fill")',
+  );
+  await fillPopup.evaluate(
+    '[...document.querySelectorAll("#logins-list button")].find((b) => b.textContent === "Fill").click()',
+  );
+  await browser.waitFor(
+    'document.getElementById("password").value === "Synthetic-installed-extension-passphrase!"',
+  );
+  assert.equal(
+    await browser.evaluate('document.getElementById("email").value'),
+    "extension@example.test",
+  );
+  assert.equal(
+    await browser.evaluate("globalThis.__loginState.submitted"),
+    false,
+  );
+  await fillPopup.waitFor('!document.getElementById("notes-empty").hidden');
+  await fillPopup.evaluate('document.getElementById("notes-empty").click()');
+  await fillPopup.waitFor('!document.getElementById("notes-form").hidden');
+  const noteText = "\n## Extension note\n- [ ] Review this page.\n";
+  await fillPopup.evaluate(`(() => {
+    document.getElementById("notes-editor").value = ${JSON.stringify(noteText)};
+    document.getElementById("notes-form").requestSubmit();
+  })()`);
+  await fillPopup.waitFor(
+    'document.getElementById("status").textContent === "Note saved."',
+  );
+  assert.equal(
+    await fillPopup.evaluate(
+      'document.getElementById("notes-text").textContent',
+    ),
+    noteText.trim(),
+  );
+
+  await fillPopup.evaluate(`(() => {
+    document.getElementById("notes-edit").click();
+    document.getElementById("notes-editor").value = "Cancelled draft";
+    document.getElementById("notes-cancel").click();
+  })()`);
+  assert.equal(
+    await fillPopup.evaluate(
+      'document.getElementById("notes-text").textContent',
+    ),
+    noteText.trim(),
+  );
+  await fillPopup.evaluate('document.getElementById("lock-btn").click()');
+  await fillPopup.waitFor('!document.getElementById("locked-sec").hidden');
+  await fillPopup.evaluate(`(() => {
+    document.getElementById("notes-edit").click();
+    document.getElementById("notes-editor").value = "Saved while the vault is locked.";
+    document.getElementById("notes-form").requestSubmit();
+  })()`);
+  await fillPopup.waitFor(
+    'document.getElementById("status").textContent === "Note saved."',
+  );
+  const libraryUrl = `${appServer.baseUrl}/api/library`;
+  const { data, version, token } = await fetch(libraryUrl).then((res) =>
+    res.json()
+  );
+  assert.equal(data.tabs[0].notesMarkdown, "Saved while the vault is locked.");
+  await fillPopup.evaluate(`(() => {
+    document.getElementById("notes-edit").click();
+    document.getElementById("notes-editor").value = "Keep this unsaved draft.";
+  })()`);
+  data.tabs[0].notesMarkdown = "Edited in the app.";
+  const changed = await fetch(libraryUrl, {
+    method: "PUT",
+    headers: { "X-Library-Token": token, "Content-Type": "application/json" },
+    body: JSON.stringify({ data, version }),
+  });
+  assert.equal(changed.status, 200, await changed.text());
+  await fillPopup.evaluate(
+    'document.getElementById("notes-form").requestSubmit()',
+  );
+  await fillPopup.waitFor(
+    'document.getElementById("status").textContent.includes("changed elsewhere")',
+  );
+  assert.deepEqual(
+    await fillPopup.evaluate(`({
+      editing: !document.getElementById("notes-form").hidden,
+      draft: document.getElementById("notes-editor").value,
+      saveDisabled: document.getElementById("notes-save").disabled,
+    })`),
+    { editing: true, draft: "Keep this unsaved draft.", saveDisabled: false },
+  );
+  const current = await fetch(libraryUrl).then((res) => res.json());
+  assert.equal(current.data.tabs[0].notesMarkdown, "Edited in the app.");
+});
+
+Deno.test("E2E (Chromium): controlled, multi-step, shadow DOM, and HTTP login forms", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { homeDir, profileDir, mockServers, chromePath } = await fixture(stack);
+  const browser = await launchHeadlessChrome(chromePath, profileDir, {
+    homeDir,
+  });
+  stack.defer(() => browser.close());
+  const fillFnSrc = fillCredentialsInDocument.toString();
+  // 2. Framework-style controlled inputs
+  await browser.goto(`${mockServers.httpsOrigin}/login-controlled`);
+  const ctrlResult = await browser.evaluate(`(() => {
       const fill = ${fillFnSrc};
       const outcome = fill(${
-      JSON.stringify(mockServers.httpsOrigin)
-    }, "ctrl@acme.example", "Controlled-Secret-99!");
+    JSON.stringify(mockServers.httpsOrigin)
+  }, "ctrl@acme.example", "Controlled-Secret-99!");
       return { outcome, ctrl: window.__controlled };
     })()`);
-    assert.equal(ctrlResult.outcome.ok, true);
-    assert.equal(ctrlResult.ctrl.user, "ctrl@acme.example");
-    assert.equal(ctrlResult.ctrl.pass, "Controlled-Secret-99!");
-    assert.equal(ctrlResult.ctrl.submitted, false);
+  assert.equal(ctrlResult.outcome.ok, true);
+  assert.equal(ctrlResult.ctrl.user, "ctrl@acme.example");
+  assert.equal(ctrlResult.ctrl.pass, "Controlled-Secret-99!");
+  assert.equal(ctrlResult.ctrl.submitted, false);
 
-    // 3. Two-step HTTPS login
-    await browser.goto(`${mockServers.httpsOrigin}/login-two-step`);
-    const step1 = await browser.evaluate(`(() => {
+  // 3. Two-step HTTPS login
+  await browser.goto(`${mockServers.httpsOrigin}/login-two-step`);
+  const step1 = await browser.evaluate(`(() => {
       const fill = ${fillFnSrc};
       const outcome = fill(${
-      JSON.stringify(mockServers.httpsOrigin)
-    }, "step@acme.example", "Step2-Secret-88!");
+    JSON.stringify(mockServers.httpsOrigin)
+  }, "step@acme.example", "Step2-Secret-88!");
       const email = document.getElementById("step-email").value;
       const hiddenPass = document.getElementById("step-password").value;
       document.getElementById("continue-btn").click();
       return { outcome, email, hiddenPass };
     })()`);
-    assert.deepEqual(step1.outcome, {
-      ok: true,
-      filledUsername: true,
-      filledPassword: false,
-    });
-    assert.equal(step1.email, "step@acme.example");
-    assert.equal(step1.hiddenPass, "");
+  assert.deepEqual(step1.outcome, {
+    ok: true,
+    filledUsername: true,
+    filledPassword: false,
+  });
+  assert.equal(step1.email, "step@acme.example");
+  assert.equal(step1.hiddenPass, "");
 
-    const step2 = await browser.evaluate(`(() => {
+  const step2 = await browser.evaluate(`(() => {
       const fill = ${fillFnSrc};
       const outcome = fill(${
-      JSON.stringify(mockServers.httpsOrigin)
-    }, "step@acme.example", "Step2-Secret-88!");
+    JSON.stringify(mockServers.httpsOrigin)
+  }, "step@acme.example", "Step2-Secret-88!");
       return { outcome, pass: document.getElementById("step-password").value };
     })()`);
-    assert.deepEqual(step2.outcome, {
-      ok: true,
-      filledUsername: false,
-      filledPassword: true,
-    });
-    assert.equal(step2.pass, "Step2-Secret-88!");
+  assert.deepEqual(step2.outcome, {
+    ok: true,
+    filledUsername: false,
+    filledPassword: true,
+  });
+  assert.equal(step2.pass, "Step2-Secret-88!");
 
-    // 4. Ambiguous 2-password change-password page -> must refuse
-    await browser.goto(`${mockServers.httpsOrigin}/change-password`);
-    const ambig = await browser.evaluate(`(() => {
+  // 4. Ambiguous 2-password change-password page -> Fill must refuse, while Detect captures new_password
+  const detectFnSrc = detectLoginFormInDocument.toString();
+  await browser.goto(`${mockServers.httpsOrigin}/change-password`);
+  const ambig = await browser.evaluate(`(() => {
       const fill = ${fillFnSrc};
+      const detect = ${detectFnSrc};
       const outcome = fill(${
-      JSON.stringify(mockServers.httpsOrigin)
-    }, "ops@acme.example", "Synthetic-Pass-144bit!");
-      return {
-        outcome,
-        cur: document.getElementById("cur-pass").value,
-        next: document.getElementById("new-pass").value,
-      };
+    JSON.stringify(mockServers.httpsOrigin)
+  }, "ops@acme.example", "Synthetic-Pass-144bit!");
+      const curBefore = document.getElementById("cur-pass").value;
+      const nextBefore = document.getElementById("new-pass").value;
+      document.getElementById("cur-pass").value = "Old-Pass-111!";
+      document.getElementById("new-pass").value = "Rotated-New-Pass-222!";
+      const detectedChange = detect(${JSON.stringify(mockServers.httpsOrigin)});
+      return { outcome, cur: curBefore, next: nextBefore, detectedChange };
     })()`);
-    assert.equal(ambig.outcome.ok, false);
-    assert.equal(ambig.cur, "");
-    assert.equal(ambig.next, "");
+  assert.equal(ambig.outcome.ok, false);
+  assert.equal(ambig.cur, "");
+  assert.equal(ambig.next, "");
+  assert.equal(ambig.detectedChange.isPasswordChange, true);
+  assert.equal(ambig.detectedChange.typedPassword, "Rotated-New-Pass-222!");
 
-    // 5. HTTP downgrade page -> must refuse even if form looks identical
-    await browser.goto(`${mockServers.httpOrigin}/login`);
-    const httpDowngrade = await browser.evaluate(`(() => {
+  // 5. HTTP downgrade page -> must refuse even if form looks identical
+  await browser.goto(`${mockServers.httpOrigin}/login`);
+  const httpDowngrade = await browser.evaluate(`(() => {
       const fill = ${fillFnSrc};
       const outcome = fill(${
-      JSON.stringify(mockServers.httpsOrigin)
-    }, "ops@acme.example", "Synthetic-Pass-144bit!");
+    JSON.stringify(mockServers.httpsOrigin)
+  }, "ops@acme.example", "Synthetic-Pass-144bit!");
       return {
         outcome,
         email: document.getElementById("email").value,
         password: document.getElementById("password").value,
       };
     })()`);
-    assert.equal(httpDowngrade.outcome.ok, false);
-    assert.equal(httpDowngrade.email, "");
-    assert.equal(httpDowngrade.password, "");
-  } finally {
-    await browser.close();
-    await appServer.close();
-    await mockServers.close();
-    await Deno.remove(homeDir, { recursive: true }).catch(() => {});
-    await Deno.remove(profileDir, { recursive: true }).catch(() => {});
-  }
+  assert.equal(httpDowngrade.outcome.ok, false);
+  assert.equal(httpDowngrade.email, "");
+  assert.equal(httpDowngrade.password, "");
+
+  // 6. Non-<form> SPA + Shadow DOM login page -> fills AND detects typed credentials (Option A)
+  await browser.goto(`${mockServers.httpsOrigin}/login-spa-shadow`);
+  const spaShadow = await browser.evaluate(`(() => {
+      const fill = ${fillFnSrc};
+      const detect = ${detectFnSrc};
+      const before = detect(${JSON.stringify(mockServers.httpsOrigin)});
+      const outcome = fill(${
+    JSON.stringify(mockServers.httpsOrigin)
+  }, "shadow-user", "Shadow-Secret-77!");
+      const after = detect(${JSON.stringify(mockServers.httpsOrigin)});
+      return { before, outcome, after, values: window.__readShadowValues() };
+    })()`);
+  assert.equal(spaShadow.before.hasLoginForm, true);
+  assert.deepEqual(spaShadow.outcome, {
+    ok: true,
+    filledUsername: true,
+    filledPassword: true,
+  });
+  assert.deepEqual(spaShadow.values, {
+    id: "shadow-user",
+    secret: "Shadow-Secret-77!",
+  });
+  assert.equal(spaShadow.after.typedUsername, "shadow-user");
+  assert.equal(spaShadow.after.typedPassword, "Shadow-Secret-77!");
 });

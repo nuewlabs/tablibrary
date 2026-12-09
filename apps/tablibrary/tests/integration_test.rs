@@ -193,6 +193,9 @@ fn validation_and_seed_fallback() {
     assert!(missing.is_none());
 
     let base = normalize_library(fixture(), None).unwrap();
+    let mut extension_page = base.clone();
+    extension_page["tabs"][0]["url"] = json!("chrome-extension://abcdefghijklmnop/options.html");
+    assert!(validate_value(&extension_page).is_ok());
     for mutate in [
         (|d: &mut Value| d["schemaVersion"] = json!(2)) as fn(&mut Value),
         |d| d["tabs"][0]["url"] = json!("javascript:alert(1)"),
@@ -312,7 +315,7 @@ fn rotated_backups_and_db_migration() {
     let seed = normalize_library(fixture(), None).unwrap();
     let lib = Library::open_with_seed(&src_db, None, None, || Ok(Some(seed))).unwrap();
     for _ in 0..4 {
-        lib.create_rotated_backup(&backups_dir, 2).unwrap();
+        lib.create_rotated_backup(&backups_dir, 2, None).unwrap();
     }
     let kept: Vec<_> = fs::read_dir(&backups_dir).unwrap().collect();
     assert_eq!(kept.len(), 2);
@@ -1919,6 +1922,7 @@ fn credentials_http_metadata_external_links_and_vault_canary_isolation() {
                 pending_password: None,
                 login_url: Some("https://login.acme.example/sign-in".into()),
                 approved_origins: vec![],
+                match_path_prefix: None,
                 tenant_hint: None,
                 secure_note: Some("canary-secret-note-808".into()),
                 created_at: String::new(),
@@ -1938,6 +1942,10 @@ fn credentials_http_metadata_external_links_and_vault_canary_isolation() {
     assert_eq!(status_json["provider"], "built-in");
     assert_eq!(status_json["vaultInitialized"], true);
     assert_eq!(status_json["pageCounts"][&page_id]["loginCount"], 1);
+    assert_eq!(
+        status_json["pageEntries"][&page_id][0]["label"],
+        "Prod Admin"
+    );
     assert!(!status_body.contains("canary-secret-pass-404"));
     assert!(!status_body.contains("canary-secret-note-808"));
     assert!(!status_body.contains("canary-user@acme.example"));
@@ -2074,6 +2082,277 @@ fn credentials_http_metadata_external_links_and_vault_canary_isolation() {
         .unwrap();
     assert!(!mcp_list.contains("canary-secret-pass-404"));
     assert!(!mcp_list.contains("canary-user@acme.example"));
+}
+
+#[test]
+fn in_app_vault_api_enforces_token_origin_reveal_and_canary_isolation() {
+    use tablibrary::vault::{CredentialStore, KdfParams};
+
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("tablibrary.db");
+    let config_path = dir.path().join("config.json");
+    let lib = Arc::new(Mutex::new(Library::open(&db_path, None, None).unwrap()));
+    let handle = start_server(
+        Arc::clone(&lib),
+        ServerConfig {
+            port: 0,
+            dev_assets_dir: None,
+            runtime_path: None,
+            config_path: Some(config_path),
+        },
+    )
+    .unwrap();
+    let port = handle.port();
+    let origin = format!("http://127.0.0.1:{port}");
+
+    let (_, _, init_raw) = http_request(port, "GET", "/api/library", &[], None);
+    let init_json: Value = serde_json::from_str(&init_raw).unwrap();
+    let lib_token = init_json["token"].as_str().unwrap().to_string();
+
+    // Add a saved page
+    let (_, _, post_body) = http_request(
+        port,
+        "POST",
+        "/api/ws/default/pages",
+        &[
+            ("Origin", &origin),
+            ("X-Library-Token", &lib_token),
+            ("Content-Type", "application/json"),
+        ],
+        Some(
+            &json!({
+                "title": "Acme Portal",
+                "url": "https://app.acme.example/dashboard"
+            })
+            .to_string(),
+        ),
+    );
+    let page_id = serde_json::from_str::<Value>(&post_body).unwrap()["page"]["libraryId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Pre-initialize fast-KDF vault so test runs quickly while exercising real HTTP unlock.
+    let store = CredentialStore::new(dir.path());
+    let (_, mut s) = store
+        .init_vault(
+            "in-app-master-pass-2026",
+            KdfParams {
+                memory_kib: 65_536,
+                iterations: 2,
+                parallelism: 1,
+            },
+        )
+        .unwrap();
+    s.lock();
+
+    // 1. Missing Origin, cross-site Sec-Fetch-Site, non-JSON, and missing/wrong vault token must fail.
+    let (no_origin, _, _) = http_request(
+        port,
+        "POST",
+        "/api/vault/status",
+        &[("Content-Type", "application/json")],
+        Some("{}"),
+    );
+    assert_eq!(no_origin, 403);
+
+    let (cross_site, _, _) = http_request(
+        port,
+        "POST",
+        "/api/vault/status",
+        &[
+            ("Origin", &origin),
+            ("Sec-Fetch-Site", "cross-site"),
+            ("Content-Type", "application/json"),
+        ],
+        Some("{}"),
+    );
+    assert_eq!(cross_site, 403);
+
+    let (bad_ct, _, _) = http_request(
+        port,
+        "POST",
+        "/api/vault/status",
+        &[("Origin", &origin), ("Content-Type", "text/plain")],
+        Some("{}"),
+    );
+    assert_eq!(bad_ct, 415);
+
+    // Library token cannot unlock or read vault entries.
+    let (wrong_tok, _, _) = http_request(
+        port,
+        "POST",
+        "/api/vault/entries/list",
+        &[
+            ("Origin", &origin),
+            ("Sec-Fetch-Site", "same-origin"),
+            ("Content-Type", "application/json"),
+            ("X-Vault-Token", &lib_token),
+        ],
+        Some("{}"),
+    );
+    assert_eq!(wrong_tok, 401);
+
+    // 2. Unlock with passphrase -> mints ephemeral X-Vault-Token.
+    let (unlock_st, _, unlock_body) = http_request(
+        port,
+        "POST",
+        "/api/vault/unlock",
+        &[
+            ("Origin", &origin),
+            ("Sec-Fetch-Site", "same-origin"),
+            ("Content-Type", "application/json"),
+        ],
+        Some(r#"{"passphrase":"in-app-master-pass-2026"}"#),
+    );
+    assert_eq!(unlock_st, 200, "{unlock_body}");
+    let vault_token = serde_json::from_str::<Value>(&unlock_body).unwrap()["vaultToken"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(!vault_token.is_empty());
+    for (token, unlocked) in [(&vault_token, true), (&lib_token, false)] {
+        let (status, _, body) = http_request(
+            port,
+            "POST",
+            "/api/vault/status",
+            &[
+                ("Origin", &origin),
+                ("Sec-Fetch-Site", "same-origin"),
+                ("Content-Type", "application/json"),
+                ("X-Vault-Token", token),
+            ],
+            Some("{}"),
+        );
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap()["unlocked"],
+            unlocked
+        );
+    }
+
+    // 3. Upsert a Sensitive Note bound to the page, verify list hides plaintext, reveal returns it.
+    let (up_st, _, up_body) = http_request(
+        port,
+        "POST",
+        "/api/vault/entries/upsert",
+        &[
+            ("Origin", &origin),
+            ("Sec-Fetch-Site", "same-origin"),
+            ("Content-Type", "application/json"),
+            ("X-Vault-Token", &vault_token),
+        ],
+        Some(
+            &json!({
+                "entry": {
+                    "id": "",
+                    "kind": "sensitive-note",
+                    "label": "Break-glass codes",
+                    "secureNote": "canary-inapp-recovery-999",
+                    "approvedOrigins": [],
+                    "createdAt": "",
+                    "updatedAt": ""
+                },
+                "bindPageId": page_id,
+                "preferred": true
+            })
+            .to_string(),
+        ),
+    );
+    assert_eq!(up_st, 200, "{up_body}");
+    let note_id = serde_json::from_str::<Value>(&up_body).unwrap()["entry"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(!up_body.contains("canary-inapp-recovery-999"));
+
+    let (list_st, _, list_body) = http_request(
+        port,
+        "POST",
+        "/api/vault/entries/list",
+        &[
+            ("Origin", &origin),
+            ("Sec-Fetch-Site", "same-origin"),
+            ("Content-Type", "application/json"),
+            ("X-Vault-Token", &vault_token),
+        ],
+        Some("{}"),
+    );
+    assert_eq!(list_st, 200, "{list_body}");
+    assert!(list_body.contains("Break-glass codes"));
+    assert!(!list_body.contains("canary-inapp-recovery-999"));
+
+    let (rev_st, _, rev_body) = http_request(
+        port,
+        "POST",
+        &format!("/api/vault/entries/{note_id}/reveal"),
+        &[
+            ("Origin", &origin),
+            ("Sec-Fetch-Site", "same-origin"),
+            ("Content-Type", "application/json"),
+            ("X-Vault-Token", &vault_token),
+        ],
+        Some("{}"),
+    );
+    assert_eq!(rev_st, 200, "{rev_body}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&rev_body).unwrap()["entry"]["secureNote"],
+        "canary-inapp-recovery-999"
+    );
+
+    // 4. Unbind & lock immediately invalidates the ephemeral token.
+    let (unbind_st, _, _) = http_request(
+        port,
+        "POST",
+        "/api/vault/bindings/unbind",
+        &[
+            ("Origin", &origin),
+            ("Sec-Fetch-Site", "same-origin"),
+            ("Content-Type", "application/json"),
+            ("X-Vault-Token", &vault_token),
+        ],
+        Some(&json!({ "pageId": page_id, "entryId": note_id }).to_string()),
+    );
+    assert_eq!(unbind_st, 200);
+
+    let (lock_st, _, _) = http_request(
+        port,
+        "POST",
+        "/api/vault/lock",
+        &[
+            ("Origin", &origin),
+            ("Sec-Fetch-Site", "same-origin"),
+            ("Content-Type", "application/json"),
+            ("X-Vault-Token", &vault_token),
+        ],
+        Some("{}"),
+    );
+    assert_eq!(lock_st, 200);
+
+    let (after_lock, _, _) = http_request(
+        port,
+        "POST",
+        "/api/vault/entries/list",
+        &[
+            ("Origin", &origin),
+            ("Sec-Fetch-Site", "same-origin"),
+            ("Content-Type", "application/json"),
+            ("X-Vault-Token", &vault_token),
+        ],
+        Some("{}"),
+    );
+    assert_eq!(after_lock, 401);
+
+    // Canary never leaks into tablibrary.db, /api/credentials/status, or raw tablibrary.vault.
+    let (_, _, cred_status) = http_request(port, "GET", "/api/credentials/status", &[], None);
+    assert!(!cred_status.contains("canary-inapp-recovery-999"));
+    let db_lossy = String::from_utf8_lossy(&fs::read(&db_path).unwrap()).to_string();
+    assert!(!db_lossy.contains("canary-inapp-recovery-999"));
+    let vault_raw = fs::read_to_string(store.vault_path()).unwrap();
+    assert!(!vault_raw.contains("canary-inapp-recovery-999"));
+
+    handle.shutdown();
+    handle.join();
 }
 
 #[test]

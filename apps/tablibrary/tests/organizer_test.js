@@ -12,9 +12,10 @@ import {
   DEFAULT_BATCH_SIZE,
   detectDomainClusters,
   detectExactDuplicates,
-  findPageByUrl,
   extractJsonFromReply,
   filterTabsForPreset,
+  findPageByUrl,
+  isImportPreselected,
   isSearchEngineHost,
   parseAndValidatePlan,
   sanitizePage,
@@ -65,7 +66,9 @@ function sampleTabs() {
 
 Deno.test("canonicalUrlKey normalizes protocol, host case, trailing slashes, and tracking params while preserving meaningful params", () => {
   assert.equal(
-    canonicalUrlKey("http://Example.COM:80/docs/guide/?utm_source=x&id=2&fbclid=123"),
+    canonicalUrlKey(
+      "http://Example.COM:80/docs/guide/?utm_source=x&id=2&fbclid=123",
+    ),
     "https://example.com/docs/guide?id=2",
   );
   assert.equal(
@@ -77,6 +80,24 @@ Deno.test("canonicalUrlKey normalizes protocol, host case, trailing slashes, and
     canonicalUrlKey("https://example.com/watch?v=222"),
   );
   assert.equal(canonicalUrlKey("chrome://extensions"), "chrome://extensions");
+});
+
+Deno.test("isImportPreselected checks web pages only and leaves browser, extension, file, and TabLibrary pages unchecked", () => {
+  const origin = "http://127.0.0.1:8765";
+  assert.equal(isImportPreselected("https://example.com/a", origin), true);
+  assert.equal(isImportPreselected("http://localhost:3000/", origin), true);
+  for (
+    const url of [
+      "chrome://extensions",
+      "chrome-extension://abcdefghijklmnop/popup.html",
+      "about:blank",
+      "file:///tmp/a.html",
+      "http://127.0.0.1:8765/ws/all",
+      "not a url",
+    ]
+  ) {
+    assert.equal(isImportPreselected(url, origin), false, url);
+  }
 });
 
 Deno.test("detectExactDuplicates prefers pinned, categorized, tagged keepers and excludes exact dupes from uniqueTabs", () => {
@@ -170,10 +191,16 @@ Deno.test("buildOrganizationPrompt supports presets, privacy stripping, and buil
   }).prompt;
   assert.ok(dedupeOnlyPrompt.includes("existing category UNCHANGED"));
 
-  const small = Array.from({ length: BATCH_THRESHOLD }, (_, i) => ({ libraryId: `s-${i}` }));
+  const small = Array.from(
+    { length: BATCH_THRESHOLD },
+    (_, i) => ({ libraryId: `s-${i}` }),
+  );
   assert.equal(buildBatches(small).length, 1);
 
-  const large = Array.from({ length: BATCH_THRESHOLD + 5 }, (_, i) => ({ libraryId: `l-${i}` }));
+  const large = Array.from(
+    { length: BATCH_THRESHOLD + 5 },
+    (_, i) => ({ libraryId: `l-${i}` }),
+  );
   const batches = buildBatches(large);
   assert.equal(batches.length, 2);
   assert.equal(batches[0].length, DEFAULT_BATCH_SIZE);
@@ -184,12 +211,14 @@ Deno.test("extractJsonFromReply handles raw JSON, markdown fences, prose wrapper
   const raw = '{"schemaVersion":1,"summary":"ok","updates":[],"removals":[]}';
   assert.equal(extractJsonFromReply(raw).ok, true);
 
-  const fenced = `Here is the plan:\n\`\`\`json\n${raw}\n\`\`\`\nHope this helps!`;
+  const fenced =
+    `Here is the plan:\n\`\`\`json\n${raw}\n\`\`\`\nHope this helps!`;
   const fromFence = extractJsonFromReply(fenced);
   assert.equal(fromFence.ok, true);
   assert.equal(fromFence.value.summary, "ok");
 
-  const proseWrapped = `Sure! Here you go: {"schemaVersion":1,"summary":"a {b}","updates":[],"removals":[]} Done.`;
+  const proseWrapped =
+    `Sure! Here you go: {"schemaVersion":1,"summary":"a {b}","updates":[],"removals":[]} Done.`;
   const fromProse = extractJsonFromReply(proseWrapped);
   assert.equal(fromProse.ok, true);
   assert.equal(fromProse.value.summary, "a {b}");
@@ -241,7 +270,9 @@ Deno.test("initiative grouping takes precedence over domains without changing lo
     presetId: "dedupe-tag",
   });
   assert.ok(prompt.includes("existing category UNCHANGED"));
-  assert.ok(!prompt.includes("Give pages for the same identifiable initiative"));
+  assert.ok(
+    !prompt.includes("Give pages for the same identifiable initiative"),
+  );
 });
 
 Deno.test("parseAndValidatePlan validates bounds, prevents chained removals, enforces dedupe-tag, and builds fixPrompt on failure", () => {
@@ -293,7 +324,10 @@ Deno.test("parseAndValidatePlan validates bounds, prevents chained removals, enf
 
   // Invalid bounds -> ok: false with actionable fixPrompt
   const outOfRange = parseAndValidatePlan(
-    JSON.stringify({ schemaVersion: 1, updates: [{ id: 99, category: "X", tags: [] }] }),
+    JSON.stringify({
+      schemaVersion: 1,
+      updates: [{ id: 99, category: "X", tags: [] }],
+    }),
     { indexToLibraryId, tabsById },
   );
   assert.equal(outOfRange.ok, false);
@@ -333,11 +367,20 @@ Deno.test("organizer plans never remove or recategorize Pinned pages but may ret
   assert.deepEqual(parsed.plan.updates[0].newTags, ["k8s"]);
 
   const { nextData, removedCount } = applyOrganizationPlan(
-    { schemaVersion: 1, workspaces: [{ id: "work", name: "Work" }], groups: [], tabs },
+    {
+      schemaVersion: 1,
+      workspaces: [{ id: "work", name: "Work" }],
+      groups: [],
+      tabs,
+    },
     "work",
     {
       removeIds: ["id-2"],
-      updates: [{ libraryId: "id-2", newCategory: "Infrastructure", newTags: ["k8s"] }],
+      updates: [{
+        libraryId: "id-2",
+        newCategory: "Infrastructure",
+        newTags: ["k8s"],
+      }],
     },
   );
   assert.equal(removedCount, 0);
@@ -372,7 +415,11 @@ Deno.test("applyOrganizationPlan mutates only category and tags in target worksp
     {
       removeIds: ["id-4", "other-ws-1"],
       updates: [
-        { libraryId: "id-3", newCategory: "Engineering", newTags: ["rust", "book"] },
+        {
+          libraryId: "id-3",
+          newCategory: "Engineering",
+          newTags: ["rust", "book"],
+        },
       ],
     },
   );
@@ -384,7 +431,10 @@ Deno.test("applyOrganizationPlan mutates only category and tags in target worksp
   const updated = nextData.tabs.find((t) => t.libraryId === "id-3");
   assert.equal(updated.category, "Engineering");
   assert.deepEqual(updated.tags, ["rust", "book"]);
-  assert.equal(updated.url, "https://doc.rust-lang.org/book/?token=secret-abc#ch01");
+  assert.equal(
+    updated.url,
+    "https://doc.rust-lang.org/book/?token=secret-abc#ch01",
+  );
   assert.equal(updated.title, "Rust Book");
   assert.equal(updated.groupId, 7);
   assert.equal(updated.extraProp, "keep-me");
@@ -403,14 +453,62 @@ Deno.test("detectDomainClusters and prompts group functional tools, cluster Jira
   assert.equal(isSearchEngineHost("jira.company.test"), false);
 
   const tabs = [
-    { libraryId: "j1", title: "OPS-1", url: "https://jira.company.test/browse/OPS-1", category: "Needs Review", tags: [] },
-    { libraryId: "j2", title: "OPS-2", url: "https://jira.company.test/browse/OPS-2", category: "Needs Review", tags: [] },
-    { libraryId: "j3", title: "OPS-3", url: "https://jira.company.test/browse/OPS-3", category: "Needs Review", tags: [] },
-    { libraryId: "g1", title: "rust - Google Search", url: "https://www.google.com/search?q=rust", category: "Needs Review", tags: [] },
-    { libraryId: "g2", title: "sql - Google Search", url: "https://www.google.com/search?q=sql", category: "Needs Review", tags: [] },
-    { libraryId: "g3", title: "git - Google Search", url: "https://www.google.com/search?q=git", category: "Needs Review", tags: [] },
-    { libraryId: "m1", title: "Inbox - Gmail", url: "https://mail.google.com/mail/", category: "Needs Review", tags: [] },
-    { libraryId: "m2", title: "Outlook", url: "https://outlook.office.com/mail/", category: "Needs Review", tags: [] },
+    {
+      libraryId: "j1",
+      title: "OPS-1",
+      url: "https://jira.company.test/browse/OPS-1",
+      category: "Needs Review",
+      tags: [],
+    },
+    {
+      libraryId: "j2",
+      title: "OPS-2",
+      url: "https://jira.company.test/browse/OPS-2",
+      category: "Needs Review",
+      tags: [],
+    },
+    {
+      libraryId: "j3",
+      title: "OPS-3",
+      url: "https://jira.company.test/browse/OPS-3",
+      category: "Needs Review",
+      tags: [],
+    },
+    {
+      libraryId: "g1",
+      title: "rust - Google Search",
+      url: "https://www.google.com/search?q=rust",
+      category: "Needs Review",
+      tags: [],
+    },
+    {
+      libraryId: "g2",
+      title: "sql - Google Search",
+      url: "https://www.google.com/search?q=sql",
+      category: "Needs Review",
+      tags: [],
+    },
+    {
+      libraryId: "g3",
+      title: "git - Google Search",
+      url: "https://www.google.com/search?q=git",
+      category: "Needs Review",
+      tags: [],
+    },
+    {
+      libraryId: "m1",
+      title: "Inbox - Gmail",
+      url: "https://mail.google.com/mail/",
+      category: "Needs Review",
+      tags: [],
+    },
+    {
+      libraryId: "m2",
+      title: "Outlook",
+      url: "https://outlook.office.com/mail/",
+      category: "Needs Review",
+      tags: [],
+    },
   ];
 
   const clusters = detectDomainClusters(tabs, 3);
@@ -439,7 +537,9 @@ Deno.test("detectDomainClusters and prompts group functional tools, cluster Jira
   }).prompt;
   assert.ok(savedSearchesPrompt.includes('"Saved Searches"'));
   assert.ok(savedSearchesPrompt.includes("Infrastructure (12)"));
-  assert.ok(savedSearchesPrompt.includes("NEVER repeat the page's category name"));
+  assert.ok(
+    savedSearchesPrompt.includes("NEVER repeat the page's category name"),
+  );
   assert.ok(savedSearchesPrompt.includes('"Misc"'));
   assert.ok(savedSearchesPrompt.includes("SSO/login prompts"));
   assert.ok(savedSearchesPrompt.includes("Multi-batch consistency"));
@@ -455,15 +555,32 @@ Deno.test("detectDomainClusters and prompts group functional tools, cluster Jira
 
 Deno.test("findPageByUrl matches a saved page in the same library by canonical URL", () => {
   const tabs = [
-    { libraryId: "a", workspaceId: "work", url: "https://Docs.Example.test/guide/" },
-    { libraryId: "b", workspaceId: "home", url: "https://docs.example.test/other" },
+    {
+      libraryId: "a",
+      workspaceId: "work",
+      url: "https://Docs.Example.test/guide/",
+    },
+    {
+      libraryId: "b",
+      workspaceId: "home",
+      url: "https://docs.example.test/other",
+    },
   ];
   assert.equal(
-    findPageByUrl(tabs, "work", "http://docs.example.test/guide?utm_source=x")?.libraryId,
+    findPageByUrl(tabs, "work", "http://docs.example.test/guide?utm_source=x")
+      ?.libraryId,
     "a",
   );
-  assert.equal(findPageByUrl(tabs, "home", "https://docs.example.test/guide"), null);
-  assert.equal(findPageByUrl(tabs, "work", "https://docs.example.test/guide", { excludeId: "a" }), null);
+  assert.equal(
+    findPageByUrl(tabs, "home", "https://docs.example.test/guide"),
+    null,
+  );
+  assert.equal(
+    findPageByUrl(tabs, "work", "https://docs.example.test/guide", {
+      excludeId: "a",
+    }),
+    null,
+  );
   assert.equal(findPageByUrl(tabs, "work", ""), null);
 });
 

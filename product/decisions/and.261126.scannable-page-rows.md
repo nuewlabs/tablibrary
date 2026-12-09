@@ -50,10 +50,8 @@ result list means reading every title:
 | **Open now** | A green dot before the title when the page is open in a browser tab. |
 | **Badges** | `×N` when the same URL is saved N times in view; `stale` when the page carries the `stale` tag. |
 | **Tag colors** | Each tag keeps one color everywhere. Tags show while searching, as before. |
-| **Saved age** | A short age at the row's end (`4h`, `2d`, `3w`, `4mo`, `1y`); `—` for pages saved before this change. The full date shows on hover. |
-
-Clean titles hide the URL path in the row; the full URL stays available in the
-editor and through **Copy URL**.
+| **Saved age** | A short age at the right end of the URL line (`4h`, `2d`, `3w`, `4mo`, `1y`); `—` for pages saved before this change. The full date shows on hover. |
+| **Page content** | Glyph-only chips after the URL: a note glyph, a key glyph (with a count above one login), and a lock glyph for a secure note. Each opens the matching page pane tab. |
 
 ### 3.2 Card and list layout
 
@@ -61,8 +59,14 @@ editor and through **Copy URL**.
   domain collapse under a single header with the site icon, the domain, the
   page count, and a collapse toggle. Grouped rows drop the repeated icon and
   domain and show the page-type icon instead.
-- **Aligned domain column:** the Pages view gives the domain a fixed width so
-  titles and pills line up down the list.
+- **Two-line rows:** the first line holds the title alone so it uses the full
+  width. The second line shows the two-tone URL without its scheme or `www.`,
+  then tinted content chips ordered **Logins → Notes → Secure notes**, category,
+  badges, tags, and any page profile override pill. The page-pane inspector icon
+  and vertical `⋮` page menu sit together at the row's right edge. Saved date
+  appears in the Page Detail Pane header. The URL truncates before the chips,
+  and hovering it shows the full URL.
+- **Grouped rows:** rows under a domain group show only the URL path.
 - **Density:** the Ordering menu offers **Comfortable** (default) and
   **Compact** rows. The choice is remembered per browser.
 
@@ -97,6 +101,18 @@ editor and through **Copy URL**.
   imported, added through `POST /api/ws/<handle>/pages`, or added through MCP.
 - `savedAt` is an ordinary page field: it travels with exports, snapshots, and
   restores.
+
+### 3.6 Icon buttons and tooltips
+
+- Buttons use a common, familiar icon instead of a text label whenever such an
+  icon exists (page-pane icon for details, `⋮` for more actions, key for logins,
+  note for notes, lock for secure content).
+- Every icon-only control has a tooltip and an accessible name that say what
+  it is in words. When the control has a keyboard shortcut, the tooltip adds it
+  after a middle dot (`Page details · ⌘I`, `Page actions · ⌘K`, `Vault unlock ·
+  ⌘⇧L`, `Vault lock · ⌘⇧L`).
+- Text labels stay for primary actions in dialogs and forms (**Save**,
+  **Cancel**) and wherever no familiar icon exists.
 
 ## 4. Consequences & Risks
 

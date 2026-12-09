@@ -37,9 +37,9 @@ it.
 
 ## What the extension does
 
-The extension has no host permissions and no content scripts, so it cannot
-read the contents of web pages. It reads tab titles, URLs, tab groups, and
-site icons, and sends them only to the TabLibrary dashboard on your own
+By default, the extension has no host permissions and no content scripts, so it
+cannot read web pages in the background. It reads tab titles, URLs, tab groups,
+and site icons, and sends them only to the TabLibrary dashboard on your own
 computer:
 - **When you choose Save open pages or Save this page:** the titles, URLs,
   and tab groups of your open tabs, or of the current tab.
@@ -47,9 +47,19 @@ computer:
   that are open now, and site icons read from the browser's own icon cache.
 - **When you open a saved set:** the dashboard asks the extension to open
   those pages as tabs.
+- **When you opt into Local Vault:** clicking the extension icon on an HTTPS
+  page can inspect the active tab (`activeTab` + optional `scripting`) to detect
+  a login form, offer to save typed credentials, or fill matching credentials
+  when you click **Fill**.
+- **When you separately opt into Auto-detect login forms:** enabling the toggle
+  in Vault settings requests optional `https://*/*` access and registers a
+  local-only content script (`content-monitor.js`) that watches HTTPS login
+  submissions in memory so the extension can badge the toolbar icon and offer
+  to save the login locally. Nothing ever leaves your computer.
 
 Incognito tabs are included only if you allow the extension in incognito.
-The extension stores only its port setting in browser storage.
+The extension stores only its port setting and device-local vault pairing
+credential in browser storage.
 
 | Permission | Why |
 | :--- | :--- |
@@ -58,9 +68,10 @@ The extension stores only its port setting in browser storage.
 | `downloads` | Save a JSON export of your open tabs when you ask for one. |
 | `storage` | Remember the port setting and device-local vault pairing credential (never vault keys or passwords). |
 | `favicon` | Read site icons from the browser's local icon cache. |
+| `activeTab` | Temporary access to the current tab only when you click the extension icon (zero install warning), used by opt-in Local Vault to verify exact HTTPS origins and fill on click. |
 | `nativeMessaging` *(optional)* | Opt-in only: communicate with the local `tablibrary vault-host` broker when Local Vault is enabled. |
-| `activeTab` *(optional)* | Opt-in only: verify the active tab's exact HTTPS origin when you click **Fill** in the extension popup. |
-| `scripting` *(optional)* | Opt-in only: inject a one-shot fill script into the active HTTPS tab on explicit click; never runs on page load and never submits forms. |
+| `scripting` *(optional)* | Opt-in only: inject one-shot login detection/fill scripts into the active HTTPS tab on explicit click, or register the optional auto-detect monitor. |
+| `https://*/*` *(optional host)* | Opt-in only (off by default): enabled only if you turn on **Auto-detect login forms & prompt to save** in Vault settings. |
 
 Use of information received from Chrome APIs adheres to the Chrome Web Store
 User Data Policy, including the Limited Use requirements.

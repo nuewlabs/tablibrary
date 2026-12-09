@@ -3,7 +3,7 @@
 
 import { isSearchEngineHost } from "./organizer.js";
 
-export const DOMAIN_GROUP_MIN = 3;
+const DOMAIN_GROUP_MIN = 3;
 
 export const PAGE_KINDS = Object.freeze({
   pr: "Pull request",
@@ -113,7 +113,9 @@ export function pageKind(rawUrl) {
   }
 
   if (host === "docs.google.com") {
-    if (path.startsWith("/spreadsheets/")) return { kind: "sheet", token: null };
+    if (path.startsWith("/spreadsheets/")) {
+      return { kind: "sheet", token: null };
+    }
     if (/^\/(document|presentation|forms)\//.test(path)) {
       return { kind: "doc", token: null };
     }

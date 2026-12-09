@@ -38,9 +38,9 @@ export class ConflictError extends Error {
     this.details = details;
   }
 }
-export class NotFoundError extends Error {}
-export class ForbiddenError extends Error {}
-export class PayloadTooLargeError extends Error {}
+class NotFoundError extends Error {}
+class ForbiddenError extends Error {}
+class PayloadTooLargeError extends Error {}
 
 const MAX_SNAPSHOT_LABEL = 120;
 const WORKSPACE_HANDLE_RE = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
@@ -205,7 +205,7 @@ function normalizeTagsArray(rawTags) {
   return out;
 }
 
-export function validate(data) {
+function validate(data) {
   if (!data || typeof data !== "object" || data.schemaVersion !== 1) {
     throw new ValidationError("Expected a schemaVersion 1 tab export.");
   }
@@ -219,7 +219,9 @@ export function validate(data) {
   const workspaceNames = new Set();
   let activeWorkspaces = 0;
   for (const workspace of data.workspaces) {
-    if (!workspace || typeof workspace !== "object" || Array.isArray(workspace)) {
+    if (
+      !workspace || typeof workspace !== "object" || Array.isArray(workspace)
+    ) {
       throw new ValidationError("Every workspace must be an object.");
     }
     if (
@@ -335,9 +337,14 @@ export function validate(data) {
         throw new ValidationError("Every page must have a valid URL.");
       }
       if (
-        !["http:", "https:", "chrome:", "about:", "file:"].includes(
-          parsed.protocol,
-        )
+        ![
+          "http:",
+          "https:",
+          "chrome:",
+          "chrome-extension:",
+          "about:",
+          "file:",
+        ].includes(parsed.protocol)
       ) {
         throw new ValidationError("Unsupported page URL scheme.");
       }
@@ -452,7 +459,7 @@ const ICON_DATA =
   /^data:image\/(?:png|jpeg|gif|webp|x-icon|vnd\.microsoft\.icon|svg\+xml);base64,[A-Za-z0-9+/=]+$/;
 
 /** Validates a `{ host: dataUri }` map of site icons sent by the dashboard. */
-export function validateSiteIcons(icons) {
+function validateSiteIcons(icons) {
   if (!icons || typeof icons !== "object" || Array.isArray(icons)) {
     throw new ValidationError("icons must be an object.");
   }
@@ -464,7 +471,9 @@ export function validateSiteIcons(icons) {
   }
   for (const [host, data] of entries) {
     if (!ICON_HOST.test(host)) {
-      throw new ValidationError(`Icon host '${host}' must be a lowercase hostname.`);
+      throw new ValidationError(
+        `Icon host '${host}' must be a lowercase hostname.`,
+      );
     }
     if (
       typeof data !== "string" || data.length > MAX_SITE_ICON_CHARS ||
@@ -972,7 +981,9 @@ export class Library {
       pages: row.pages ?? 0,
       label: row.label ?? null,
       kind: row.kind || "full",
-      ...(row.workspaceMeta ? { workspace: JSON.parse(row.workspaceMeta) } : {}),
+      ...(row.workspaceMeta
+        ? { workspace: JSON.parse(row.workspaceMeta) }
+        : {}),
     }));
   }
 
@@ -1100,7 +1111,9 @@ export class Library {
     }
 
     const origWs = data.workspaces[0];
-    if (!origWs) throw new ValidationError("Invalid archived library snapshot.");
+    if (!origWs) {
+      throw new ValidationError("Invalid archived library snapshot.");
+    }
     let customName = null;
     if (name !== null && name !== undefined) {
       const trimmed = String(name).trim();
@@ -1362,7 +1375,7 @@ function attachmentJson(filename, payload) {
   );
 }
 
-export async function handleRequest(request, library, port, configPath = null) {
+async function handleRequest(request, library, port, configPath = null) {
   const host = request.headers.get("Host");
   const origin = request.headers.get("Origin");
   if (
@@ -1413,7 +1426,10 @@ export async function handleRequest(request, library, port, configPath = null) {
     }
     if (request.method === "PUT" && path === "/api/icons") {
       requireToken(request, library);
-      const body = await readJsonObject(request, "The request needs an icons object.");
+      const body = await readJsonObject(
+        request,
+        "The request needs an icons object.",
+      );
       if (body.icons === undefined) {
         throw new ValidationError("The request needs an icons object.");
       }
@@ -1534,7 +1550,9 @@ export async function handleRequest(request, library, port, configPath = null) {
       }
       const newWindow = body.newWindow === true;
       const openTarget = parseOpenTarget(body.target);
-      if (!Array.isArray(body.urls) || !body.urls.length || body.urls.length > 50) {
+      if (
+        !Array.isArray(body.urls) || !body.urls.length || body.urls.length > 50
+      ) {
         throw new ValidationError("Provide 1 to 50 URLs to open.");
       }
       const validated = [];
@@ -1698,7 +1716,8 @@ export async function handleRequest(request, library, port, configPath = null) {
           if (typeof body.workspaceId !== "string") {
             throw new ValidationError("workspaceId must be text.");
           }
-          nextWorkspaceId = findWorkspaceByHandle(state.data, body.workspaceId).id;
+          nextWorkspaceId =
+            findWorkspaceByHandle(state.data, body.workspaceId).id;
         }
 
         const nextDoc = structuredClone(state.data);
@@ -2018,9 +2037,10 @@ export async function handleRequest(request, library, port, configPath = null) {
     if (
       request.method === "GET" && (
         /^\/history\/?$/.test(path) ||
-        /^\/ws\/[^/]+(?:\/(?:pinned|review|duplicates|organize|category\/[^/]+|plans\/[^/]+)?)?\/?$/.test(
-          path,
-        )
+        /^\/ws\/[^/]+(?:\/(?:pinned|review|duplicates|organize|category\/[^/]+|plans\/[^/]+)?)?\/?$/
+          .test(
+            path,
+          )
       )
     ) {
       return respond(
@@ -2065,14 +2085,18 @@ export function createServer(
   let actualPort = port;
   const resolvedConfigPath = configPath ||
     (library?.path ? join(dirname(library.path), "config.json") : null);
-  return Deno.serve({
-    hostname: "127.0.0.1",
-    port,
-    onListen(address) {
-      actualPort = address.port;
-      onListen?.(address);
+  return Deno.serve(
+    {
+      hostname: "127.0.0.1",
+      port,
+      onListen(address) {
+        actualPort = address.port;
+        onListen?.(address);
+      },
     },
-  }, (request) => handleRequest(request, library, actualPort, resolvedConfigPath));
+    (request) =>
+      handleRequest(request, library, actualPort, resolvedConfigPath),
+  );
 }
 
 const USAGE = `Usage: ./apps/tablibrary/start.sh [options]
@@ -2201,6 +2225,7 @@ function isSafeBrowserId(value) {
     !value.includes("..") &&
     !value.includes("/") &&
     !value.includes("\\") &&
+    // deno-lint-ignore no-control-regex
     !/[\x00-\x1f\x7f]/.test(value)
   );
 }
@@ -2363,7 +2388,7 @@ function isConfigurableBrowser(browserId) {
   return browserId === "chrome" || browserId === "edge";
 }
 
-export function sanitizeConfiguredProfiles(browserId, rawProfiles) {
+function sanitizeConfiguredProfiles(browserId, rawProfiles) {
   if (!isConfigurableBrowser(browserId)) {
     throw new ValidationError(
       `Manual profiles are only supported for 'chrome' or 'edge' (got '${browserId}').`,
@@ -2412,7 +2437,7 @@ export function sanitizeConfiguredProfiles(browserId, rawProfiles) {
     }
     const email = rawEmail || null;
 
-    let workspaces = [];
+    const workspaces = [];
     if (browserId === "edge") {
       const rawWs = Array.isArray(entry.workspaces) ? entry.workspaces : [];
       if (rawWs.length > 50) {
@@ -2488,7 +2513,9 @@ function parseTolerantConfiguredMap(rawMap) {
       seen.add(id);
       const rawName = typeof entry.name === "string" ? entry.name.trim() : "";
       const name = rawName ? [...rawName].slice(0, 120).join("") : id;
-      const rawEmail = typeof entry.email === "string" ? entry.email.trim() : "";
+      const rawEmail = typeof entry.email === "string"
+        ? entry.email.trim()
+        : "";
       const email = rawEmail ? [...rawEmail].slice(0, 160).join("") : null;
       const workspaces = [];
       if (browserId === "edge" && Array.isArray(entry.workspaces)) {
@@ -2530,7 +2557,7 @@ function parseTolerantConfiguredMap(rawMap) {
   return out;
 }
 
-export async function loadConfiguredBrowserProfiles(configPath) {
+async function loadConfiguredBrowserProfiles(configPath) {
   if (!configPath) return {};
   try {
     const raw = await Deno.readTextFile(configPath);
@@ -2541,7 +2568,7 @@ export async function loadConfiguredBrowserProfiles(configPath) {
   }
 }
 
-export async function saveConfiguredBrowserProfiles(
+async function saveConfiguredBrowserProfiles(
   configPath,
   browserId,
   rawProfiles,
@@ -2604,7 +2631,10 @@ export function mergeConfiguredProfiles(browsers, configured) {
     for (const item of extra) {
       const existing = browser.profiles.find((p) => p.id === item.id);
       if (existing) {
-        if (browser.id === "edge" && Array.isArray(item.workspaces) && item.workspaces.length) {
+        if (
+          browser.id === "edge" && Array.isArray(item.workspaces) &&
+          item.workspaces.length
+        ) {
           existing.workspaces ||= [];
           for (const ws of item.workspaces) {
             if (!existing.workspaces.some((w) => w.id === ws.id)) {
@@ -2619,7 +2649,9 @@ export function mergeConfiguredProfiles(browsers, configured) {
       } else {
         browser.profiles.push({
           ...item,
-          ...(item.workspaces ? { workspaces: item.workspaces.map((w) => ({ ...w })) } : {}),
+          ...(item.workspaces
+            ? { workspaces: item.workspaces.map((w) => ({ ...w })) }
+            : {}),
         });
       }
     }
@@ -2643,16 +2675,6 @@ async function discoverBrowsersInternal(configPath = null) {
     mergeConfiguredProfiles(list, configured);
   }
   return list;
-}
-
-export async function discoverBrowsers(configPath = null) {
-  const list = await discoverBrowsersInternal(configPath);
-  return list.map(({ id, name, profiles, permissionDenied }) => ({
-    id,
-    name,
-    profiles,
-    ...(permissionDenied ? { permissionDenied: true } : {}),
-  }));
 }
 
 async function buildBrowsersPayload(configPath = null) {
@@ -2679,7 +2701,9 @@ export function parseOpenTarget(raw) {
   if (typeof raw !== "object" || Array.isArray(raw)) {
     throw new ValidationError("target must be an object.");
   }
-  const browserId = typeof raw.browserId === "string" ? raw.browserId.trim() : "";
+  const browserId = typeof raw.browserId === "string"
+    ? raw.browserId.trim()
+    : "";
   if (!browserId) {
     throw new ValidationError("target.browserId must be a non-empty string.");
   }
@@ -2694,7 +2718,9 @@ export function parseOpenTarget(raw) {
     const trimmed = raw.profileId.trim();
     if (trimmed) {
       if (!isSafeBrowserId(trimmed)) {
-        throw new ValidationError("target.profileId contains invalid characters.");
+        throw new ValidationError(
+          "target.profileId contains invalid characters.",
+        );
       }
       if (browserId === "safari") {
         throw new ValidationError(
@@ -2938,7 +2964,8 @@ end run
     }
     return {
       status: 500,
-      error: `Could not open URLs in Microsoft Edge workspace: ${stderr.trim()}`,
+      error:
+        `Could not open URLs in Microsoft Edge workspace: ${stderr.trim()}`,
     };
   }
   return { openedInNewWindow: false };

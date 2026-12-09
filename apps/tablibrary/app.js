@@ -3,15 +3,16 @@
 
 import {
   buildUrlCounts,
-  REVIEW_CATEGORY as REVIEW,
   formatOperatorValue,
   getOperatorContext,
   hostNameOf,
   isPinnedCategory,
   isPinnedTab,
   matchesStructuredFilters,
+  noteMatchSnippet,
   parseStructuredQuery,
   PINNED_CATEGORY,
+  REVIEW_CATEGORY as REVIEW,
   scoreWords,
   splitQueryTokens,
   storedCategory,
@@ -25,6 +26,7 @@ import {
   filterTabsForPreset,
   findPageByUrl,
   GOAL_PRESETS,
+  isImportPreselected,
   parseAndValidatePlan,
   presetById,
   sanitizePage,
@@ -47,6 +49,7 @@ import {
   noteByteLength,
   noteDownloadFilename,
   renderSafeMarkdown,
+  serializeNoteSave,
   toggleTaskLine,
   wrapUrlPaste,
 } from "./notes.js";
@@ -441,9 +444,19 @@ function operatorSuggestions(context = operatorContext()) {
 
   if (context.kind === "is") {
     const dupes = buildUrlCounts(state.tabs);
+    const openIds = openPageIdsSet();
+    const loginIds = loginPageIdsSet();
+    const secureIds = securePageIdsSet();
     const stateCounts = [
+      ["open", state.tabs.filter((t) => openIds.has(t.libraryId)).length],
+      ["login", state.tabs.filter((t) => loginIds.has(t.libraryId)).length],
+      ["note", state.tabs.filter(hasNote).length],
+      ["secure", state.tabs.filter((t) => secureIds.has(t.libraryId)).length],
       ["pinned", state.tabs.filter(isPinnedTab).length],
-      ["review", state.tabs.filter((t) => (t.category || REVIEW) === REVIEW).length],
+      [
+        "review",
+        state.tabs.filter((t) => (t.category || REVIEW) === REVIEW).length,
+      ],
       ["dupe", state.tabs.filter((t) => (dupes.get(t.url) || 0) > 1).length],
       [
         "stale",
@@ -451,7 +464,6 @@ function operatorSuggestions(context = operatorContext()) {
           (t.tags || []).some((tag) => String(tag).toLowerCase() === "stale")
         ).length,
       ],
-      ["note", state.tabs.filter(hasNote).length],
     ];
     const chosen = new Set([
       ...parsed.states.flat(),
@@ -470,7 +482,9 @@ function operatorSuggestions(context = operatorContext()) {
   }
 
   if (context.kind === "negate") {
-    return ["-#", "-lib:", "-site:", "-cat:", "-is:", "-note:"].map((prefix) => ({
+    return ["-#", "-lib:", "-site:", "-cat:", "-is:", "-note:"].map((
+      prefix,
+    ) => ({
       value: prefix,
       label: prefix,
       count: null,
@@ -505,7 +519,7 @@ function completeOperator(context, option) {
   syncQueryParam();
   render();
   if (catAdded && !libAdded) syncUrl({ pushHistory: true });
-  openSuggest();
+  openSuggest({ forceMenu: !option.keepOpen });
 }
 
 function escapeRegExp(text) {
@@ -586,7 +600,9 @@ function addFilterToken(chip) {
 
 function promoteQueryTokens({ preserveTrailingSpace = false } = {}) {
   const { chips, remainder } = splitQueryTokens(state.query);
-  if (!chips.length) return { promoted: false, catAdded: false, libAdded: false };
+  if (!chips.length) {
+    return { promoted: false, catAdded: false, libAdded: false };
+  }
   let catAdded = false;
   let libAdded = false;
   for (const chip of chips) {
@@ -594,7 +610,9 @@ function promoteQueryTokens({ preserveTrailingSpace = false } = {}) {
     if (res.catAdded) catAdded = true;
     if (res.libAdded) libAdded = true;
   }
-  const nextText = preserveTrailingSpace && remainder ? `${remainder} ` : remainder;
+  const nextText = preserveTrailingSpace && remainder
+    ? `${remainder} `
+    : remainder;
   $("q").value = state.query = nextText;
   return { promoted: true, catAdded, libAdded };
 }
@@ -974,7 +992,9 @@ function syncUrl({ pushHistory = false } = {}) {
   url.searchParams.delete("pinned");
   url.searchParams.delete("dupes");
   if (state.selectedLibraries.length >= 2) {
-    for (const lib of state.selectedLibraries) url.searchParams.append("lib", lib);
+    for (const lib of state.selectedLibraries) {
+      url.searchParams.append("lib", lib);
+    }
   }
   if (hasCombinedOrMultiUiFilters()) {
     for (const cat of state.categories) url.searchParams.append("cat", cat);
@@ -990,18 +1010,85 @@ function syncUrl({ pushHistory = false } = {}) {
   }
 }
 
+function renderSuggestTabs(activeMode) {
+  const bar = el("div", "suggest-tabs");
+  const group = el("div", "suggest-tab-group");
+  group.setAttribute("role", "tablist");
+  group.setAttribute("aria-label", "Search popup modes");
+  const modAria = IS_MAC ? "Meta" : "Control";
+  const tabs = [
+    [
+      "filters",
+      "Search & Filters",
+      `${MOD_KEY}/`,
+      `${modAria}+/`,
+      () => openFilterPalette(),
+    ],
+    [
+      "libraries",
+      "Libraries",
+      `${MOD_KEY};`,
+      `${modAria}+;`,
+      () => openLibraryPalette(),
+    ],
+    [
+      "commands",
+      "Commands",
+      `${MOD_KEY}>`,
+      `${modAria}+Shift+.`,
+      () => openCommandPalette(),
+    ],
+  ];
+  for (const [mode, label, shortcut, ariaKey, onSelect] of tabs) {
+    const btn = el("button", "suggest-tab", label);
+    btn.type = "button";
+    btn.setAttribute("role", "tab");
+    btn.setAttribute("aria-selected", String(activeMode === mode));
+    btn.setAttribute("aria-keyshortcuts", ariaKey);
+    btn.dataset.tip = `${label} · ${shortcut}`;
+    btn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      hideIconTip();
+      onSelect();
+    });
+    group.append(btn);
+  }
+  const escHint = el("span", "suggest-esc-hint", "Esc to close");
+  bar.append(group, escHint);
+  return bar;
+}
+
 function renderSuggest(dupes, { preserveIndex = false } = {}) {
-  const hasNoteToken = () =>
+  const hasIsToken = (flag) =>
     state.filterTokens.some(
-      (tok) => tok.kind === "is" && !tok.negated && tok.raw.toLowerCase() === "is:note",
+      (tok) =>
+        tok.kind === "is" && !tok.negated &&
+        tok.raw.toLowerCase() === `is:${flag}`,
     );
   const chip = (filter, label, n) => {
     const button = el("button", "chip-btn");
     button.type = "button";
     const isCat = filter.startsWith("cat:");
     const catName = isCat ? filter.slice(4) : filter === "review" ? REVIEW : "";
-    if (catName) button.append(dot(catName));
-    else button.append(el("span", `glyph ${filter}`));
+    if (catName) {
+      button.append(dot(catName));
+    } else if (filter === "open") {
+      button.append(el("span", "open-dot"));
+    } else if (filter === "login") {
+      const ico = iconSvg("key");
+      ico.classList.add("ico-login");
+      button.append(ico);
+    } else if (filter === "note") {
+      const ico = iconSvg("note");
+      ico.classList.add("ico-note");
+      button.append(ico);
+    } else if (filter === "secure") {
+      const ico = iconSvg("lock");
+      ico.classList.add("ico-secure");
+      button.append(ico);
+    } else {
+      button.append(el("span", `glyph ${filter}`));
+    }
     button.append(el("span", "label", label), el("span", "count", String(n)));
     const active = catName
       ? state.categories.includes(catName)
@@ -1009,8 +1096,8 @@ function renderSuggest(dupes, { preserveIndex = false } = {}) {
       ? state.pinnedOnly
       : filter === "dupes"
       ? state.dupesOnly
-      : filter === "note"
-      ? hasNoteToken()
+      : ["open", "login", "note", "secure"].includes(filter)
+      ? hasIsToken(filter)
       : false;
     button.setAttribute("aria-pressed", String(active));
     button.addEventListener("click", () => {
@@ -1022,22 +1109,23 @@ function renderSuggest(dupes, { preserveIndex = false } = {}) {
         state.pinnedOnly = !state.pinnedOnly;
       } else if (filter === "dupes") {
         state.dupesOnly = !state.dupesOnly;
-      } else if (filter === "note") {
+      } else if (["open", "login", "note", "secure"].includes(filter)) {
+        const rawTok = `is:${filter}`;
         if (active) {
           state.filterTokens = state.filterTokens.filter(
             (tok) =>
               !(tok.kind === "is" && !tok.negated &&
-                tok.raw.toLowerCase() === "is:note"),
+                tok.raw.toLowerCase() === rawTok),
           );
         } else {
           state.filterTokens = [
             ...state.filterTokens,
             {
-              id: "is-note-quick",
+              id: `is-${filter}-quick`,
               kind: "is",
               negated: false,
-              raw: "is:note",
-              label: "is: note",
+              raw: rawTok,
+              label: `is: ${filter}`,
               dot: null,
             },
           ];
@@ -1049,19 +1137,27 @@ function renderSuggest(dupes, { preserveIndex = false } = {}) {
       syncUrl({ pushHistory: true });
       renderSuggest(buildUrlCounts(state.tabs), { preserveIndex: true });
       $("main").scrollTop = 0;
-      focusSearch();
     });
     return button;
   };
+  const openIds = openPageIdsSet();
+  const loginIds = loginPageIdsSet();
+  const secureIds = securePageIdsSet();
   const count = (filter) =>
-    filter === "pinned"
+    filter === "open"
+      ? state.tabs.filter((t) => openIds.has(t.libraryId)).length
+      : filter === "login"
+      ? state.tabs.filter((t) => loginIds.has(t.libraryId)).length
+      : filter === "note"
+      ? state.tabs.filter(hasNote).length
+      : filter === "secure"
+      ? state.tabs.filter((t) => secureIds.has(t.libraryId)).length
+      : filter === "pinned"
       ? state.tabs.filter(isPinnedTab).length
       : filter === "review"
       ? state.tabs.filter((t) => t.category === REVIEW).length
       : filter === "dupes"
       ? state.tabs.filter((t) => dupes.get(t.url) > 1).length
-      : filter === "note"
-      ? state.tabs.filter(hasNote).length
       : state.tabs.filter((t) => t.category === filter.slice(4)).length;
   const group = (title, chips) => {
     if (!chips.length) return [];
@@ -1070,34 +1166,27 @@ function renderSuggest(dupes, { preserveIndex = false } = {}) {
     return [el("h3", "", title), list];
   };
   const quick = [];
+  if (count("open")) quick.push(chip("open", "Open", count("open")));
+  if (count("login")) quick.push(chip("login", "Logins", count("login")));
+  if (count("note")) quick.push(chip("note", "Notes", count("note")));
+  if (count("secure")) {
+    quick.push(chip("secure", "Secure notes", count("secure")));
+  }
   if (count("pinned")) quick.push(chip("pinned", "Pinned", count("pinned")));
   if (count("review")) {
     quick.push(chip("review", "Needs review", count("review")));
   }
   if (count("dupes")) quick.push(chip("dupes", "Duplicates", count("dupes")));
-  if (count("note")) quick.push(chip("note", "Has note", count("note")));
   $("suggest").replaceChildren(
+    renderSuggestTabs("filters"),
+    ...group("Quick filters", quick),
     ...group(
       "Categories",
       categories().map((name) =>
         chip(`cat:${name}`, name, count(`cat:${name}`))
       ),
     ),
-    ...group("Quick filters", quick),
     ...filterHints(),
-    renderPopupFooter(
-      [
-        [["↑", "↓"], "Navigate"],
-        [["Enter"], "Select"],
-        [["Esc"], "Close"],
-      ],
-      {
-        modeLabel: "Commands",
-        modeKey: `${MOD_KEY}>`,
-        modeTitle: "Switch to commands",
-        onModeClick: () => openCommandPalette(),
-      },
-    ),
   );
   setSuggestSelection(
     preserveIndex && state.suggestIndex >= 0 ? state.suggestIndex : -1,
@@ -1118,9 +1207,13 @@ function renderLibrarySuggest({ preserveIndex = false } = {}) {
   const allActive = state.selectedLibraries.length === 0;
   allBtn.append(
     el("span", "label", "All libraries"),
-    el("span", "count", String(
-      activeLibs.reduce((sum, ws) => sum + (libCounts.get(ws.id) || 0), 0),
-    )),
+    el(
+      "span",
+      "count",
+      String(
+        activeLibs.reduce((sum, ws) => sum + (libCounts.get(ws.id) || 0), 0),
+      ),
+    ),
   );
   allBtn.setAttribute("aria-pressed", String(allActive));
   allBtn.addEventListener("click", () => {
@@ -1187,22 +1280,28 @@ function renderLibrarySuggest({ preserveIndex = false } = {}) {
   );
   if (singleWs) {
     cmdList.append(
-      makeLibCmd(`Edit “${singleWs.name}”…`, iconSvg("edit"), () =>
-        openWorkspaceDialog(singleWs)
+      makeLibCmd(
+        `Edit “${singleWs.name}”…`,
+        iconSvg("edit"),
+        () => openWorkspaceDialog(singleWs),
       ),
     );
   }
   if (state.workspaces.length >= 2) {
     cmdList.append(
-      makeLibCmd("Merge libraries…", iconSvg("merge"), () =>
-        openMergeWorkspacesDialog()
+      makeLibCmd(
+        "Merge libraries…",
+        iconSvg("merge"),
+        () => openMergeWorkspacesDialog(),
       ),
     );
   }
   if (singleWs && state.tabs.length) {
     cmdList.append(
-      makeLibCmd(`Organize “${singleWs.name}” with AI…`, iconSvg("sparkle"), () =>
-        openOrganizeDialog()
+      makeLibCmd(
+        `Organize “${singleWs.name}” with AI…`,
+        iconSvg("sparkle"),
+        () => openOrganizeDialog(),
       ),
     );
   }
@@ -1212,7 +1311,12 @@ function renderLibrarySuggest({ preserveIndex = false } = {}) {
     "suggest-hint",
     `Click to switch · ${MOD_KEY}click to select multiple · “All libraries” selects all`,
   );
-  $("suggest").replaceChildren(...nodes, cmdList, hint);
+  $("suggest").replaceChildren(
+    renderSuggestTabs("libraries"),
+    ...nodes,
+    cmdList,
+    hint,
+  );
   setSuggestSelection(
     preserveIndex && state.suggestIndex >= 0 ? state.suggestIndex : -1,
     { scroll: false },
@@ -1225,8 +1329,8 @@ function filterHints() {
     ["#", "filter by tag (also supports tag: / t:)"],
     ["site:", "filter by domain"],
     ["cat:", "filter by category"],
-    ["is:", "pinned, review, dupe, stale, note"],
-    ["note:", "search inside page notes"],
+    ["is:", "open, login, note, secure, pinned, review, dupe, stale"],
+    ["note:", "search page notes (secure notes stay encrypted)"],
     ["-", "exclude a filter or term"],
   ];
   const list = el("div", "chips");
@@ -1250,71 +1354,58 @@ function filterHints() {
   return [el("h3", "", "Search filters"), list];
 }
 
-function renderKeysStrip(items) {
-  const strip = el("div", "suggest-keys");
-  for (const [keys, label] of items) {
-    const item = el("span", "suggest-key");
-    const caps = el("span", "suggest-keycaps");
-    for (const k of keys) caps.append(el("kbd", "", k));
-    item.append(caps, el("span", "suggest-key-label", label));
-    strip.append(item);
-  }
-  return strip;
-}
-
-function renderPopupFooter(keyItems, { modeLabel, modeKey, modeTitle, onModeClick }) {
-  const footer = el("div", "suggest-footer");
-  const modeBtn = el("button", "suggest-mode-btn");
-  modeBtn.type = "button";
-  if (modeTitle) modeBtn.title = modeTitle;
-  modeBtn.append(el("span", "", modeLabel), el("kbd", "", modeKey));
-  modeBtn.addEventListener("click", onModeClick);
-  footer.append(renderKeysStrip(keyItems), modeBtn);
-  return footer;
-}
-
 const OPERATOR_META = {
   lib: {
     title: "Libraries",
     negTitle: "Exclude libraries",
-    hint: "Tab completes the first library · also works as ws: · prefix with - to exclude",
+    hint:
+      "Tab completes the first library · also works as ws: · prefix with - to exclude",
   },
   tag: {
     title: "Tags",
     negTitle: "Exclude tags",
-    hint: "Tab completes the first tag · also works as #tag or t: · commas mean any · repeat to require all",
+    hint:
+      "Tab completes the first tag · also works as #tag or t: · commas mean any · repeat to require all",
   },
   site: {
     title: "Sites",
     negTitle: "Exclude sites",
-    hint: "Tab completes the first site · matches subdomains too · prefix with - to exclude",
+    hint:
+      "Tab completes the first site · matches subdomains too · prefix with - to exclude",
   },
   cat: {
     title: "Categories",
     negTitle: "Exclude categories",
-    hint: "Tab completes the first category · multi-word names auto-quote · commas mean any",
+    hint:
+      "Tab completes the first category · multi-word names auto-quote · commas mean any",
   },
   is: {
     title: "States",
     negTitle: "Exclude states",
-    hint: "Tab completes the first state · pinned, review, dupe, stale, or note · prefix with - to exclude",
+    hint:
+      "Tab completes the first state · pinned, review, dupe, stale, note, or login · prefix with - to exclude",
   },
   note: {
     title: "Search notes",
     negTitle: "Exclude notes containing",
-    hint: "Type text to search inside page notes · wrap phrases in quotes",
+    hint:
+      "Type text to search page notes · wrap phrases in quotes · secure notes are not searched",
   },
   negate: {
     title: "Exclude with -",
     negTitle: "Exclude with -",
-    hint: "Pick a filter prefix to exclude it, or keep typing -word to exclude text",
+    hint:
+      "Pick a filter prefix to exclude it, or keep typing -word to exclude text",
   },
 };
 
 function renderOperatorSuggest(context, options) {
   const list = el("div", "chips");
   for (const option of options) {
-    const button = el("button", option.opChip ? "chip-btn op-chip" : "chip-btn");
+    const button = el(
+      "button",
+      option.opChip ? "chip-btn op-chip" : "chip-btn",
+    );
     button.type = "button";
     if (option.wsDot) button.append(workspaceDot(option.wsDot));
     else if (option.dot) button.append(dot(option.dot));
@@ -1331,7 +1422,12 @@ function renderOperatorSuggest(context, options) {
   const meta = OPERATOR_META[context.kind] || OPERATOR_META.tag;
   const heading = context.negated ? meta.negTitle : meta.title;
   const hint = el("p", "suggest-hint", meta.hint);
-  $("suggest").replaceChildren(el("h3", "", heading), list, hint);
+  $("suggest").replaceChildren(
+    renderSuggestTabs("filters"),
+    el("h3", "", heading),
+    list,
+    hint,
+  );
   setSuggestSelection(options.length ? 0 : -1, { scroll: false });
 }
 
@@ -1351,6 +1447,18 @@ function openFilterPalette() {
   state.suggestIndex = -1;
   focusSearch();
   openSuggest({ forceMenu: true, mode: "filters" });
+}
+
+function openLibraryPalette() {
+  if (isCommandMode()) {
+    $("q").value = state.query = preCommandQuery;
+    preCommandQuery = "";
+    state.suggestMode = "libraries";
+    updateSearchPlaceholder();
+    renderSearchChips();
+  }
+  state.suggestIndex = -1;
+  openSuggest({ mode: "libraries" });
 }
 
 function openCommandPalette() {
@@ -1526,6 +1634,32 @@ function getCommandMatches(raw = state.query) {
     },
     {
       group: "Tools",
+      title: "Open Local Vault…",
+      meta: vaultUiState.unlocked ? "Unlocked" : "Logins & Notes",
+      icon: () => iconSvg("lock"),
+      action: () => openVaultManagerDialog(),
+    },
+    ...(state.credStatus?.provider !== "external" &&
+        state.credStatus?.vaultInitialized
+      ? [{
+        group: "Tools",
+        title: vaultUiState.unlocked ? "Vault lock" : "Vault unlock",
+        meta: `${MOD_KEY}⇧L`,
+        icon: () => iconSvg(vaultUiState.unlocked ? "lockOpen" : "lock"),
+        action: () => toggleVaultLockInApp(),
+      }]
+      : []),
+    {
+      group: "Tools",
+      title: "Vault & Logins settings…",
+      meta: state.credStatus?.provider === "external"
+        ? (state.credStatus?.externalManagerName || "Manager")
+        : "Local Vault",
+      icon: () => iconSvg("link"),
+      action: () => openVaultSettingsDialog(),
+    },
+    {
+      group: "Tools",
       title: "Chrome connection…",
       meta: "Extension",
       icon: () => iconSvg("link"),
@@ -1583,7 +1717,9 @@ function moveSuggestSelection(direction) {
   if (direction === "next") {
     nextIndex = idx < 0 ? 0 : (idx + 1) % items.length;
   } else if (direction === "prev") {
-    nextIndex = idx < 0 ? items.length - 1 : (idx - 1 + items.length) % items.length;
+    nextIndex = idx < 0
+      ? items.length - 1
+      : (idx - 1 + items.length) % items.length;
   } else if (idx < 0) {
     nextIndex = direction === "down" ? 0 : items.length - 1;
   } else {
@@ -1600,7 +1736,11 @@ function moveSuggestSelection(direction) {
       const isDown = direction === "down";
       const candidates = [];
       for (let i = 0; i < rects.length; i++) {
-        if (isDown ? rects[i].top >= cur.bottom - 4 : rects[i].bottom <= cur.top + 4) {
+        if (
+          isDown
+            ? rects[i].top >= cur.bottom - 4
+            : rects[i].bottom <= cur.top + 4
+        ) {
           candidates.push(i);
         }
       }
@@ -1610,7 +1750,9 @@ function moveSuggestSelection(direction) {
         const edgeTop = isDown
           ? Math.min(...candidates.map((i) => rects[i].top))
           : Math.max(...candidates.map((i) => rects[i].top));
-        const row = candidates.filter((i) => Math.abs(rects[i].top - edgeTop) <= 8);
+        const row = candidates.filter((i) =>
+          Math.abs(rects[i].top - edgeTop) <= 8
+        );
         nextIndex = row.reduce((best, i) => {
           const dist = Math.abs((rects[i].left + rects[i].right) / 2 - cx);
           const bestDist = Math.abs(
@@ -1626,7 +1768,9 @@ function moveSuggestSelection(direction) {
 
 function activateSuggestSelection() {
   const items = suggestNavItems();
-  if (state.suggestIndex < 0 || state.suggestIndex >= items.length) return false;
+  if (state.suggestIndex < 0 || state.suggestIndex >= items.length) {
+    return false;
+  }
   items[state.suggestIndex].click();
   return true;
 }
@@ -1634,9 +1778,10 @@ function activateSuggestSelection() {
 function renderCommandSuggest(commands) {
   const needle = state.query.trim();
   const nodes = [];
-  const startIndex = !commands.length
-    ? -1
-    : Math.max(0, Math.min(Math.max(0, state.suggestIndex), commands.length - 1));
+  const startIndex = !commands.length ? -1 : Math.max(
+    0,
+    Math.min(Math.max(0, state.suggestIndex), commands.length - 1),
+  );
   if (!commands.length) {
     nodes.push(
       el(
@@ -1673,28 +1818,12 @@ function renderCommandSuggest(commands) {
       nodes.push(list);
     }
   }
-  const footer = renderPopupFooter(
-    [
-      [["↑", "↓"], "Select"],
-      [["Enter"], "Run"],
-      [["Esc"], "Close"],
-    ],
-    {
-      modeLabel: "Filters",
-      modeKey: `${MOD_KEY}/`,
-      modeTitle: "Switch to filters",
-      onModeClick: () => openFilterPalette(),
-    },
-  );
-  $("suggest").replaceChildren(...nodes, footer);
+  $("suggest").replaceChildren(renderSuggestTabs("commands"), ...nodes);
   setSuggestSelection(startIndex, { scroll: false });
 }
 
-let quietFocus = false;
 function focusSearch() {
-  quietFocus = true;
   $("q").focus();
-  quietFocus = false;
 }
 
 function openSuggest({ forceMenu = false, mode = "filters" } = {}) {
@@ -1718,7 +1847,9 @@ function openSuggest({ forceMenu = false, mode = "filters" } = {}) {
   $("lib-filter").setAttribute("aria-expanded", "false");
   const context = forceMenu ? null : operatorContext();
   const options = context ? operatorSuggestions(context) : [];
-  if (state.query.trim() && !options.length && !forceMenu) return closeSuggest();
+  if (state.query.trim() && !options.length && !forceMenu) {
+    return closeSuggest();
+  }
   $("suggest").hidden = false;
   if (options.length) renderOperatorSuggest(context, options);
   else renderSuggest(buildUrlCounts(state.tabs));
@@ -1753,7 +1884,7 @@ function makeRemovableChip(
   const btn = el("button", neg ? "filter-chip neg" : "filter-chip");
   btn.type = "button";
   btn.tabIndex = -1;
-  btn.title = `Remove filter: ${label}`;
+  btn.dataset.tip = `Remove filter: ${label}`;
   btn.setAttribute("aria-label", `Remove filter ${label}`);
   if (dotName) btn.append(dot(dotName));
   else if (glyph) btn.append(el("span", `glyph ${glyph}`));
@@ -1763,7 +1894,9 @@ function makeRemovableChip(
     event.stopPropagation();
     onRemove();
     if (keepFocus) focusSearch();
-    if (!$("suggest").hidden) openSuggest({ mode: state.suggestMode });
+    if (!$("suggest").hidden) {
+      openSuggest({ forceMenu: true, mode: state.suggestMode });
+    }
   });
   return btn;
 }
@@ -1793,7 +1926,11 @@ function renderSearchChips() {
     libNodes.push(chipBtn);
   }
   if (!libNodes.length) {
-    const allChip = el("button", "filter-chip lib-chip lib-all", "All libraries");
+    const allChip = el(
+      "button",
+      "filter-chip lib-chip lib-all",
+      "All libraries",
+    );
     allChip.type = "button";
     allChip.title = "Choose libraries";
     allChip.addEventListener("mousedown", (event) => event.preventDefault());
@@ -1995,13 +2132,33 @@ function pageLead(info, kind, { nested = false } = {}) {
   return lead;
 }
 
-function savedAgeLabel(savedAt) {
-  const age = formatSavedAge(savedAt);
-  const label = el("span", "age", age ? age.short : "—");
-  label.title = age
-    ? `Saved ${age.date}`
-    : "Saved before saved dates were recorded";
-  return label;
+function displayUrlParts(url, { omitHost = false } = {}) {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      const rest = `${
+        parsed.pathname === "/" ? "" : parsed.pathname
+      }${parsed.search}${parsed.hash}`;
+      if (omitHost) return { host: "", rest: rest || "/" };
+      return { host: parsed.host.replace(/^www\./, ""), rest };
+    }
+  } catch {
+    // Unparseable URLs display as stored.
+  }
+  return { host: "", rest: url || "" };
+}
+
+function rowIndicator(className, icon, label, onOpen) {
+  const button = el("button", `row-ind ${className}`);
+  button.type = "button";
+  button.dataset.tip = label;
+  button.setAttribute("aria-label", label);
+  button.append(iconSvg(icon));
+  button.addEventListener("click", (event) => {
+    event.stopPropagation();
+    onOpen();
+  });
+  return button;
 }
 
 function domainGroupHeader(hostName, count, collapsed, onToggle) {
@@ -2009,7 +2166,10 @@ function domainGroupHeader(hostName, count, collapsed, onToggle) {
   li.setAttribute("role", "presentation");
   const name = el("span", "domain-name", hostName);
   const countLabel = el("span", "domain-count", `${count} pages`);
-  const toggle = el("button", collapsed ? "domain-toggle collapsed" : "domain-toggle");
+  const toggle = el(
+    "button",
+    collapsed ? "domain-toggle collapsed" : "domain-toggle",
+  );
   toggle.type = "button";
   toggle.tabIndex = -1;
   toggle.setAttribute("aria-expanded", String(!collapsed));
@@ -2034,9 +2194,9 @@ function row(
     showCategoryPill = false,
     onCategoryClick = null,
     showWorkspacePill = false,
-    alignHost = false,
     nested = false,
     dupes = null,
+    noteTerms = [],
   } = {},
 ) {
   const info = host(tab.url);
@@ -2065,13 +2225,7 @@ function row(
         !event.ctrlKey &&
         !event.shiftKey &&
         !event.altKey &&
-        event.button === 0 &&
-        resolveEffectiveOpenTarget(
-          tab,
-          workspaceById(tab.workspaceId),
-          state.browsers,
-          state.browsersLoaded,
-        )
+        event.button === 0
       ) {
         event.preventDefault();
         openSingleTab(tab);
@@ -2086,95 +2240,132 @@ function row(
     const openDot = el("span", "open-dot");
     openDot.setAttribute("role", "img");
     openDot.setAttribute("aria-label", "Open in a browser tab");
-    openDot.title = "Open in a browser tab";
+    openDot.dataset.tip = "Open in a browser tab";
     titleLine.append(openDot);
   }
   titleLine.append(title);
   if (token) titleLine.append(el("span", "id-token", token));
   const meta = el("div", "meta");
-  if (!nested) {
-    const hostEl = el("span", alignHost ? "host fixed" : "host");
-    hostEl.append(highlight(info.name, words));
-    hostEl.title = info.name;
-    meta.append(hostEl);
+  const urlEl = el("span", "page-url");
+  const urlParts = displayUrlParts(tab.url, { omitHost: nested });
+  if (urlParts.host) {
+    const hostSpan = el("span", "u-host");
+    hostSpan.append(highlight(urlParts.host, words));
+    urlEl.append(hostSpan);
+  }
+  if (urlParts.rest) urlEl.append(highlight(urlParts.rest, words));
+  urlEl.dataset.tip = tab.url || "";
+  const chips = el("span", "row-chips");
+  const credCount = state.credStatus?.pageCounts?.[tab.libraryId];
+  if (credCount?.loginCount > 0) {
+    const count = credCount.loginCount;
+    const label = count === 1 ? "Login" : `${count} logins`;
+    const loginInd = rowIndicator(
+      "login-ind",
+      "key",
+      label,
+      () => openPageDetails(tab, { panel: "logins", opener: loginInd }),
+    );
+    if (count > 1) loginInd.append(el("span", "ind-count", String(count)));
+    chips.append(loginInd);
+  }
+  if (hasNote(tab)) {
+    const noteInd = rowIndicator(
+      "note-ind",
+      "note",
+      "Note",
+      () => openPageDetails(tab, { panel: "notes", opener: noteInd }),
+    );
+    chips.append(noteInd);
+  }
+  if (credCount?.hasSensitiveNote) {
+    const secureInd = rowIndicator(
+      "secure-ind",
+      "lock",
+      "Secure note",
+      () => openPageDetails(tab, { panel: "secure", opener: secureInd }),
+    );
+    chips.append(secureInd);
   }
   if (showCategoryPill && tab.category) {
     const catPill = el("button", "cat-pill");
     catPill.type = "button";
-    catPill.title = `Filter to “${tab.category}”`;
+    catPill.dataset.tip = `Filter to “${tab.category}”`;
     catPill.append(dot(tab.category), el("span", "", tab.category));
     catPill.addEventListener("click", (event) => {
       event.stopPropagation();
       if (onCategoryClick) onCategoryClick(tab.category);
     });
-    meta.append(catPill);
+    chips.append(catPill);
   }
   if (showWorkspacePill) {
     const ws = workspaceById(tab.workspaceId);
     if (ws) {
       const pill = el("span", "ws-pill");
       pill.append(workspaceDot(ws), el("span", "", ws.name));
-      meta.append(pill);
+      chips.append(pill);
     }
   }
   const savedCount = dupes?.get(tab.url) || 0;
   if (savedCount > 1) {
     const dupe = el("span", "flag dupe", `×${savedCount}`);
-    dupe.title = `Saved ${savedCount} times`;
-    meta.append(dupe);
+    dupe.dataset.tip = `Saved ${savedCount} times`;
+    chips.append(dupe);
   }
   const tags = tab.tags || [];
   const isStale = tags.some((tag) => tag.toLowerCase() === STALE_TAG);
-  if (isStale) meta.append(el("span", "flag stale", STALE_TAG));
+  if (isStale) chips.append(el("span", "flag stale", STALE_TAG));
   if (words.length || state.tagHits.size) {
     for (const tag of tags) {
       if (isStale && tag.toLowerCase() === STALE_TAG) continue;
       const hit = state.tagHits.has(tag.toLowerCase());
       const chip = el("span", hit ? "tag hit" : "tag", `#${tag}`);
       chip.style.setProperty("--h", String(hue(tag.toLowerCase())));
-      meta.append(chip);
+      chips.append(chip);
     }
   }
-  body.append(titleLine, meta);
-  const actions = el("span", "actions");
+  const profileSlot = el("span", "row-profile-slot");
   if (resolved.own) {
-    actions.append(
+    profileSlot.append(
       makeProfileBadge({
         target: defaultTarget,
-        onClick: () => openEditor(tab, null, { focusOpensIn: true }),
+        onClick: () =>
+          openPageDetails(tab, { panel: "page", focusOpensIn: true }),
       }),
     );
   }
-  if (hasNote(tab)) {
-    const noteInd = el("button", "note-ind");
-    noteInd.type = "button";
-    noteInd.title = "Open running Markdown note";
-    noteInd.setAttribute("aria-label", "Open note");
-    noteInd.append(iconSvg("note"), el("span", "", "Note"));
-    noteInd.addEventListener("click", (event) => {
+  meta.append(urlEl, chips, profileSlot);
+  body.append(titleLine, meta);
+  const snippet = noteTerms.length
+    ? noteMatchSnippet(tab.notesMarkdown, noteTerms)
+    : "";
+  if (snippet) {
+    const noteHit = el("button", "note-hit");
+    noteHit.type = "button";
+    noteHit.dataset.tip = "Open note";
+    noteHit.append(iconSvg("note"), el("span", "note-hit-text"));
+    noteHit.lastChild.append(highlight(snippet, noteTerms));
+    noteHit.addEventListener("click", (event) => {
       event.stopPropagation();
-      openPageDetails(tab, { panel: "notes", opener: noteInd });
+      openPageDetails(tab, { panel: "notes", opener: noteHit });
     });
-    actions.append(noteInd);
+    body.append(noteHit);
   }
-  const credCount = state.credStatus?.pageCounts?.[tab.libraryId];
-  if (credCount && credCount.loginCount > 0) {
-    const loginInd = el("button", "login-ind");
-    loginInd.type = "button";
-    loginInd.title = "Open linked logins";
-    loginInd.setAttribute("aria-label", "Open logins");
-    const countLabel = credCount.loginCount === 1
-      ? "Login"
-      : `${credCount.loginCount} logins`;
-    loginInd.append(iconSvg("key"), el("span", "", countLabel));
-    loginInd.addEventListener("click", (event) => {
-      event.stopPropagation();
-      openPageDetails(tab, { panel: "logins", opener: loginInd });
+  const pageBtn = el("button", "row-page-btn");
+  pageBtn.type = "button";
+  pageBtn.dataset.tip = `Page details · ${MOD_KEY}I`;
+  pageBtn.setAttribute("aria-label", `Page details for ${fullTitle}`);
+  pageBtn.setAttribute("aria-keyshortcuts", IS_MAC ? "Meta+I" : "Control+I");
+  pageBtn.append(iconSvg("pane"));
+  pageBtn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    openPageDetails(tab, {
+      panel: defaultPagePanel(tab),
+      opener: pageBtn,
     });
-    actions.append(loginInd);
-  }
-  actions.append(savedAgeLabel(tab.savedAt));
-  const menuBtn = el("button", "ctx-btn row-menu-btn", "⋯");
+  });
+  const menuBtn = el("button", "ctx-btn row-menu-btn");
+  menuBtn.append(moreVerticalIcon());
   const buildPageMenu = () => {
     const pageActions = [];
     if (info.openable && state.browsers.length) {
@@ -2190,7 +2381,10 @@ function row(
             buildOpenInMenuItems([tab.url], defaultTarget, {
               heading: "Open once in",
               showSaved: true,
-              onBack: () => openContextMenu(menuBtn, buildPageMenu(), { focusSel: '[data-act="choose"]' }),
+              onBack: () =>
+                openContextMenu(menuBtn, buildPageMenu(), {
+                  focusSel: '[data-act="choose"]',
+                }),
             }),
             { isList: true, focusSel: ".ctx-item" },
           ),
@@ -2198,32 +2392,11 @@ function row(
     }
     pageActions.push(
       {
-        id: "notes",
-        label: "Notes",
-        tip: hasNote(tab) ? "Open note" : "Add note",
-        glyph: iconSvg("note"),
-        action: () => openPageDetails(tab, { panel: "notes", opener: menuBtn }),
-      },
-      {
-        id: "logins",
-        label: "Logins",
-        tip: "Linked logins",
-        glyph: iconSvg("key"),
-        action: () => openPageDetails(tab, { panel: "logins", opener: menuBtn }),
-      },
-      {
         id: "copy",
         label: "Copy",
         tip: "Copy URL",
         glyph: iconSvg("copy"),
         action: () => copy(tab.url),
-      },
-      {
-        id: "edit",
-        label: "Edit",
-        tip: "Edit page",
-        glyph: iconSvg("edit"),
-        action: () => openEditor(tab),
       },
       {
         id: "remove",
@@ -2238,7 +2411,11 @@ function row(
     if (!info.openable) {
       items.push({ dest: { text: "Clicking the name copies the URL." } });
     } else if (
-      !isOpenTargetAvailable(defaultTarget, state.browsers, state.browsersLoaded)
+      !isOpenTargetAvailable(
+        defaultTarget,
+        state.browsers,
+        state.browsersLoaded,
+      )
     ) {
       const fallbackTarget = resolveEffectiveOpenTarget(
         tab,
@@ -2250,42 +2427,51 @@ function row(
         dest: {
           target: fallbackTarget,
           nodes: [
+            "Opens in ",
             ...openTargetLabelNodes(fallbackTarget),
             ` · ${openTargetLabelText(defaultTarget)} unavailable`,
           ],
         },
       });
     } else if (state.browsers.length || defaultTarget || resolved.own) {
-      const origin = resolved.from === "page"
-        ? "set here"
-        : resolved.from === "category"
-        ? `from “${resolved.sourceName}”`
-        : currentWorkspace() || !resolved.sourceName
-        ? ""
-        : `from ${resolved.sourceName} library`;
       items.push({
         dest: {
           target: defaultTarget,
-          nodes: [
-            ...openTargetLabelNodes(defaultTarget),
-            ...(origin ? [` · ${origin}`] : []),
-          ],
+          nodes: ["Opens in ", ...openTargetLabelNodes(defaultTarget)],
         },
       });
     }
     return items;
   };
   menuBtn.type = "button";
-  menuBtn.dataset.tip = `Actions for ${tab.title || tab.url || "page"}`;
+  menuBtn.dataset.tip = `Page actions · ${MOD_KEY}K`;
   menuBtn.setAttribute("aria-haspopup", "menu");
   menuBtn.setAttribute("aria-expanded", "false");
   menuBtn.setAttribute(
     "aria-label",
     `Actions for ${tab.title || tab.url || "page"}`,
   );
+  menuBtn.setAttribute("aria-keyshortcuts", IS_MAC ? "Meta+K" : "Control+K");
   bindContextMenuButton(menuBtn, buildPageMenu);
-  actions.append(menuBtn);
-  li.append(lead, body, actions);
+  const rowActions = el("span", "row-actions");
+  rowActions.append(pageBtn, menuBtn);
+  li.append(lead, body, rowActions);
+  li.addEventListener("click", (event) => {
+    if (
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey ||
+      (event.target instanceof Element &&
+        event.target.closest("a, button, input, select, textarea"))
+    ) return;
+    select(index, false);
+    openPageDetails(tab, {
+      panel: defaultPagePanel(tab),
+      opener: pageBtn,
+    });
+  });
   li.addEventListener("mousemove", () => {
     if (state.selected !== index) select(index, false);
   });
@@ -2449,6 +2635,7 @@ function render() {
   }
   const query = parseQuery();
   const words = query.words;
+  const noteTerms = [...new Set(query.notes.flat().filter(Boolean))];
   const known = allTags();
   const tests = query.tags.flat().map((name) => tagTest(name, known));
   const hitTags = [...known.keys()].filter((tag) =>
@@ -2460,6 +2647,9 @@ function render() {
   state.tagHits = new Set(hitTags);
   const dupes = buildUrlCounts(state.tabs);
   const workspaceNames = workspaceNamesMap();
+  const loginPageIds = loginPageIdsSet();
+  const securePageIds = securePageIdsSet();
+  const openPageIds = openPageIdsSet();
   const scored = state.tabs
     .map((tab, order) => ({
       tab,
@@ -2468,20 +2658,22 @@ function render() {
           knownTags: known,
           dupes,
           workspaceNames,
+          loginPageIds,
+          securePageIds,
+          openPageIds,
         })
         ? scoreWords(tab, words)
         : 0,
     }))
     .filter((entry) => entry.score > 0);
-  const visible = scored.filter((entry) =>
-    matchesUiFilters(entry.tab, dupes)
-  );
+  const visible = scored.filter((entry) => matchesUiFilters(entry.tab, dupes));
   if (words.length) {
     visible.sort((a, b) => b.score - a.score || a.order - b.order);
   }
 
   closeContextMenus();
   hideIconTip();
+  renderVaultLockButton();
   const uiActive = hasSearchUiFilters();
   const searching = Boolean(words.length || query.hasStructured);
   const filtering = searching ||
@@ -2499,7 +2691,9 @@ function render() {
   const nodes = [];
   state.rows = [];
   const add = (list, tab, rowOpts) => {
-    list.append(row(tab, words, state.rows.length, { dupes, ...rowOpts }));
+    list.append(
+      row(tab, words, state.rows.length, { dupes, noteTerms, ...rowOpts }),
+    );
     state.rows.push(tab);
   };
   const show = (name) => {
@@ -2511,10 +2705,16 @@ function render() {
     syncUrl({ pushHistory: true });
     $("main").scrollTop = 0;
   };
-  const makeCardActions = (header, buildItems, ariaLabel, { badgeEl = null } = {}) => {
+  const makeCardActions = (
+    header,
+    buildItems,
+    ariaLabel,
+    { badgeEl = null } = {},
+  ) => {
     const actions = el("div", "card-actions");
     if (badgeEl) actions.append(badgeEl);
-    const menuBtn = el("button", "ctx-btn card-menu-btn", "⋯");
+    const menuBtn = el("button", "ctx-btn card-menu-btn");
+    menuBtn.append(moreVerticalIcon());
     if (buildItems(menuBtn).length) {
       menuBtn.type = "button";
       menuBtn.dataset.tip = ariaLabel;
@@ -2560,7 +2760,9 @@ function render() {
         }
         if (state.pageSort === "host-asc") {
           return host(a.tab.url).name.localeCompare(host(b.tab.url).name) ||
-            (a.tab.title || a.tab.url).localeCompare(b.tab.title || b.tab.url) ||
+            (a.tab.title || a.tab.url).localeCompare(
+              b.tab.title || b.tab.url,
+            ) ||
             a.order - b.order;
         }
         const ra = catRank.get(a.tab.category) ?? Number.MAX_SAFE_INTEGER;
@@ -2596,7 +2798,6 @@ function render() {
         showCategoryPill: showCatPill,
         onCategoryClick: show,
         showWorkspacePill,
-        alignHost: true,
       });
     }
     section.append(header, list);
@@ -2626,7 +2827,9 @@ function render() {
       }
       header.append(el("span", "count", String(entries.length)));
 
-      for (const item of groupByHost(shown, (entry) => openableHost(entry.tab))) {
+      for (
+        const item of groupByHost(shown, (entry) => openableHost(entry.tab))
+      ) {
         if (!item.host) {
           add(list, item.entries[0].tab, { showWorkspacePill });
           continue;
@@ -2652,9 +2855,7 @@ function render() {
       const wsIds = [...new Set(entries.map((e) => e.tab.workspaceId))];
       const catWsId = singleWs?.id || (wsIds.length === 1 ? wsIds[0] : null);
       const catWs = catWsId ? workspaceById(catWsId) : null;
-      const catResolved = catWs
-        ? resolveCategoryOpenTarget(catWs, name)
-        : null;
+      const catResolved = catWs ? resolveCategoryOpenTarget(catWs, name) : null;
       const catBadge = catResolved?.own
         ? makeProfileBadge({
           target: catResolved.target,
@@ -2849,7 +3050,9 @@ function render() {
       ? `${n} ${
         n === 1 ? "match" : "matches"
       }${scope} · Enter opens the highlighted page`
-      : `Nothing matches${activeText ? ` “${activeText}”` : ""}${scope}. Press Esc to clear.`
+      : `Nothing matches${
+        activeText ? ` “${activeText}”` : ""
+      }${scope}. Press Esc to clear.`
     : `${n} ${n === 1 ? "page" : "pages"}${scope}`;
   renderCrossWorkspace(words, query);
   renderSearchChips();
@@ -2919,11 +3122,17 @@ function renderCrossWorkspace(words, query) {
     const wsTabs = state.allTabs.filter((tab) => tab.workspaceId === ws.id);
     const known = workspaceTags(wsTabs);
     const dupes = buildUrlCounts(wsTabs);
+    const loginPageIds = loginPageIdsSet();
+    const securePageIds = securePageIdsSet();
+    const openPageIds = openPageIdsSet();
     const count = wsTabs.filter((tab) =>
       matchesStructuredFilters(tab, query, {
         knownTags: known,
         dupes,
         workspaceNames,
+        loginPageIds,
+        securePageIds,
+        openPageIds,
       }) &&
       scoreWords(tab, words) > 0
     ).length;
@@ -2943,15 +3152,17 @@ function renderCrossWorkspace(words, query) {
       el("span", "label", ws.name),
       el("span", "count", String(count)),
     );
-    button.addEventListener("click", () =>
-      switchWorkspace(ws.id, { keepQuery: true })
+    button.addEventListener(
+      "click",
+      () => switchWorkspace(ws.id, { keepQuery: true }),
     );
     chips.append(button);
   }
   const allBtn = el("button", "link-btn", "Show all libraries");
   allBtn.type = "button";
-  allBtn.addEventListener("click", () =>
-    switchWorkspace(ALL_WORKSPACES, { keepQuery: true })
+  allBtn.addEventListener(
+    "click",
+    () => switchWorkspace(ALL_WORKSPACES, { keepQuery: true }),
   );
   banner.replaceChildren(
     el("span", "", "Also in other libraries:"),
@@ -3008,7 +3219,11 @@ function showIconTip(anchor) {
     return;
   }
   tipAnchor = anchor;
+  // Modal dialogs render in the top layer, so the tip must live inside the open dialog to stay visible.
+  const host = anchor.closest("dialog[open]") || document.body;
+  if (tip.parentElement !== host) host.append(tip);
   tip.textContent = label;
+  tip.style.setProperty("--tip-left", "0px");
   tip.hidden = false;
   const anchorRect = anchor.getBoundingClientRect();
   const tipRect = tip.getBoundingClientRect();
@@ -3048,6 +3263,7 @@ const ICON_PATHS = {
   ],
   plus: ["M8 3.2v9.6", "M3.2 8h9.6"],
   edit: ["M11.4 2.6a1.4 1.4 0 0 1 2 2L5.5 12.5 2.5 13.5l1-3Z"],
+  page: ["M4 1.5h5l3 3v10H4Z", "M9 1.5v3h3", "M6 8h4", "M6 10.5h4"],
   sparkle: ["M8 2 9.4 6.6 14 8l-4.6 1.4L8 14l-1.4-4.6L2 8l4.6-1.4Z"],
   importTabs: [
     "M8 2.5v7.5",
@@ -3106,16 +3322,20 @@ const ICON_PATHS = {
     "M3.5 10.5v-8h7",
   ],
   note: [
-    "M3.2 2.5h9.6v11H3.2Z",
-    "M5.5 6h5",
-    "M5.5 8.6h5",
-    "M5.5 11.2h3",
+    "M10 2H4a1.2 1.2 0 0 0-1.2 1.2v9.6A1.2 1.2 0 0 0 4 14h8a1.2 1.2 0 0 0 1.2-1.2V5.2L10 2Z",
+    "M9.8 2v3.2H13",
+    "M5.5 8.5h5",
+    "M5.5 11.2h3.2",
   ],
   key: [
-    "M6.2 5.3a2.7 2.7 0 1 0 0 5.4 2.7 2.7 0 1 0 0-5.4Z",
-    "M8.9 8H14",
-    "M12 8v2",
-    "M14 8v1.5",
+    "M5.4 5.4a2.6 2.6 0 1 0 0 5.2 2.6 2.6 0 1 0 0-5.2Z",
+    "M8 8h6",
+    "M11.6 8v2",
+    "M13.6 8v1.5",
+  ],
+  pane: [
+    "M2.2 3.2A1.2 1.2 0 0 1 3.4 2h9.2a1.2 1.2 0 0 1 1.2 1.2v9.6a1.2 1.2 0 0 1-1.2 1.2H3.4a1.2 1.2 0 0 1-1.2-1.2Z",
+    "M9.8 2v12",
   ],
   trash: [
     "M2.5 4.5h11",
@@ -3130,6 +3350,34 @@ const ICON_PATHS = {
     "M8 11.4v.4",
   ],
   check: ["m3.5 8.5 3 3 6-6.5"],
+  info: [
+    "M8 2a6 6 0 1 0 0 12A6 6 0 1 0 8 2Z",
+    "M8 7.4v3.8",
+    "M8 4.9v.2",
+  ],
+  lock: [
+    "M3.4 8.2A1.2 1.2 0 0 1 4.6 7h6.8a1.2 1.2 0 0 1 1.2 1.2v4.6a1.2 1.2 0 0 1-1.2 1.2H4.6a1.2 1.2 0 0 1-1.2-1.2Z",
+    "M5.5 7V5a2.5 2.5 0 0 1 5 0v2",
+  ],
+  lockOpen: [
+    "M3.4 8.2A1.2 1.2 0 0 1 4.6 7h6.8a1.2 1.2 0 0 1 1.2 1.2v4.6a1.2 1.2 0 0 1-1.2 1.2H4.6a1.2 1.2 0 0 1-1.2-1.2Z",
+    "M5.5 7V5a2.5 2.5 0 0 1 4.8-1",
+  ],
+  moreVertical: [
+    "M8 2.4a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 1 0 0-2.4Z",
+    "M8 6.8a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 1 0 0-2.4Z",
+    "M8 11.2a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 1 0 0-2.4Z",
+  ],
+  expand: [
+    "M5.5 5 2.5 8l3 3",
+    "M10.5 5l3 3-3 3",
+    "M2.5 8h11",
+  ],
+  collapse: [
+    "M2.5 5 5.5 8l-3 3",
+    "M13.5 5l-3 3 3 3",
+    "M8 3.5v9",
+  ],
   star: [
     "M8 2.2 9.8 5.9l4.1.6-3 2.9.7 4.1L8 11.5l-3.6 2 .7-4.1-3-2.9 4.1-.6Z",
   ],
@@ -3137,6 +3385,12 @@ const ICON_PATHS = {
 
 function iconSvg(name) {
   return svgIcon(ICON_PATHS[name]);
+}
+
+function moreVerticalIcon() {
+  const svg = iconSvg("moreVertical");
+  svg.classList.add("more-v-svg");
+  return svg;
 }
 
 function makeProfileDot(target) {
@@ -3158,11 +3412,15 @@ function makeProfileBadge({ target, prefix = "", onClick }) {
   const btn = el("button", available ? "profile-badge" : "profile-badge warn");
   btn.type = "button";
   btn.dataset.tip = available
-    ? `${prefix ? "Library default: " : "Opens in "}${fullLabel} · Click to edit`
+    ? `${
+      prefix ? "Library default: " : "Opens in "
+    }${fullLabel} · Click to edit`
     : `${shortLabel} isn't available · Click to edit`;
   btn.setAttribute(
     "aria-label",
-    `Opens in ${fullLabel}${available ? "" : " (not found)"}. Edit where it opens.`,
+    `Opens in ${fullLabel}${
+      available ? "" : " (not found)"
+    }. Edit where it opens.`,
   );
   btn.append(available ? makeProfileDot(target) : iconSvg("warn"));
   if (prefix) btn.append(el("span", "profile-badge-prefix", prefix));
@@ -3228,18 +3486,9 @@ function makeIconAction(label, glyph, handler, { danger = false } = {}) {
 }
 
 let ctxAnchor = null;
-let ctxHover = false;
 let ctxBackAction = null;
-let ctxOpenTimer = 0;
-let ctxCloseTimer = 0;
-const CTX_HOVER_OPEN_MS = 150;
-const CTX_HOVER_SWITCH_MS = 75;
-const CTX_HOVER_CLOSE_MS = 250;
 
 function closeContextMenus({ returnFocus = false } = {}) {
-  clearTimeout(ctxOpenTimer);
-  clearTimeout(ctxCloseTimer);
-  ctxHover = false;
   ctxBackAction = null;
   hideIconTip();
   const menu = $("ctx-menu");
@@ -3256,56 +3505,16 @@ function closeContextMenus({ returnFocus = false } = {}) {
   }
 }
 
-function scheduleHoverMenuClose() {
-  clearTimeout(ctxOpenTimer);
-  if (!ctxHover) return;
-  clearTimeout(ctxCloseTimer);
-  ctxCloseTimer = setTimeout(() => {
-    if (!ctxHover || !ctxAnchor) return;
-    if (!$("ctx-menu").matches(":hover") && !ctxAnchor.matches(":hover")) {
-      closeContextMenus();
-    }
-  }, CTX_HOVER_CLOSE_MS);
-}
-
-// Resting a mouse pointer on ⋯ opens the menu without taking focus;
-// clicking ⋯ pins it open until the user chooses an action or dismisses it.
 function bindContextMenuButton(button, buildItems, options = {}) {
   button.addEventListener("click", (event) => {
     event.stopPropagation();
-    clearTimeout(ctxOpenTimer);
     const items = buildItems();
     if (!items.length) return;
     if (!$("ctx-menu").hidden && ctxAnchor === button) {
-      if (ctxHover) {
-        ctxHover = false;
-        $("ctx-menu").querySelector("button:not([disabled])")?.focus();
-      } else {
-        closeContextMenus({ returnFocus: true });
-      }
+      closeContextMenus({ returnFocus: true });
       return;
     }
-    openContextMenu(button, items, { ...options, hover: false });
-  });
-  button.addEventListener("pointerenter", (event) => {
-    if (event.pointerType !== "mouse") return;
-    clearTimeout(ctxCloseTimer);
-    if (ctxAnchor === button || (ctxAnchor && !ctxHover)) return;
-    clearTimeout(ctxOpenTimer);
-    const delay = ctxHover ? CTX_HOVER_SWITCH_MS : CTX_HOVER_OPEN_MS;
-    ctxOpenTimer = setTimeout(() => {
-      if (
-        !button.isConnected ||
-        (ctxAnchor && !ctxHover) ||
-        document.querySelector("dialog[open]")
-      ) return;
-      const items = buildItems();
-      if (!items.length) return;
-      openContextMenu(button, items, { ...options, hover: true });
-    }, delay);
-  });
-  button.addEventListener("pointerleave", (event) => {
-    if (event.pointerType === "mouse") scheduleHoverMenuClose();
+    openContextMenu(button, items, options);
   });
 }
 
@@ -3330,6 +3539,9 @@ function makeContextAction(item, extraClass = "") {
   if (item.glyph instanceof Node) btn.append(item.glyph.cloneNode(true));
   else if (item.glyph) btn.append(el("span", "", item.glyph));
   btn.append(el("span", "ctx-act-label", item.label));
+  if (item.shortcut) {
+    btn.append(el("kbd", "ctx-shortcut", item.shortcut));
+  }
   if (item.hasDropdown) {
     const chev = iconSvg("caret");
     chev.classList.add("ctx-act-caret");
@@ -3345,7 +3557,9 @@ function makeContextAction(item, extraClass = "") {
 
 function openTargetLabelNodes(target) {
   const { profile, browser } = openTargetLabelParts(target, state.browsers);
-  return profile ? [el("b", "", profile), ` ${browser}`] : [el("b", "", browser)];
+  return profile
+    ? [el("b", "", profile), ` ${browser}`]
+    : [el("b", "", browser)];
 }
 
 function openTargetLabelText(target) {
@@ -3404,7 +3618,6 @@ function openContextMenu(
   items,
   {
     align = "right",
-    hover = false,
     isList = false,
     isCompact = false,
     focusSel = null,
@@ -3416,7 +3629,6 @@ function openContextMenu(
   hideIconTip();
   closeSuggest();
   ctxAnchor = anchor;
-  ctxHover = hover;
   anchor.setAttribute("aria-expanded", "true");
   anchor.closest(".row")?.classList.add("is-menu-open");
   menu.classList.toggle("is-list", Boolean(isList));
@@ -3576,11 +3788,9 @@ function openContextMenu(
   menu.classList.toggle("is-above", flipAbove);
   menu.style.setProperty("--ctx-left", `${left}px`);
   menu.style.setProperty("--ctx-top", `${top}px`);
-  if (!hover) {
-    const focusTarget = (focusSel && menu.querySelector(focusSel)) ||
-      menu.querySelector("button:not([disabled])");
-    focusTarget?.focus();
-  }
+  const focusTarget = (focusSel && menu.querySelector(focusSel)) ||
+    menu.querySelector("button:not([disabled])");
+  focusTarget?.focus();
 }
 
 function buildStatusMenuItems() {
@@ -3710,15 +3920,6 @@ function renderStatusActions() {
 
 const ctxMenuEl = $("ctx-menu");
 ctxMenuEl.addEventListener("click", (event) => event.stopPropagation());
-ctxMenuEl.addEventListener("pointerenter", () => {
-  clearTimeout(ctxCloseTimer);
-});
-ctxMenuEl.addEventListener("pointerleave", (event) => {
-  if (event.pointerType === "mouse") scheduleHoverMenuClose();
-});
-ctxMenuEl.addEventListener("pointerdown", () => {
-  ctxHover = false;
-});
 ctxMenuEl.addEventListener("keydown", (event) => {
   const buttons = [...ctxMenuEl.querySelectorAll("button:not([disabled])")];
   if (!buttons.length) return;
@@ -3830,14 +4031,17 @@ $("search-box").addEventListener("click", (event) => {
     return;
   }
   focusSearch();
-  openSuggest({ mode: "filters" });
-});
-$("q").addEventListener("focus", () => {
-  if (!quietFocus) openSuggest({ mode: isCommandMode() ? "commands" : "filters" });
+  openSuggest({
+    forceMenu: true,
+    mode: isCommandMode() ? "commands" : "filters",
+  });
 });
 $("q").addEventListener("click", (event) => {
   event.stopPropagation();
-  openSuggest({ mode: isCommandMode() ? "commands" : "filters" });
+  openSuggest({
+    forceMenu: true,
+    mode: isCommandMode() ? "commands" : "filters",
+  });
 });
 $("suggest").addEventListener("mousedown", (event) => event.preventDefault());
 $("suggest").addEventListener("mousemove", (event) => {
@@ -3851,10 +4055,20 @@ $("suggest").addEventListener("mousemove", (event) => {
   }
 });
 $("suggest").addEventListener("click", (event) => event.stopPropagation());
-$("search-wrap").addEventListener("focusout", (event) => {
-  if (!$("search-wrap").contains(event.relatedTarget)) closeSuggest();
+document.addEventListener("click", (event) => {
+  if (
+    event.target instanceof Element &&
+    (event.target.closest("#search-wrap") ||
+      event.target.closest("#lib-chips"))
+  ) {
+    return;
+  }
+  closeSuggest();
 });
-document.addEventListener("click", closeSuggest);
+$("vault-lock-btn").addEventListener("click", () => {
+  hideIconTip();
+  toggleVaultLockInApp();
+});
 
 $("q").addEventListener("input", (event) => {
   state.query = event.target.value;
@@ -3868,7 +4082,9 @@ $("q").addEventListener("input", (event) => {
   let catAdded = false;
   let libAdded = false;
   if (/\s$/.test(state.query) && !operatorContext()) {
-    ({ catAdded, libAdded } = promoteQueryTokens({ preserveTrailingSpace: true }));
+    ({ catAdded, libAdded } = promoteQueryTokens({
+      preserveTrailingSpace: true,
+    }));
   }
   if (libAdded) {
     syncWorkspaceSelection({ pushHistory: true });
@@ -3877,7 +4093,7 @@ $("q").addEventListener("input", (event) => {
   syncQueryParam();
   render();
   if (catAdded && !libAdded) syncUrl({ pushHistory: true });
-  openSuggest();
+  openSuggest({ forceMenu: !$("suggest").hidden });
 });
 
 document.addEventListener("keydown", (event) => {
@@ -3889,13 +4105,39 @@ document.addEventListener("keydown", (event) => {
       return;
     }
     const mod = event.metaKey || event.ctrlKey;
+    if (notesState.panel === "secure" && !$("secure-seg").hidden) {
+      if (
+        mod && !event.altKey && !event.shiftKey &&
+        event.key.toLowerCase() === "e"
+      ) {
+        event.preventDefault();
+        setSecureMode(secureState.mode === "read" ? "edit" : "read", {
+          focus: true,
+        });
+        return;
+      }
+      if (
+        mod && !event.altKey && !event.shiftKey &&
+        event.key.toLowerCase() === "s"
+      ) {
+        event.preventDefault();
+        flushSecureSave();
+        return;
+      }
+    }
     if (notesState.panel === "notes") {
-      if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "e") {
+      if (
+        mod && !event.altKey && !event.shiftKey &&
+        event.key.toLowerCase() === "e"
+      ) {
         event.preventDefault();
         setNotesMode(notesState.mode === "read" ? "edit" : "read");
         return;
       }
-      if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "s") {
+      if (
+        mod && !event.altKey && !event.shiftKey &&
+        event.key.toLowerCase() === "s"
+      ) {
         event.preventDefault();
         saveActiveNote({ immediate: true });
         return;
@@ -3921,9 +4163,30 @@ document.addEventListener("keydown", (event) => {
     if (!$("ctx-menu").hidden) {
       event.preventDefault();
       if (ctxBackAction) ctxBackAction();
-      else closeContextMenus({ returnFocus: !ctxHover });
+      else closeContextMenus({ returnFocus: true });
       return;
     }
+    if (!$("suggest").hidden) {
+      event.preventDefault();
+      closeSuggest();
+      return;
+    }
+  }
+  const isCmdShiftL = (event.metaKey || event.ctrlKey) &&
+    event.shiftKey &&
+    !event.altKey &&
+    !event.repeat &&
+    event.key.toLowerCase() === "l";
+  if (isCmdShiftL) {
+    if (document.querySelector("dialog[open]")) return;
+    if (
+      state.credStatus?.provider !== "external" &&
+      state.credStatus?.vaultInitialized
+    ) {
+      event.preventDefault();
+      toggleVaultLockInApp();
+    }
+    return;
   }
   const isCmdGreater = (event.metaKey || event.ctrlKey) &&
     !event.altKey &&
@@ -3932,6 +4195,16 @@ document.addEventListener("keydown", (event) => {
     if (document.querySelector("dialog[open]")) return;
     event.preventDefault();
     openCommandPalette();
+    return;
+  }
+  const isCmdSemicolon = (event.metaKey || event.ctrlKey) &&
+    !event.shiftKey &&
+    !event.altKey &&
+    (event.key === ";" || event.code === "Semicolon");
+  if (isCmdSemicolon) {
+    if (document.querySelector("dialog[open]")) return;
+    event.preventDefault();
+    openLibraryPalette();
     return;
   }
   const isCmdSlash = (event.metaKey || event.ctrlKey) &&
@@ -3948,6 +4221,46 @@ document.addEventListener("keydown", (event) => {
   const typing = !inSearch && event.target.matches("input, textarea, select");
   if (typing || event.isComposing || document.querySelector("dialog[open]")) {
     return;
+  }
+  const mod = event.metaKey || event.ctrlKey;
+  const rowActionKey = mod && !event.altKey && !event.shiftKey &&
+      !event.repeat && (!inSearch || !isCommandMode())
+    ? event.key.toLowerCase()
+    : "";
+  if (
+    rowActionKey === "enter" ||
+    rowActionKey === "i" ||
+    rowActionKey === "k"
+  ) {
+    const tab = state.rows[state.selected];
+    if (tab) {
+      event.preventDefault();
+      closeSuggest();
+      const selectedRow = $("results").querySelector(
+        `.row[data-index="${state.selected}"]`,
+      );
+      if (rowActionKey === "enter") {
+        if (host(tab.url).openable) {
+          openBackgroundTab(tab).catch((error) => {
+            console.error(
+              "Could not open the page in a background tab:",
+              error,
+            );
+            toast(error.message);
+          });
+        } else {
+          copy(tab.url);
+        }
+      } else if (rowActionKey === "i") {
+        openPageDetails(tab, {
+          panel: defaultPagePanel(tab),
+          opener: selectedRow?.querySelector(".row-page-btn") || null,
+        });
+      } else {
+        selectedRow?.querySelector(".row-menu-btn")?.click();
+      }
+      return;
+    }
   }
   if (event.key === "Escape" && !$("ctx-menu").hidden) {
     closeContextMenus();
@@ -4027,10 +4340,12 @@ document.addEventListener("keydown", (event) => {
           event.key === "Tab" ||
           (event.key === "Enter" && state.suggestIndex >= 0)
         ) {
-          const picked = options[Math.max(
-            0,
-            Math.min(state.suggestIndex, options.length - 1),
-          )];
+          const picked = options[
+            Math.max(
+              0,
+              Math.min(state.suggestIndex, options.length - 1),
+            )
+          ];
           if (picked) {
             event.preventDefault();
             completeOperator(context, picked);
@@ -4143,7 +4458,6 @@ function syncWorkspaceSelection({ pushHistory = false } = {}) {
     : state.allTabs.filter((tab) => activeIds.has(tab.workspaceId));
 
   const ws = currentWorkspace();
-  const singleWs = singleEffectiveWorkspace();
   syncUrl({ pushHistory });
 
   document.title = ws
@@ -4384,7 +4698,9 @@ async function backfillSiteIcons() {
   const pageUrlByHost = new Map();
   for (const tab of state.allTabs) {
     const hostName = openableHost(tab);
-    if (hostName && !state.siteIcons[hostName] && !pageUrlByHost.has(hostName)) {
+    if (
+      hostName && !state.siteIcons[hostName] && !pageUrlByHost.has(hostName)
+    ) {
       pageUrlByHost.set(hostName, tab.url);
     }
   }
@@ -4396,7 +4712,10 @@ async function backfillSiteIcons() {
       pageUrls: [...pageUrlByHost.values()].slice(0, MAX_ICON_REQUEST_URLS),
     }));
   } catch (error) {
-    console.warn("Site icons could not be read from the browser:", error.message);
+    console.warn(
+      "Site icons could not be read from the browser:",
+      error.message,
+    );
     return;
   }
   if (await saveSiteIcons(siteIcons)) render();
@@ -4513,7 +4832,9 @@ function populateWorkspaceSelect(
     let label = ws.name;
     if (categoryCounts) {
       const count = categoryCounts.get(ws.id)?.size ?? 0;
-      label = `${ws.name} (${count} ${count === 1 ? "category" : "categories"})`;
+      label = `${ws.name} (${count} ${
+        count === 1 ? "category" : "categories"
+      })`;
     }
     const option = el("option", "", label);
     option.value = ws.id;
@@ -4616,14 +4937,14 @@ function positionEditorCategoryPopover() {
   const wrap = $("page-category-wrap");
   const popover = $("page-category-popover");
   const rect = wrap.getBoundingClientRect();
-  const spaceBelow = window.innerHeight - rect.bottom - 12;
+  const spaceBelow = globalThis.innerHeight - rect.bottom - 12;
   const spaceAbove = rect.top - 12;
   const openAbove = spaceBelow < 200 && spaceAbove > spaceBelow;
   const avail = openAbove ? spaceAbove : spaceBelow;
   const maxListH = Math.max(110, Math.min(256, Math.floor(avail - 64)));
   const left = Math.max(
     8,
-    Math.min(rect.left, window.innerWidth - rect.width - 8),
+    Math.min(rect.left, globalThis.innerWidth - rect.width - 8),
   );
 
   popover.style.setProperty("--combo-left", `${left}px`);
@@ -5115,7 +5436,7 @@ $("editor").addEventListener("cancel", (event) => {
 });
 $("editor").addEventListener("close", () => closeEditorCategoryPopover(false));
 $("editor").addEventListener("scroll", positionEditorCategoryPopover);
-window.addEventListener("resize", positionEditorCategoryPopover);
+globalThis.addEventListener("resize", positionEditorCategoryPopover);
 $("page-remove-btn").addEventListener("click", () => {
   const tab = state.allTabs.find((item) => item.libraryId === state.editing);
   if (!tab) return;
@@ -5169,7 +5490,11 @@ handleForm("editor-form", "editor", "editor-error", async () => {
   if (
     nextPageSetting !== null &&
     nextPageSetting !== SYSTEM_TARGET_VALUE &&
-    !isOpenTargetAvailable(nextPageSetting, state.browsers, state.browsersLoaded)
+    !isOpenTargetAvailable(
+      nextPageSetting,
+      state.browsers,
+      state.browsersLoaded,
+    )
   ) {
     $("page-open-target").focus();
     throw new Error(
@@ -5229,23 +5554,34 @@ function openRemove(tab) {
 
 handleForm("delete-form", "delete-dialog", "delete-error", async () => {
   const next = structuredClone(state.data);
-  next.tabs.splice(findIndex(next, state.removing), 1);
+  const removedId = state.removing;
+  next.tabs.splice(findIndex(next, removedId), 1);
   await save(next, "Page removed");
+  if (notesState.pageId === removedId) {
+    clearTimeout(notesState.autosaveTimer);
+    notesState.autosaveTimer = null;
+    notesState.generation += 1;
+    $("notes-backdrop").hidden = true;
+    notesState.pageId = null;
+    notesState.workspaceId = null;
+    vaultUiState.revealed.clear();
+    clearSecureNote();
+  }
 });
 
 // Running Notes & Linked Logins Page Details drawer
 const notesState = {
   pageId: null,
+  generation: 0,
   workspaceId: null,
   opener: null,
-  panel: "notes", // "notes" | "logins"
+  panel: "logins", // "logins" | "notes" | "page"
   mode: "read", // "read" | "edit" | "split"
   wide: false,
   lastSavedText: "",
   updatedAt: null,
   autosaveTimer: null,
   saving: false,
-  pendingSave: false,
   sessionSnapshotRecorded: false,
   editCount: 0,
   nudgeDismissed: false,
@@ -5256,12 +5592,80 @@ const notesState = {
   profileOverride: null,
 };
 
+function loginPageIdsSet() {
+  const counts = state.credStatus?.pageCounts || {};
+  const set = new Set();
+  for (const [pageId, entry] of Object.entries(counts)) {
+    if (entry && entry.loginCount > 0) set.add(pageId);
+  }
+  return set;
+}
+
+function securePageIdsSet() {
+  const counts = state.credStatus?.pageCounts || {};
+  const set = new Set();
+  for (const [pageId, entry] of Object.entries(counts)) {
+    if (entry && entry.hasSensitiveNote) set.add(pageId);
+  }
+  return set;
+}
+
+function openPageIdsSet() {
+  const set = new Set();
+  if (!state.openUrlKeys.size) return set;
+  for (const tab of state.allTabs) {
+    if (state.openUrlKeys.has(canonicalUrlKey(tab.url))) {
+      set.add(tab.libraryId);
+    }
+  }
+  return set;
+}
+
+function renderVaultLockButton() {
+  const btn = $("vault-lock-btn");
+  if (!btn) return;
+  const active = state.credStatus?.provider !== "external" &&
+    Boolean(state.credStatus?.vaultInitialized);
+  btn.hidden = !active;
+  if (!active) return;
+  const unlocked = Boolean(vaultUiState.unlocked);
+  const shortcut = `${MOD_KEY}⇧L`;
+  const label = unlocked ? "Vault lock" : "Vault unlock";
+  btn.classList.toggle("is-unlocked", unlocked);
+  btn.dataset.tip = `${label} · ${shortcut}`;
+  btn.setAttribute("aria-label", label);
+  btn.setAttribute(
+    "aria-keyshortcuts",
+    IS_MAC ? "Meta+Shift+L" : "Control+Shift+L",
+  );
+  if (unlocked) {
+    btn.replaceChildren(iconSvg("lockOpen"), el("span", "vault-live-dot"));
+  } else {
+    btn.replaceChildren(iconSvg("lock"));
+  }
+}
+
+function toggleVaultLockInApp() {
+  if (
+    state.credStatus?.provider === "external" ||
+    !state.credStatus?.vaultInitialized
+  ) {
+    return;
+  }
+  if (vaultUiState.unlocked) {
+    lockVaultInApp();
+  } else {
+    openVaultUnlockDialog();
+  }
+}
+
 async function loadCredentialStatus() {
   try {
     const status = await apiRequest("/api/credentials/status", {
       fallbackError: "Unable to load credential status.",
     });
     state.credStatus = status;
+    renderVaultLockButton();
     render();
     if (!$("notes-backdrop").hidden) {
       renderPageCredentialPanels();
@@ -5285,16 +5689,58 @@ async function loadPageExternalLinks(pageId) {
   }
 }
 
+const PAGE_PANELS = ["logins", "notes", "secure", "page"];
+
 function setDetailsPanel(panel) {
-  notesState.panel = panel === "logins" ? "logins" : "notes";
-  const isNotes = notesState.panel === "notes";
-  $("page-tab-notes").setAttribute("aria-selected", String(isNotes));
-  $("page-tab-logins").setAttribute("aria-selected", String(!isNotes));
-  $("notes-panel-body").hidden = !isNotes;
-  $("logins-panel-body").hidden = isNotes;
-  if (!isNotes) {
+  notesState.panel = PAGE_PANELS.includes(panel) ? panel : "notes";
+  const isPage = notesState.panel === "page";
+  const isLogins = notesState.panel === "logins";
+  const isSecure = notesState.panel === "secure";
+  $("page-tab-edit").setAttribute("aria-selected", String(isPage));
+  $("page-tab-notes").setAttribute(
+    "aria-selected",
+    String(notesState.panel === "notes"),
+  );
+  $("page-tab-secure").setAttribute("aria-selected", String(isSecure));
+  $("page-tab-logins").setAttribute("aria-selected", String(isLogins));
+  $("page-panel-body").hidden = !isPage;
+  $("notes-panel-body").hidden = notesState.panel !== "notes";
+  $("secure-panel-body").hidden = !isSecure;
+  $("logins-panel-body").hidden = !isLogins;
+  if (isPage) {
+    const tab = activeNoteTab();
+    if (tab) populatePanePageForm(tab);
+  } else if (isLogins || isSecure) {
     renderPageCredentialPanels();
   }
+}
+
+function populatePanePageForm(tab) {
+  if (!tab) return;
+  $("pane-page-title").value = tab.title || "";
+  $("pane-page-url").value = tab.url || "";
+  populateWorkspaceSelect($("pane-page-workspace"), tab.workspaceId, {
+    showCategoryCounts: true,
+  });
+  $("pane-page-workspace-wrap").hidden = state.workspaces.length < 2;
+  $("pane-page-category").value = tab.category || "Inbox";
+  $("pane-page-tags").value = Array.isArray(tab.tags)
+    ? tab.tags.join(", ")
+    : "";
+  const pageSetting = normalizeOpenSetting(tab.openTarget);
+  populateOpenSettingSelect($("pane-page-open-target"), pageSetting, {
+    inheritLabel: "Inherit",
+  });
+  const wsTarget = normalizeOpenTarget(
+    workspaceById(tab.workspaceId)?.openTarget,
+  );
+  const catOwn = getCategoryOpenSetting(
+    workspaceById(tab.workspaceId),
+    tab.category || "Inbox",
+  );
+  $("pane-page-open-target-wrap").hidden = !state.browsers.length &&
+    pageSetting === null && !wsTarget && catOwn === null;
+  $("pane-page-error").textContent = "";
 }
 
 function loginProfileTargetState(tab) {
@@ -5311,12 +5757,40 @@ function loginProfileTargetState(tab) {
 
 function resolveLoginOpenDestination(tab) {
   const { intended, available } = loginProfileTargetState(tab);
-  if (available) return { ok: true, target: intended };
+  if (available) return { ok: true, target: intended, reuse: !intended };
   if (notesState.profileOverride !== null) {
     const chosen = decodeOpenTarget(notesState.profileOverride);
-    return { ok: true, target: chosen };
+    return { ok: true, target: chosen, reuse: false };
   }
   return { ok: false, target: null };
+}
+
+async function focusOpenTab(
+  url,
+  { fallbackUrls = [], matchOrigin = false } = {},
+) {
+  if (!globalThis.chrome?.runtime?.sendMessage) return false;
+  try {
+    const cleanFallbacks = [];
+    for (const extra of fallbackUrls) {
+      if (typeof extra !== "string" || !/^https?:/i.test(extra)) continue;
+      try {
+        cleanFallbacks.push(new URL(extra).href);
+      } catch {
+        // Ignore invalid fallback URLs.
+      }
+    }
+    const { focused } = await sendExtensionMessage(savedExtensionId(), {
+      type: "TAB_LIBRARY_FOCUS_URL",
+      url: new URL(url).href,
+      ...(cleanFallbacks.length ? { fallbackUrls: cleanFallbacks } : {}),
+      ...(matchOrigin ? { matchOrigin: true } : {}),
+    });
+    return focused === true;
+  } catch (error) {
+    console.warn("Could not switch to an open tab:", error.message);
+  }
+  return false;
 }
 
 async function openLoginDestination(url) {
@@ -5326,12 +5800,12 @@ async function openLoginDestination(url) {
   try {
     parsed = new URL(url);
   } catch {
-    $("logins-error").textContent = "Login destination must be a valid HTTPS URL.";
+    $("logins-error").textContent =
+      "Login destination must be a valid HTTPS URL.";
     return;
   }
   if (parsed.protocol !== "https:") {
-    $("logins-error").textContent =
-      "Refused: login pages must use https://.";
+    $("logins-error").textContent = "Refused: login pages must use https://.";
     return;
   }
   const dest = resolveLoginOpenDestination(tab);
@@ -5342,6 +5816,17 @@ async function openLoginDestination(url) {
     return;
   }
   $("logins-error").textContent = "";
+  const fallbackUrls = tab.url && /^https?:/i.test(tab.url) &&
+      tab.url !== parsed.href
+    ? [tab.url]
+    : [];
+  if (
+    dest.reuse &&
+    await focusOpenTab(parsed.href, { fallbackUrls, matchOrigin: true })
+  ) {
+    toast("Switched to the open login page (no credentials released)");
+    return;
+  }
   const label = dest.target
     ? formatOpenTarget(dest.target, state.browsers)
     : "System default";
@@ -5357,6 +5842,784 @@ async function openLoginDestination(url) {
   }
 }
 
+// In-App Local Vault Session State (token held strictly in JS memory, never in storage/cookies)
+const vaultUiState = {
+  token: "",
+  unlocked: false,
+  entries: [],
+  revealed: new Map(), // entryId -> { password, secureNote }
+  filter: "all", // "all" | "login" | "sensitive-note"
+  unlockMode: "passphrase",
+  onAfterUnlock: null,
+  pendingTotpSecret: "",
+  confirmDeleteArmed: false,
+  idleTimer: null,
+};
+
+function clearVaultUiSecrets() {
+  vaultUiState.token = "";
+  vaultUiState.unlocked = false;
+  vaultUiState.entries = [];
+  vaultUiState.revealed.clear();
+  clearTimeout(vaultUiState.idleTimer);
+  const securePageId = secureState.pageId;
+  clearSecureNote();
+  secureState.pageId = securePageId;
+  $("ve-pass").value = "";
+  $("ve-note").value = "";
+  $("vault-entry-dialog").close();
+  renderVaultLockButton();
+}
+
+async function reconcileVaultSession() {
+  const token = vaultUiState.token;
+  if (!token || document.hidden) return;
+  try {
+    const status = await vaultApi("/api/vault/status", {});
+    if (!status?.unlocked && token === vaultUiState.token) {
+      clearVaultUiSecrets();
+      renderVaultManagerDialog();
+      renderPageCredentialPanels();
+    }
+  } catch (error) {
+    console.warn("Could not check the local vault session:", error.message);
+  }
+}
+
+globalThis.addEventListener("focus", reconcileVaultSession);
+document.addEventListener("visibilitychange", reconcileVaultSession);
+
+function resetVaultIdleTimer() {
+  clearTimeout(vaultUiState.idleTimer);
+  const seconds = Number(state.credStatus?.idleLockSeconds) || 300;
+  vaultUiState.idleTimer = setTimeout(() => {
+    if (!vaultUiState.unlocked) return;
+    lockVaultInApp({ quiet: true });
+    toast("Local Vault locked after inactivity");
+  }, seconds * 1000);
+}
+
+function setAppPwVisible(inputEl, btnEl, visible, noun) {
+  inputEl.type = visible ? "text" : "password";
+  setEyeToggleState(btnEl, visible, noun);
+}
+
+function setEyeToggleState(btnEl, visible, noun) {
+  const open = btnEl.querySelector(".eye-open");
+  const off = btnEl.querySelector(".eye-off");
+  if (open) open.hidden = visible;
+  if (off) off.hidden = !visible;
+  const label = visible ? `Hide ${noun}` : `Show ${noun}`;
+  btnEl.removeAttribute("title");
+  btnEl.dataset.tip = label;
+  if (tipAnchor === btnEl) showIconTip(btnEl);
+  btnEl.setAttribute("aria-label", label);
+}
+
+async function vaultApi(path, body = {}, { requireToken = true } = {}) {
+  const headers = { "Content-Type": "application/json" };
+  const token = vaultUiState.token;
+  if (requireToken && token) {
+    headers["X-Vault-Token"] = token;
+  }
+  const response = await fetch(path, {
+    method: "POST",
+    credentials: "same-origin",
+    headers,
+    body: JSON.stringify(body),
+  });
+  let data = null;
+  try {
+    data = await response.json();
+  } catch {
+    data = null;
+  }
+  if (response.status === 401 && requireToken && token === vaultUiState.token) {
+    clearVaultUiSecrets();
+    renderVaultManagerDialog();
+    renderPageCredentialPanels();
+    throw new Error(data?.error || "Vault is locked. Unlock to continue.");
+  }
+  if (!response.ok) {
+    throw new Error(
+      data?.error || `Vault request failed (${response.status}).`,
+    );
+  }
+  if (requireToken && path !== "/api/vault/lock") {
+    if (token !== vaultUiState.token) {
+      throw new Error("Vault session changed. Try again.");
+    }
+    if (token && path !== "/api/vault/status") resetVaultIdleTimer();
+  }
+  if (data?.warning) console.warn(data.warning);
+  return data;
+}
+
+async function refreshVaultEntriesInApp() {
+  if (!vaultUiState.unlocked || !vaultUiState.token) return [];
+  const token = vaultUiState.token;
+  const res = await vaultApi("/api/vault/entries/list", {});
+  if (token !== vaultUiState.token) return [];
+  vaultUiState.entries = Array.isArray(res?.entries) ? res.entries : [];
+  return vaultUiState.entries;
+}
+
+async function lockVaultInApp({ quiet = false } = {}) {
+  if (!quiet && !await flushSecureSave()) {
+    setDetailsPanel("secure");
+    toast("Save your secure note before locking.");
+    return;
+  }
+  const lock = vaultUiState.token ? vaultApi("/api/vault/lock", {}) : null;
+  clearVaultUiSecrets();
+  renderVaultManagerDialog();
+  renderPageCredentialPanels();
+  try {
+    await lock;
+    if (!quiet && !vaultUiState.unlocked) toast("Local Vault locked");
+  } catch (error) {
+    toast(
+      `Cleared vault data from this page, but could not confirm lock: ${error.message}`,
+    );
+  }
+}
+
+function openVaultUnlockDialog({ onAfterUnlock = null } = {}) {
+  vaultUiState.onAfterUnlock = onAfterUnlock;
+  vaultUiState.unlockMode = "passphrase";
+  $("vu-error").textContent = "";
+  $("vu-init-error").textContent = "";
+  $("vu-passphrase").value = "";
+  $("vu-totp").value = "";
+  $("vu-recovery").value = "";
+  $("vu-init-pass").value = "";
+  $("vu-init-confirm").value = "";
+  setAppPwVisible($("vu-passphrase"), $("vu-toggle-pw"), false, "passphrase");
+  setAppPwVisible(
+    $("vu-init-pass"),
+    $("vu-init-toggle-pw"),
+    false,
+    "passphrase",
+  );
+
+  const initialized = Boolean(state.credStatus?.vaultInitialized);
+  if (initialized && quickUnlockReady()) vaultUiState.unlockMode = "quick";
+  $("vu-title").textContent = initialized
+    ? "Unlock Local Vault"
+    : "Create Local Vault";
+  $("vu-unlock-form").hidden = !initialized;
+  $("vu-init-form").hidden = initialized;
+  $("vu-recovery-created").hidden = true;
+  updateVaultUnlockMode();
+
+  const dlg = $("vault-unlock-dialog");
+  if (!dlg.open) dlg.showModal();
+  if (!initialized) $("vu-init-pass").focus();
+  else if (vaultUiState.unlockMode === "quick") {
+    $("vu-unlock-form").requestSubmit();
+  } else $("vu-passphrase").focus();
+}
+
+function quickUnlockReady() {
+  const expiresAt = Number(state.credStatus?.quickUnlockExpiresAt || 0);
+  return Boolean(state.credStatus?.touchIdEnabled) &&
+    expiresAt * 1000 > Date.now();
+}
+
+function isoDateFromEpoch(seconds) {
+  return new Date(seconds * 1000).toISOString().slice(0, 10);
+}
+
+const VU_TOTP_HINT =
+  "After your passphrase, enter the 6-digit code from your authenticator app. Unlocks when the 6th digit is entered.";
+const VU_TOUCHID_HINT =
+  "After your passphrase, approve with Touch ID or Apple Watch, or type the 6-digit code from your authenticator app.";
+
+function vaultUnlockUsesTouchId() {
+  const mode = vaultUiState.unlockMode;
+  return mode === "quick" ||
+    (mode === "passphrase" &&
+      Boolean(
+        state.credStatus?.totpEnabled && state.credStatus?.touchIdEnabled,
+      ) &&
+      !$("vu-totp").value);
+}
+
+function updateVaultUnlockMode() {
+  const mode = vaultUiState.unlockMode;
+  const touchId = Boolean(
+    state.credStatus?.totpEnabled && state.credStatus?.touchIdEnabled,
+  );
+  $("vu-quick-wrap").hidden = mode !== "quick";
+  if (mode === "quick") {
+    $("vu-quick-hint").textContent =
+      `Approve with Touch ID or Apple Watch. Your master passphrase is needed again after ${
+        isoDateFromEpoch(state.credStatus.quickUnlockExpiresAt)
+      }.`;
+  }
+  $("vu-pass-wrap").hidden = mode !== "passphrase";
+  $("vu-totp-wrap").hidden = mode !== "passphrase" ||
+    !state.credStatus?.totpEnabled;
+  $("vu-recovery-wrap").hidden = mode !== "recovery";
+  $("vu-toggle-recovery").textContent = mode === "passphrase"
+    ? "Use offline recovery key"
+    : "Use master passphrase";
+  $("vu-totp-label").textContent = touchId
+    ? "Authenticator code (optional)"
+    : "Authenticator code";
+  $("vu-totp-hint").textContent = touchId ? VU_TOUCHID_HINT : VU_TOTP_HINT;
+  $("vu-submit").textContent = vaultUnlockUsesTouchId()
+    ? "Unlock with Touch ID"
+    : "Unlock Vault";
+}
+
+function ensureVaultUnlockedThen(fn) {
+  if (vaultUiState.unlocked && vaultUiState.token) {
+    fn();
+  } else {
+    openVaultUnlockDialog({ onAfterUnlock: fn });
+  }
+}
+
+function allPagesFlatForVaultSelect() {
+  const wsNameById = new Map(
+    (state.workspaces || []).map((ws) => [ws.id, ws.name || ""]),
+  );
+  const source = Array.isArray(state.allTabs) && state.allTabs.length
+    ? state.allTabs
+    : (state.tabs || []);
+  const out = [];
+  for (const tab of source) {
+    if (tab?.libraryId) {
+      out.push({
+        libraryId: tab.libraryId,
+        title: tab.title || tab.url || "Untitled",
+        url: tab.url || "",
+        workspaceName: wsNameById.get(tab.workspaceId) || "",
+      });
+    }
+  }
+  return out;
+}
+
+function populateVaultEntryPageSelect(selectedPageId = "") {
+  const select = $("ve-page");
+  const pages = allPagesFlatForVaultSelect();
+  const opts = [el("option", "", "Don't link to a specific page")];
+  opts[0].value = "";
+  for (const p of pages) {
+    const label = p.workspaceName
+      ? `${p.title.slice(0, 52)} (${p.workspaceName})`
+      : p.title.slice(0, 60);
+    const o = el("option", "", label);
+    o.value = p.libraryId;
+    opts.push(o);
+  }
+  select.replaceChildren(...opts);
+  select.value = selectedPageId || "";
+}
+
+function setVeAdvOpen(open) {
+  const isNote = $("ve-kind").value === "sensitive-note";
+  $("ve-adv-toggle").hidden = isNote;
+  $("ve-adv-box").hidden = isNote || !open;
+  $("ve-adv-toggle").textContent = (open ? "▾ " : "▸ ") +
+    "Label, URL & path scope (optional)";
+}
+
+function updateVePageDisplay(pageId, { pageContextLocked = false } = {}) {
+  const page = pageId
+    ? allPagesFlatForVaultSelect().find((p) => p.libraryId === pageId)
+    : null;
+  if (pageContextLocked && page) {
+    $("ve-context-sub").textContent = `For ${page.title.slice(0, 56)}`;
+    $("ve-context-sub").hidden = false;
+    $("ve-page-wrap").hidden = true;
+  } else {
+    $("ve-context-sub").hidden = true;
+    $("ve-page-wrap").hidden = false;
+  }
+}
+
+function defaultVeLabel(kind, rawUrl, pageId) {
+  const page = pageId
+    ? allPagesFlatForVaultSelect().find((p) => p.libraryId === pageId)
+    : null;
+  if (kind === "sensitive-note") {
+    return page ? `Secure note — ${page.title.slice(0, 120)}` : "Secure note";
+  }
+  if (page?.title) return page.title.slice(0, 160);
+  if (rawUrl) {
+    try {
+      return new URL(rawUrl).hostname;
+    } catch {
+      // fall through
+    }
+  }
+  return kind === "sso" ? "SSO login" : "Saved login";
+}
+
+function updateVeFormFields() {
+  const kind = $("ve-kind").value;
+  const isNote = kind === "sensitive-note";
+  const isSso = kind === "sso";
+  $("ve-kind-row").hidden = isNote;
+  for (const b of $("ve-kind-row").querySelectorAll("[data-ve-kind]")) {
+    b.setAttribute("aria-pressed", String(b.dataset.veKind === kind));
+  }
+  $("ve-user-wrap").hidden = isNote;
+  $("ve-pass-wrap").hidden = isNote || isSso;
+  $("ve-url-wrap").hidden = isNote;
+  $("ve-path-wrap").hidden = isNote;
+  $("ve-note-label-wrap").hidden = !isNote;
+  $("ve-note-wrap").hidden = !isNote;
+  setVeAdvOpen(!isNote && !$("ve-adv-box").hidden);
+  const fallback = defaultVeLabel(kind, $("ve-url").value, $("ve-page").value);
+  $("ve-label").placeholder = `Optional — defaults to "${fallback}"`;
+  $("ve-note-label").placeholder = `Optional — defaults to "${fallback}"`;
+}
+
+async function openVaultEntryDialog({
+  kind = "login",
+  entryId = null,
+  defaultPageId = "",
+  defaultUrl = "",
+} = {}) {
+  if (!vaultUiState.unlocked) {
+    openVaultUnlockDialog({
+      onAfterUnlock: () =>
+        openVaultEntryDialog({ kind, entryId, defaultPageId, defaultUrl }),
+    });
+    return;
+  }
+  delete $("ve-form").dataset.draftId;
+  $("ve-error").textContent = "";
+  $("ve-entropy").hidden = true;
+  vaultUiState.confirmDeleteArmed = false;
+  $("ve-delete-btn").textContent = "Delete";
+  setAppPwVisible($("ve-pass"), $("ve-toggle-pw"), false, "password");
+
+  if (entryId) {
+    try {
+      const res = await vaultApi(
+        `/api/vault/entries/${encodeURIComponent(entryId)}/reveal`,
+        {},
+      );
+      const full = res.entry;
+      const summary = vaultUiState.entries.find((e) => e.id === entryId);
+      const resolvedPageId = defaultPageId || summary?.linkedPageIds?.[0] || "";
+      $("ve-id").value = full.id;
+      $("ve-kind").value = full.kind || "login";
+      $("ve-label").value = full.label || "";
+      $("ve-note-label").value = full.label || "";
+      $("ve-user").value = full.username || "";
+      $("ve-pass").value = full.password || "";
+      $("ve-note").value = full.secureNote || "";
+      $("ve-url").value = full.loginUrl || full.approvedOrigins?.[0] || "";
+      $("ve-path").value = full.matchPathPrefix || "";
+      populateVaultEntryPageSelect(resolvedPageId);
+      updateVePageDisplay(resolvedPageId, {
+        pageContextLocked: Boolean(defaultPageId),
+      });
+      $("ve-title").textContent = `Edit ${full.label}`;
+      $("ve-submit").textContent = "Save changes";
+      $("ve-delete-btn").hidden = false;
+      setVeAdvOpen(false);
+      updateVeFormFields();
+    } catch (error) {
+      toast(error.message);
+      return;
+    }
+  } else {
+    $("ve-id").value = "";
+    $("ve-kind").value = kind;
+    $("ve-label").value = "";
+    $("ve-note-label").value = "";
+    $("ve-user").value = "";
+    $("ve-pass").value = "";
+    $("ve-note").value = "";
+    const httpsDefault = defaultUrl && defaultUrl.startsWith("https://")
+      ? defaultUrl
+      : "";
+    $("ve-url").value = httpsDefault;
+    $("ve-path").value = "";
+    populateVaultEntryPageSelect(defaultPageId);
+    updateVePageDisplay(defaultPageId, {
+      pageContextLocked: Boolean(defaultPageId),
+    });
+    $("ve-title").textContent = kind === "sensitive-note"
+      ? "New secure note"
+      : "New login";
+    $("ve-submit").textContent = "Save";
+    $("ve-delete-btn").hidden = true;
+    setVeAdvOpen(kind !== "sensitive-note" && !httpsDefault);
+    updateVeFormFields();
+  }
+
+  const dlg = $("vault-entry-dialog");
+  if (!dlg.open) dlg.showModal();
+  if ($("ve-kind").value === "sensitive-note") $("ve-note").focus();
+  else $("ve-user").focus();
+}
+
+async function copyVaultEntrySecret(entryId, field) {
+  try {
+    const res = await vaultApi(
+      `/api/vault/entries/${encodeURIComponent(entryId)}/reveal`,
+      {},
+    );
+    const val = field === "password"
+      ? res.entry?.password
+      : field === "note"
+      ? res.entry?.secureNote
+      : res.entry?.username;
+    if (!val) {
+      toast(`No ${field} stored on this entry`);
+      return;
+    }
+    await navigator.clipboard.writeText(val);
+    toast(
+      field === "username"
+        ? "Copied username"
+        : `Copied ${field} (clear clipboard when done)`,
+    );
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+async function toggleRevealVaultEntry(entryId) {
+  if (vaultUiState.revealed.has(entryId)) {
+    vaultUiState.revealed.delete(entryId);
+    renderVaultManagerDialog();
+    renderPageCredentialPanels();
+    return;
+  }
+  try {
+    const res = await vaultApi(
+      `/api/vault/entries/${encodeURIComponent(entryId)}/reveal`,
+      {},
+    );
+    vaultUiState.revealed.set(entryId, {
+      password: res.entry?.password || "",
+      secureNote: res.entry?.secureNote || "",
+    });
+    renderVaultManagerDialog();
+    renderPageCredentialPanels();
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+function buildAppVaultCard(
+  entry,
+  { pageTab = null, allowUnlink = false } = {},
+) {
+  const isNote = entry.kind === "sensitive-note";
+  const isPreferred = pageTab &&
+    Array.isArray(entry.preferredPageIds) &&
+    entry.preferredPageIds.includes(pageTab.libraryId);
+  const card = el("div", "external-link-card");
+  const row = el("div", "login-card-row");
+  const av = el(
+    "div",
+    isNote
+      ? "login-avatar note"
+      : (isPreferred ? "login-avatar" : "login-avatar muted"),
+  );
+  if (isNote) {
+    av.append(iconSvg("lock"));
+  } else {
+    av.textContent = (entry.label || "?").trim().charAt(0).toUpperCase() || "?";
+  }
+  const meta = el("div", "login-card-meta");
+  const title = el("span", "login-card-title");
+  const openUrl = !isNote ? (entry.loginUrl || pageTab?.url || "") : "";
+  if (openUrl) {
+    const titleBtn = el("button", "login-card-title-btn");
+    titleBtn.type = "button";
+    titleBtn.dataset.tip = "Open login";
+    titleBtn.append(el("span", "login-card-title-text", entry.label));
+    titleBtn.addEventListener("click", async () => {
+      if (pageTab) {
+        await openLoginDestination(entry.loginUrl || pageTab.url);
+      } else if (entry.loginUrl) {
+        if (await focusOpenTab(entry.loginUrl, { matchOrigin: true })) {
+          toast("Switched to the open login page (no credentials released)");
+        } else {
+          globalThis.open(entry.loginUrl, "_blank", "noopener,noreferrer");
+        }
+      }
+    });
+    title.append(titleBtn);
+  } else {
+    title.append(el("span", "login-card-title-text", entry.label));
+  }
+  if (isPreferred) {
+    title.append(el("span", "notes-meta-pill is-accent", "Preferred"));
+  } else if (entry.kind === "sso") {
+    title.append(el("span", "notes-meta-pill", "SSO"));
+  }
+  const host = shortHostDisplay(
+    entry.loginUrl || entry.approvedOrigins?.[0] || "",
+  );
+  const subParts = isNote
+    ? [
+      "Secure note",
+      entry.linkedPageIds?.length
+        ? `${entry.linkedPageIds.length} linked page${
+          entry.linkedPageIds.length === 1 ? "" : "s"
+        }`
+        : "Not linked to a page",
+    ]
+    : [
+      entry.username || "",
+      host,
+      entry.matchPathPrefix || "",
+    ].filter(Boolean);
+  meta.append(title, el("span", "login-card-sub", subParts.join(" · ")));
+
+  const actions = el("div", "login-card-actions");
+  const iconAct = (svg, label, onClick, { danger = false } = {}) => {
+    const btn = el(
+      "button",
+      danger ? "app-pw-icon is-danger" : "app-pw-icon",
+    );
+    btn.type = "button";
+    btn.dataset.tip = label;
+    btn.setAttribute("aria-label", label);
+    btn.append(svg);
+    btn.addEventListener("click", onClick);
+    return btn;
+  };
+  const revealed = vaultUiState.revealed.get(entry.id);
+  if (isNote) {
+    actions.append(
+      iconAct(
+        eyeIcon(Boolean(revealed)),
+        revealed ? "Hide secure note" : "Show secure note",
+        () => toggleRevealVaultEntry(entry.id),
+      ),
+      iconAct(
+        iconSvg("copy"),
+        "Copy secure note",
+        () => copyVaultEntrySecret(entry.id, "note"),
+      ),
+    );
+  } else {
+    if (entry.username) {
+      actions.append(
+        iconAct(
+          iconSvg("copy"),
+          "Copy username",
+          () => copyVaultEntrySecret(entry.id, "username"),
+        ),
+      );
+    }
+    if (entry.kind === "login") {
+      actions.append(
+        iconAct(
+          iconSvg("key"),
+          "Copy password",
+          () => copyVaultEntrySecret(entry.id, "password"),
+        ),
+      );
+    }
+  }
+  actions.append(
+    iconAct(
+      iconSvg("edit"),
+      isNote ? "Edit secure note" : "Edit login",
+      () =>
+        openVaultEntryDialog({
+          kind: entry.kind,
+          entryId: entry.id,
+          defaultPageId: pageTab?.libraryId || "",
+        }),
+    ),
+  );
+  if (allowUnlink && pageTab) {
+    actions.append(
+      iconAct(
+        iconSvg("clear"),
+        "Unlink from page",
+        async () => {
+          try {
+            const res = await vaultApi("/api/vault/bindings/unbind", {
+              pageId: pageTab.libraryId,
+              entryId: entry.id,
+            });
+            if (res?.status) state.credStatus = res.status;
+            await refreshVaultEntriesInApp();
+            render();
+            renderPageCredentialPanels();
+            renderVaultManagerDialog();
+            toast("Unlinked from this page");
+          } catch (error) {
+            toast(error.message);
+          }
+        },
+        { danger: true },
+      ),
+    );
+  }
+  row.append(av, meta, actions);
+  card.append(row);
+
+  if (revealed && isNote) {
+    card.append(
+      el("pre", "vault-revealed-pre", revealed.secureNote || "(empty)"),
+    );
+  }
+  return card;
+}
+
+function renderVaultManagerDialog() {
+  const locked = !vaultUiState.unlocked;
+  $("vm-locked-view").hidden = !locked;
+  $("vm-unlocked-view").hidden = locked;
+  $("vm-lock-btn").hidden = locked;
+  const initialized = Boolean(state.credStatus?.vaultInitialized);
+  $("vm-locked-title").textContent = initialized
+    ? "Local Vault is locked"
+    : "Local Vault is not set up yet";
+  $("vm-unlock-btn").textContent = initialized
+    ? "Unlock Vault"
+    : "Create Local Vault";
+  if (locked) return;
+
+  $("vm-filter-all").setAttribute(
+    "aria-pressed",
+    String(vaultUiState.filter === "all"),
+  );
+  $("vm-filter-logins").setAttribute(
+    "aria-pressed",
+    String(vaultUiState.filter === "login"),
+  );
+  $("vm-filter-notes").setAttribute(
+    "aria-pressed",
+    String(vaultUiState.filter === "sensitive-note"),
+  );
+
+  const q = ($("vm-search").value || "").trim().toLowerCase();
+  const filtered = vaultUiState.entries.filter((e) => {
+    if (vaultUiState.filter === "login" && e.kind === "sensitive-note") {
+      return false;
+    }
+    if (
+      vaultUiState.filter === "sensitive-note" && e.kind !== "sensitive-note"
+    ) {
+      return false;
+    }
+    if (!q) return true;
+    return `${e.label} ${e.username || ""} ${e.loginUrl || ""} ${
+      e.matchPathPrefix || ""
+    }`.toLowerCase().includes(q);
+  });
+
+  const list = $("vm-entries-list");
+  if (!filtered.length) {
+    const empty = el("div", "logins-empty-card");
+    empty.append(
+      el(
+        "h3",
+        "",
+        q ? "No vault items match your search" : "Your Local Vault is empty",
+      ),
+      el(
+        "p",
+        "",
+        q
+          ? "Try a different search term or clear the filter."
+          : "Add a login or encrypted secure note below. Items can be linked to any TabLibrary page.",
+      ),
+    );
+    list.replaceChildren(empty);
+    return;
+  }
+  list.replaceChildren(...filtered.map((entry) => buildAppVaultCard(entry)));
+}
+
+async function openVaultManagerDialog() {
+  await loadCredentialStatus().catch(() => {});
+  if (vaultUiState.unlocked) {
+    await refreshVaultEntriesInApp().catch(() => {});
+  }
+  renderVaultManagerDialog();
+  const dlg = $("vault-manager-dialog");
+  if (!dlg.open) dlg.showModal();
+}
+
+function renderVaultSettingsDialog() {
+  const status = state.credStatus || {
+    provider: "built-in",
+    externalManager: "keepassxc",
+    externalManagerName: "KeePassXC",
+    vaultInitialized: false,
+    totpEnabled: false,
+    nativeHostInstalled: false,
+  };
+  const isBuiltIn = status.provider !== "external";
+  $("cred-provider-builtin").setAttribute("aria-pressed", String(isBuiltIn));
+  $("cred-provider-external").setAttribute("aria-pressed", String(!isBuiltIn));
+  $("cred-manager-row").hidden = isBuiltIn;
+  $("cred-manager-select").value = status.externalManager || "keepassxc";
+  $("vault-settings-builtin-box").hidden = !isBuiltIn;
+  const setupReady = Boolean(
+    status.vaultInitialized && status.nativeHostInstalled,
+  );
+  $("vault-cli-setup-box").hidden = setupReady;
+  const initPill = $("vault-status-init");
+  initPill.textContent = status.vaultInitialized
+    ? "Initialized"
+    : "Not initialized yet";
+  initPill.classList.toggle("is-ok", Boolean(status.vaultInitialized));
+  const totpPill = $("vault-status-totp");
+  totpPill.textContent = status.totpEnabled ? "Enabled" : "Off";
+  totpPill.classList.toggle("is-ok", Boolean(status.totpEnabled));
+  $("vault-totp-setup-btn").hidden = !status.vaultInitialized ||
+    Boolean(status.totpEnabled) || !$("vault-totp-setup-box").hidden;
+  $("vault-totp-disable-btn").hidden = !status.totpEnabled;
+  $("vault-touchid-row").hidden = !status.vaultInitialized ||
+    !(status.touchIdAvailable || status.touchIdEnabled);
+  $("vault-touchid-note").textContent = !status.touchIdEnabled
+    ? "Master passphrase needed at least every 30 days."
+    : status.quickUnlockExpiresAt
+    ? `Master passphrase needed again after ${
+      isoDateFromEpoch(status.quickUnlockExpiresAt)
+    }.`
+    : "Unlock once with your master passphrase to resume.";
+  const touchIdPill = $("vault-status-touchid");
+  touchIdPill.textContent = status.touchIdEnabled ? "On" : "Off";
+  touchIdPill.classList.toggle("is-ok", Boolean(status.touchIdEnabled));
+  $("vault-touchid-btn").textContent = status.touchIdEnabled
+    ? "Turn off"
+    : "Turn on";
+  const hostPill = $("vault-status-host");
+  hostPill.textContent = status.nativeHostInstalled
+    ? "Installed"
+    : "Not installed yet";
+  hostPill.classList.toggle("is-ok", Boolean(status.nativeHostInstalled));
+}
+
+function shortHostDisplay(rawUrl) {
+  if (!rawUrl) return "";
+  try {
+    return new URL(rawUrl).hostname;
+  } catch {
+    return rawUrl;
+  }
+}
+
+function openVaultSettingsDialog() {
+  renderVaultSettingsDialog();
+  loadCredentialStatus().then(() => renderVaultSettingsDialog()).catch(
+    () => {},
+  );
+  const dlg = $("vault-settings-dialog");
+  if (!dlg.open) dlg.showModal();
+}
+
 function renderPageCredentialPanels() {
   const tab = activeNoteTab();
   if (!tab) return;
@@ -5368,12 +6631,21 @@ function renderPageCredentialPanels() {
     totpEnabled: false,
     nativeHostInstalled: false,
     pageCounts: {},
+    pageEntries: {},
   };
+  renderVaultSettingsDialog();
   const isBuiltIn = status.provider !== "external";
   const pageCount = status.pageCounts?.[tab.libraryId] || {
     loginCount: 0,
     hasSensitiveNote: false,
   };
+  const linkedEntries = Array.isArray(status.pageEntries?.[tab.libraryId])
+    ? status.pageEntries[tab.libraryId]
+    : [];
+  const linkedLogins = linkedEntries.filter(
+    (e) => e.kind === "login" || e.kind === "sso",
+  );
+  const linkedNotes = linkedEntries.filter((e) => e.kind === "sensitive-note");
   const pill = $("page-tab-logins-count");
   if (pageCount.loginCount > 0) {
     pill.hidden = false;
@@ -5382,28 +6654,22 @@ function renderPageCredentialPanels() {
     pill.hidden = true;
   }
 
-  // Provider controls
-  $("cred-provider-builtin").setAttribute("aria-pressed", String(isBuiltIn));
-  $("cred-provider-external").setAttribute("aria-pressed", String(!isBuiltIn));
-  $("cred-manager-row").hidden = isBuiltIn;
-  $("cred-manager-select").value = status.externalManager || "keepassxc";
   $("logins-builtin-view").hidden = !isBuiltIn;
   $("logins-external-view").hidden = isBuiltIn;
+  $("vault-setup-banner").hidden = true;
 
-  // Profile-safe warning (login actions never silently fall back!)
   const { intended, available } = loginProfileTargetState(tab);
+  const profileDisplay = openTargetLabelText(intended);
   const warnBox = $("logins-profile-warn");
   if (!available) {
     warnBox.hidden = false;
     $("logins-profile-warn-title").textContent =
-      `Intended profile unavailable: ${
-        openTargetLabelText(intended)
-      }.`;
+      `Intended profile unavailable: ${profileDisplay}.`;
     const select = $("logins-override-select");
     const opts = [el("option", "", "Choose an available profile…")];
     opts[0].value = "";
     const sysOpt = el("option", "", "System default browser");
-    sysOpt.value = encodeOpenTarget(null);
+    sysOpt.value = SYSTEM_TARGET_VALUE;
     opts.push(sysOpt);
     for (const browser of state.browsers) {
       if (browser.profiles?.length) {
@@ -5427,58 +6693,99 @@ function renderPageCredentialPanels() {
     notesState.profileOverride = null;
   }
 
-  // Built-in vault status summary (non-secret metadata only)
-  $("vault-status-init").textContent = status.vaultInitialized
-    ? (status.totpEnabled ? "Initialized · TOTP enabled" : "Initialized (locked)")
-    : "Not initialized yet";
-  $("vault-status-host").textContent = status.nativeHostInstalled
-    ? "Installed"
-    : "Not installed yet";
-  $("vault-page-counts").textContent = `${pageCount.loginCount} ${
-    pageCount.loginCount === 1 ? "login" : "logins"
-  }${pageCount.hasSensitiveNote ? " · Sensitive note linked" : ""}`;
-
-  // Option 3 Sensitive section card inside Notes panel
-  const sensPill = $("notes-sensitive-pill");
-  const sensDesc = $("notes-sensitive-desc");
-  const sensAction = $("notes-sensitive-action");
-  const sensLinksWrap = $("notes-sensitive-links");
+  // Built-in Local Vault Logins tab — Add login template + linked logins
   if (isBuiltIn) {
-    sensPill.textContent = pageCount.hasSensitiveNote
-      ? "Local Vault · Linked"
-      : "Local Vault";
-    sensDesc.textContent =
-      "Sensitive notes stay encrypted outside notesMarkdown, JSON exports, history, and MCP. Unlock and reveal happen in the native vault boundary, never in this dashboard.";
-    sensAction.textContent = "Vault setup";
-    sensLinksWrap.hidden = true;
-  } else {
-    const mgrName = status.externalManagerName || "Password Manager";
-    const sensitiveLinks = notesState.externalLinks.filter(
-      (l) => l.kind === "sensitive-note",
-    );
-    sensPill.textContent = sensitiveLinks.length
-      ? `${mgrName} · ${sensitiveLinks.length} linked`
-      : `${mgrName} Secure Note`;
-    sensDesc.textContent =
-      `Store recovery codes, API keys, or private details as a Secure Note in ${mgrName} — never inside notesMarkdown.`;
-    sensAction.textContent = sensitiveLinks.length ? "Manage links" : "Link secure note";
-    if (sensitiveLinks.length) {
-      sensLinksWrap.hidden = false;
-      sensLinksWrap.replaceChildren(
-        ...sensitiveLinks.map((link) => {
-          const row = el("div", "cred-kv-row");
-          row.append(el("span", "cred-kv-val", link.label));
-          const unlink = el("button", "button small", "Unlink");
-          unlink.type = "button";
-          unlink.addEventListener("click", () => deleteExternalLinkById(link.id));
-          row.append(unlink);
-          return row;
-        }),
-      );
+    const list = $("builtin-links-list");
+    const nodes = [];
+    const addCard = el("button", "login-add-card");
+    addCard.id = "logins-add-btn";
+    addCard.type = "button";
+    addCard.append(iconSvg("plus"), el("span", "", "Add login"));
+    addCard.addEventListener("click", () =>
+      openVaultEntryDialog({
+        kind: "login",
+        defaultPageId: tab.libraryId,
+        defaultUrl: tab.url || "",
+      }));
+    nodes.push(addCard);
+
+    const unlockedLogins = vaultUiState.unlocked
+      ? vaultUiState.entries.filter((e) =>
+        e.kind !== "sensitive-note" &&
+        Array.isArray(e.linkedPageIds) &&
+        e.linkedPageIds.includes(tab.libraryId)
+      )
+      : [];
+
+    if (vaultUiState.unlocked) {
+      if (!unlockedLogins.length) {
+        nodes.push(
+          el("p", "logins-empty-inline", "No logins saved for this page yet."),
+        );
+      } else {
+        for (const entry of unlockedLogins) {
+          nodes.push(
+            buildAppVaultCard(entry, { pageTab: tab, allowUnlink: false }),
+          );
+        }
+      }
+    } else if (!linkedLogins.length) {
+      const msg = pageCount.loginCount > 0
+        ? `${pageCount.loginCount} ${
+          pageCount.loginCount === 1 ? "login" : "logins"
+        } saved. Unlock to view or manage.`
+        : "No logins saved for this page yet.";
+      nodes.push(el("p", "logins-empty-inline", msg));
     } else {
-      sensLinksWrap.hidden = true;
+      for (const item of linkedLogins) {
+        const card = el("div", "external-link-card");
+        const row = el("div", "login-card-row");
+        const avatar = el(
+          "div",
+          item.preferred ? "login-avatar" : "login-avatar muted",
+          (item.label || "?").trim().charAt(0).toUpperCase() || "?",
+        );
+        const meta = el("div", "login-card-meta");
+        const title = el("span", "login-card-title");
+        const titleBtn = el("button", "login-card-title-btn");
+        titleBtn.type = "button";
+        titleBtn.dataset.tip = "Open login";
+        titleBtn.append(el("span", "login-card-title-text", item.label));
+        titleBtn.addEventListener("click", () => {
+          openLoginDestination(item.loginUrl || tab.url);
+        });
+        title.append(titleBtn);
+        if (item.preferred) {
+          title.append(el("span", "notes-meta-pill is-accent", "Preferred"));
+        } else if (item.kind === "sso") {
+          title.append(el("span", "notes-meta-pill", "SSO"));
+        }
+        const host = shortHostDisplay(
+          item.loginUrl || item.approvedOrigins?.[0] || "",
+        );
+        const subParts = [
+          host,
+          item.matchPathPrefix || "",
+          item.kind === "sso" ? "SSO" : "Login",
+        ].filter(Boolean);
+        meta.append(title, el("span", "login-card-sub", subParts.join(" · ")));
+        const actions = el("div", "login-card-actions");
+        const unlockBtn = el("button", "app-pw-icon");
+        unlockBtn.type = "button";
+        unlockBtn.dataset.tip = "Vault unlock";
+        unlockBtn.setAttribute("aria-label", "Vault unlock");
+        unlockBtn.append(iconSvg("lock"));
+        unlockBtn.addEventListener("click", () => openVaultUnlockDialog());
+        actions.append(unlockBtn);
+        row.append(avatar, meta, actions);
+        card.append(row);
+        nodes.push(card);
+      }
     }
+    list.replaceChildren(...nodes);
   }
+
+  renderSecureNote({ tab, status, linkedNotes, pageCount });
 
   // External manager links list inside Logins panel
   if (!isBuiltIn) {
@@ -5490,51 +6797,74 @@ function renderPageCredentialPanels() {
       const empty = el(
         "p",
         "field-note",
-        `No ${status.externalManagerName || "manager"} logins linked to this page yet. Add an association below to open the approved login page in the right profile.`,
+        `No ${
+          status.externalManagerName || "manager"
+        } logins linked to this page yet. Add an association below to open the approved login page in the right profile.`,
       );
       list.replaceChildren(empty);
     } else {
       list.replaceChildren(
         ...loginLinks.map((link) => {
           const card = el("div", "external-link-card");
-          const top = el("div", "external-link-top");
-          const title = el("span", "external-link-title", link.label);
-          if (link.preferred) {
-            title.append(el("span", "notes-meta-pill", "Preferred"));
-          }
-          const badge = el(
-            "span",
-            "notes-meta-pill",
-            link.kind === "sso"
-              ? "SSO"
-              : (status.externalManagerName || "Manager"),
+          const row = el("div", "login-card-row");
+          const avatar = el(
+            "div",
+            link.preferred ? "login-avatar" : "login-avatar muted",
+            (link.label || "?").trim().charAt(0).toUpperCase() || "?",
           );
-          top.append(title, badge);
-          card.append(top);
+          const meta = el("div", "login-card-meta");
+          const title = el("span", "login-card-title");
           if (link.loginUrl) {
-            card.append(el("div", "external-link-meta", link.loginUrl));
-          }
-          const row = el("div", "logins-actions-row");
-          if (link.loginUrl) {
-            const openBtn = el("button", "button primary small", "Open login page →");
-            openBtn.type = "button";
-            openBtn.addEventListener("click", () =>
-              openLoginDestination(link.loginUrl)
+            const titleBtn = el("button", "login-card-title-btn");
+            titleBtn.type = "button";
+            titleBtn.dataset.tip = "Open login";
+            titleBtn.append(el("span", "login-card-title-text", link.label));
+            titleBtn.addEventListener(
+              "click",
+              () => openLoginDestination(link.loginUrl),
             );
-            row.append(openBtn);
+            title.append(titleBtn);
+          } else {
+            title.append(el("span", "login-card-title-text", link.label));
           }
+          if (link.preferred) {
+            title.append(el("span", "notes-meta-pill is-accent", "Preferred"));
+          } else if (link.kind === "sso") {
+            title.append(el("span", "notes-meta-pill", "SSO"));
+          }
+          const host = shortHostDisplay(link.loginUrl || "");
+          const subParts = [
+            host,
+            status.externalManagerName || "Manager",
+          ].filter(Boolean);
+          meta.append(
+            title,
+            el("span", "login-card-sub", subParts.join(" · ")),
+          );
+          const actions = el("div", "login-card-actions");
           if (link.managerItemUri) {
-            const copyRef = el("button", "button small", "Copy manager link");
+            const copyRef = el("button", "app-pw-icon");
             copyRef.type = "button";
-            copyRef.addEventListener("click", () =>
-              copy(link.managerItemUri, "Manager item link copied")
+            copyRef.dataset.tip = "Copy manager link";
+            copyRef.setAttribute("aria-label", "Copy manager link");
+            copyRef.append(iconSvg("copy"));
+            copyRef.addEventListener(
+              "click",
+              () => copy(link.managerItemUri, "Manager item link copied"),
             );
-            row.append(copyRef);
+            actions.append(copyRef);
           }
-          const unlinkBtn = el("button", "button small", "Unlink");
+          const unlinkBtn = el("button", "app-pw-icon is-danger");
           unlinkBtn.type = "button";
-          unlinkBtn.addEventListener("click", () => deleteExternalLinkById(link.id));
-          row.append(unlinkBtn);
+          unlinkBtn.dataset.tip = "Unlink login";
+          unlinkBtn.setAttribute("aria-label", "Unlink login");
+          unlinkBtn.append(iconSvg("trash"));
+          unlinkBtn.addEventListener(
+            "click",
+            () => deleteExternalLinkById(link.id),
+          );
+          actions.append(unlinkBtn);
+          row.append(avatar, meta, actions);
           card.append(row);
           return card;
         }),
@@ -5557,6 +6887,7 @@ async function updateCredentialConfig(patch) {
       notesState.externalLinks = await loadPageExternalLinks(notesState.pageId);
     }
     render();
+    renderVaultSettingsDialog();
     renderPageCredentialPanels();
     toast(
       status.provider === "built-in"
@@ -5591,6 +6922,464 @@ async function deleteExternalLinkById(linkId) {
   }
 }
 
+// Secure notes tab: one encrypted Markdown note per page (Local Vault entry of kind "sensitive-note").
+const MAX_SECURE_NOTE_BYTES = 64 * 1024;
+const secureState = {
+  pageId: null,
+  generation: 0,
+  entryId: null,
+  draftId: null,
+  revealed: false,
+  lastSavedText: "",
+  saving: false,
+  timer: null,
+  mode: "read",
+};
+
+function pageSecureEntry(pageId) {
+  if (!vaultUiState.unlocked || !pageId) return null;
+  return vaultUiState.entries.find((e) =>
+    e.kind === "sensitive-note" &&
+    Array.isArray(e.linkedPageIds) &&
+    e.linkedPageIds.includes(pageId)
+  ) || null;
+}
+
+function clearSecureNote() {
+  secureState.generation += 1;
+  clearTimeout(secureState.timer);
+  secureState.timer = null;
+  secureState.pageId = null;
+  secureState.entryId = null;
+  secureState.draftId = null;
+  secureState.saving = false;
+  secureState.revealed = false;
+  secureState.lastSavedText = "";
+  $("secure-editor").value = "";
+  $("secure-preview").replaceChildren();
+  $("secure-error").textContent = "";
+}
+
+function setSecureStateText(text, dirty = false) {
+  const stateEl = $("secure-state");
+  stateEl.textContent = text;
+  stateEl.classList.toggle("is-dirty", dirty);
+}
+
+function updateSecureBytes() {
+  const bytes = noteByteLength($("secure-editor").value);
+  const bytesEl = $("secure-bytes");
+  bytesEl.textContent = `${formatByteSize(bytes)} / ${
+    MAX_SECURE_NOTE_BYTES / 1024
+  } KiB`;
+  bytesEl.classList.toggle("is-over", bytes > MAX_SECURE_NOTE_BYTES);
+}
+
+function renderSecurePreview() {
+  const preview = $("secure-preview");
+  const text = $("secure-editor").value;
+  if (!text.trim()) {
+    preview.innerHTML =
+      '<p class="notes-empty-hint">No secure note yet. Click <strong>Edit</strong> or double-click here to start writing.</p>';
+    return;
+  }
+  preview.innerHTML = renderSafeMarkdown(text).html;
+  for (const cb of preview.querySelectorAll("input[data-task-line]")) {
+    cb.addEventListener("change", () => {
+      const editor = $("secure-editor");
+      const next = toggleTaskLine(
+        editor.value,
+        Number(cb.dataset.taskLine),
+        cb.checked,
+      );
+      if (next !== editor.value) {
+        editor.value = next;
+        secureEdited();
+        renderSecurePreview();
+      }
+    });
+  }
+  for (const btn of preview.querySelectorAll(".note-code-copy")) {
+    btn.addEventListener(
+      "click",
+      () => copy(btn.dataset.copyCode || "", "Copied code snippet"),
+    );
+  }
+}
+
+function setSecureMode(mode, { focus = false } = {}) {
+  secureState.mode = mode;
+  $("secure-mode-read").setAttribute("aria-pressed", String(mode === "read"));
+  $("secure-mode-edit").setAttribute("aria-pressed", String(mode === "edit"));
+  $("secure-mode-split").setAttribute("aria-pressed", String(mode === "split"));
+  $("secure-workspace").classList.toggle("is-split", mode === "split");
+  $("secure-editor").hidden = mode === "read";
+  $("secure-preview").hidden = mode === "edit";
+  $("secure-md-toolbar").hidden = mode === "read";
+  if (mode === "split" && !notesState.wide) setNotesWide(true);
+  if (mode !== "edit") renderSecurePreview();
+  if (focus && mode !== "read") $("secure-editor").focus();
+}
+
+function secureEdited() {
+  scheduleSecureSave();
+  updateSecureBytes();
+  if (secureState.mode === "split") renderSecurePreview();
+}
+
+function eyeIcon(off = false) {
+  const svg = $("secure-toggle").querySelector(off ? ".eye-off" : ".eye-open")
+    .cloneNode(true);
+  svg.removeAttribute("hidden");
+  svg.setAttribute("aria-hidden", "true");
+  return svg;
+}
+
+function showSecureCover(text, buttonLabel, action) {
+  $("secure-cover").hidden = false;
+  $("secure-cover-text").textContent = text;
+  $("secure-cover-btn").textContent = buttonLabel;
+  if (action === "reveal") $("secure-cover-btn").prepend(eyeIcon());
+  $("secure-cover-btn").dataset.action = action;
+  $("secure-workspace").hidden = true;
+  $("secure-seg").hidden = true;
+  $("secure-md-toolbar").hidden = true;
+  $("secure-bytes").hidden = true;
+  $("secure-copy").hidden = true;
+}
+
+function renderSecureNote({ tab, status, linkedNotes, pageCount }) {
+  const isBuiltIn = status.provider !== "external";
+  const unlocked = isBuiltIn && vaultUiState.unlocked;
+  const toggle = $("secure-toggle");
+  const links = $("secure-links");
+  links.hidden = true;
+  links.replaceChildren();
+  $("page-tab-secure").querySelector(".lock-closed").hidden = unlocked;
+  $("page-tab-secure").querySelector(".lock-open").hidden = !unlocked;
+
+  if (!isBuiltIn) {
+    const mgrName = status.externalManagerName || "Password Manager";
+    const secureLinks = notesState.externalLinks.filter((l) =>
+      l.kind === "sensitive-note"
+    );
+    $("page-tab-secure-dot").hidden = !secureLinks.length;
+    toggle.hidden = true;
+    setSecureStateText(`Stored in ${mgrName}`);
+    showSecureCover(
+      secureLinks.length
+        ? `Secure note kept in ${mgrName}.`
+        : `Link a secure note from ${mgrName} to this page.`,
+      secureLinks.length ? "Change link" : "+ Link item",
+      "external-link",
+    );
+    if (secureLinks.length) {
+      links.hidden = false;
+      links.replaceChildren(
+        ...secureLinks.map((link) => {
+          const row = el("div", "cred-kv-row");
+          row.append(el("span", "cred-kv-val", link.label));
+          const unlink = el("button", "button small", "Unlink");
+          unlink.type = "button";
+          unlink.addEventListener(
+            "click",
+            () => deleteExternalLinkById(link.id),
+          );
+          row.append(unlink);
+          return row;
+        }),
+      );
+    }
+    return;
+  }
+
+  if (secureState.pageId !== tab.libraryId) {
+    clearSecureNote();
+    secureState.pageId = tab.libraryId;
+  }
+
+  if (!unlocked) {
+    if (secureState.entryId || secureState.revealed) {
+      clearSecureNote();
+      secureState.pageId = tab.libraryId;
+    }
+    const saved = linkedNotes.length > 0 || Boolean(pageCount.hasSensitiveNote);
+    $("page-tab-secure-dot").hidden = !saved;
+    toggle.hidden = true;
+    setSecureStateText("Encrypted");
+    showSecureCover(
+      saved
+        ? "This page has an encrypted note. Unlock your vault to read or edit it."
+        : "Add a secure note for recovery codes, keys, or other secrets. It will be encrypted in your Local Vault.",
+      saved ? "Unlock" : "Add secure note",
+      "unlock",
+    );
+    return;
+  }
+
+  if (!secureState.saving && !secureState.entryId && !secureState.revealed) {
+    secureState.entryId = pageSecureEntry(tab.libraryId)?.id || null;
+  }
+  const hasEntry = Boolean(secureState.entryId);
+  $("page-tab-secure-dot").hidden = !hasEntry;
+  toggle.hidden = !hasEntry;
+  setEyeToggleState(toggle, secureState.revealed, "secure note");
+  if (hasEntry && !secureState.revealed) {
+    setSecureStateText("Encrypted · Hidden");
+    showSecureCover(
+      "Your secure note is hidden.",
+      "Show secure note",
+      "reveal",
+    );
+    return;
+  }
+  $("secure-cover").hidden = true;
+  $("secure-workspace").hidden = false;
+  $("secure-seg").hidden = false;
+  $("secure-bytes").hidden = false;
+  $("secure-copy").hidden = !hasEntry;
+  if (!secureState.saving && !secureState.timer) {
+    setSecureStateText(
+      hasEntry ? "Encrypted · Saved" : "Encrypted as you type",
+    );
+  }
+  updateSecureBytes();
+  const mode = $("secure-editor").value.trim() ? secureState.mode : "edit";
+  setSecureMode(mode);
+}
+
+async function revealSecureNote() {
+  const entryId = secureState.entryId;
+  if (!entryId) return;
+  const generation = secureState.generation;
+  $("secure-error").textContent = "";
+  try {
+    const res = await vaultApi(
+      `/api/vault/entries/${encodeURIComponent(entryId)}/reveal`,
+      {},
+    );
+    if (
+      secureState.generation !== generation || secureState.entryId !== entryId
+    ) return;
+    const text = res.entry?.secureNote || "";
+    $("secure-editor").value = text;
+    secureState.lastSavedText = text;
+    secureState.revealed = true;
+    secureState.mode = text.trim() ? "read" : "edit";
+    renderPageCredentialPanels();
+  } catch (error) {
+    if (secureState.generation === generation) {
+      $("secure-error").textContent = error.message;
+    }
+  }
+}
+
+async function hideSecureNote() {
+  const generation = secureState.generation;
+  if (!await flushSecureSave() || generation !== secureState.generation) return;
+  const pageId = secureState.pageId;
+  const entryId = secureState.entryId;
+  clearSecureNote();
+  secureState.pageId = pageId;
+  secureState.entryId = entryId;
+  renderPageCredentialPanels();
+}
+
+function activateSecureNote() {
+  if (state.credStatus?.provider === "external") {
+    setDetailsPanel("logins");
+    $("external-link-details").open = true;
+    $("ext-link-kind").value = "sensitive-note";
+    $("ext-link-url-wrap").hidden = true;
+    $("ext-link-label").focus();
+    return;
+  }
+  setDetailsPanel("secure");
+  const focusEditor = () => {
+    if (!$("secure-workspace").hidden && !$("secure-editor").hidden) {
+      $("secure-editor").focus();
+    }
+  };
+  if (!vaultUiState.unlocked) {
+    openVaultUnlockDialog({
+      onAfterUnlock: async () => {
+        renderPageCredentialPanels();
+        if (secureState.entryId) await revealSecureNote();
+        focusEditor();
+      },
+    });
+  } else if (secureState.entryId && !secureState.revealed) {
+    revealSecureNote().then(focusEditor);
+  } else {
+    focusEditor();
+  }
+}
+
+function scheduleSecureSave() {
+  clearTimeout(secureState.timer);
+  const text = $("secure-editor").value;
+  if (noteByteLength(text) > MAX_SECURE_NOTE_BYTES) {
+    secureState.timer = null;
+    setSecureStateText(
+      `Too large (max ${MAX_SECURE_NOTE_BYTES / 1024} KiB)`,
+      true,
+    );
+    return;
+  }
+  setSecureStateText("Unsaved changes…", true);
+  secureState.timer = setTimeout(() => {
+    secureState.timer = null;
+    flushSecureSave();
+  }, 1200);
+}
+
+const queueSecureSave = serializeNoteSave(persistSecureNote);
+
+async function flushSecureSave() {
+  clearTimeout(secureState.timer);
+  secureState.timer = null;
+  const generation = secureState.generation;
+  do {
+    if (!await queueSecureSave(generation)) return false;
+  } while (
+    generation === secureState.generation &&
+    secureState.pageId && vaultUiState.unlocked &&
+    $("secure-editor").value !== secureState.lastSavedText
+  );
+  return true;
+}
+
+async function persistSecureNote(generation) {
+  const isCurrent = () => generation === secureState.generation;
+  const { pageId, entryId } = secureState;
+  if (!isCurrent() || !pageId || !vaultUiState.unlocked) return true;
+  const text = $("secure-editor").value;
+  if (text === secureState.lastSavedText) return true;
+  if (noteByteLength(text) > MAX_SECURE_NOTE_BYTES) {
+    setSecureStateText(
+      `Too large (max ${MAX_SECURE_NOTE_BYTES / 1024} KiB)`,
+      true,
+    );
+    return false;
+  }
+  if (!entryId && !text.trim()) {
+    secureState.lastSavedText = text;
+    setSecureStateText("Encrypted as you type");
+    return true;
+  }
+  const existing = vaultUiState.entries.find((e) => e.id === entryId);
+  const onlyThisPage = !existing?.linkedPageIds?.length ||
+    (existing.linkedPageIds.length === 1 &&
+      existing.linkedPageIds[0] === pageId);
+  secureState.saving = true;
+  setSecureStateText("Encrypting…", true);
+  try {
+    let res;
+    let savedId = null;
+    if (entryId && !text.trim() && onlyThisPage) {
+      res = await vaultApi(
+        `/api/vault/entries/${encodeURIComponent(entryId)}/delete`,
+        {},
+      );
+    } else {
+      const id = entryId || (secureState.draftId ??= crypto.randomUUID());
+      res = await vaultApi("/api/vault/entries/upsert", {
+        entry: {
+          id,
+          kind: "sensitive-note",
+          label: existing?.label ||
+            defaultVeLabel("sensitive-note", "", pageId),
+          username: null,
+          password: null,
+          secureNote: text,
+          loginUrl: null,
+          approvedOrigins: [],
+          matchPathPrefix: null,
+          createdAt: "",
+          updatedAt: "",
+        },
+        bindPageId: entryId ? null : pageId,
+        preferred: false,
+      });
+      savedId = id;
+    }
+    if (!isCurrent()) return true;
+    if (res?.status) state.credStatus = res.status;
+    secureState.entryId = savedId;
+    secureState.draftId = null;
+    secureState.revealed = Boolean(savedId);
+    secureState.lastSavedText = text;
+    $("secure-error").textContent = "";
+    await refreshVaultEntriesInApp().catch((error) => {
+      if (isCurrent()) {
+        $("secure-error").textContent =
+          `Saved; refresh failed: ${error.message}`;
+      }
+    });
+    if (!isCurrent()) return true;
+    render();
+    renderPageCredentialPanels();
+    return true;
+  } catch (error) {
+    if (isCurrent()) {
+      $("secure-error").textContent = error.message;
+      setSecureStateText("Not saved", true);
+    } else if (!vaultUiState.unlocked) {
+      toast("The vault locked before your secure note could be saved.");
+    }
+    return false;
+  } finally {
+    if (isCurrent()) {
+      secureState.saving = false;
+      if (text === secureState.lastSavedText) {
+        setSecureStateText(
+          $("secure-editor").value !== text
+            ? "Unsaved changes…"
+            : secureState.entryId
+            ? "Encrypted · Saved"
+            : "Encrypted as you type",
+          $("secure-editor").value !== text,
+        );
+      }
+    }
+  }
+}
+
+$("secure-editor").addEventListener("input", secureEdited);
+$("secure-editor").addEventListener("blur", () => flushSecureSave());
+$("secure-preview").addEventListener(
+  "dblclick",
+  () => setSecureMode("edit", { focus: true }),
+);
+$("secure-mode-read").addEventListener("click", () => setSecureMode("read"));
+$("secure-mode-edit").addEventListener(
+  "click",
+  () => setSecureMode("edit", { focus: true }),
+);
+$("secure-mode-split").addEventListener(
+  "click",
+  () => setSecureMode("split", { focus: true }),
+);
+$("secure-cover-btn").addEventListener("click", () => {
+  if ($("secure-cover-btn").dataset.action === "reveal") {
+    revealSecureNote();
+  } else {
+    activateSecureNote();
+  }
+});
+$("secure-toggle").addEventListener("click", () => {
+  if (secureState.revealed) hideSecureNote();
+  else revealSecureNote();
+});
+$("secure-copy").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText($("secure-editor").value);
+    toast("Copied secure note (clear clipboard when done)");
+  } catch (error) {
+    toast(error.message);
+  }
+});
+
 function activeNoteTab() {
   if (!notesState.pageId) return null;
   return state.allTabs.find((t) => t.libraryId === notesState.pageId) || null;
@@ -5599,7 +7388,13 @@ function activeNoteTab() {
 function setNotesWide(wide) {
   notesState.wide = Boolean(wide);
   $("notes-drawer").classList.toggle("is-wide", notesState.wide);
-  $("notes-expand-btn").textContent = notesState.wide ? "Compact ⇥" : "Expand ↔";
+  const btn = $("notes-expand-btn");
+  const label = notesState.wide ? "Compact" : "Expand";
+  btn.replaceChildren(iconSvg(notesState.wide ? "collapse" : "expand"));
+  btn.dataset.tip = label;
+  btn.setAttribute("aria-label", label);
+  btn.setAttribute("aria-pressed", String(notesState.wide));
+  if (tipAnchor === btn) showIconTip(btn);
 }
 
 function setNotesMode(mode) {
@@ -5635,7 +7430,9 @@ function updateNotesFooter({ dirty = false } = {}) {
   const bytes = noteByteLength(text);
   const overLimit = bytes > MAX_NOTE_BYTES;
   const bytesEl = $("notes-bytes");
-  bytesEl.textContent = `${formatByteSize(bytes)} / ${MAX_NOTE_BYTES / 1024} KiB`;
+  bytesEl.textContent = `${formatByteSize(bytes)} / ${
+    MAX_NOTE_BYTES / 1024
+  } KiB`;
   bytesEl.classList.toggle("is-over", overLimit);
   updateNotesSecretNudge(text);
 
@@ -5738,24 +7535,30 @@ function scheduleNoteAutosave() {
   }, 1200);
 }
 
-async function saveActiveNote({ immediate = false } = {}) {
+const queuePlainNoteSave = serializeNoteSave(persistActiveNote);
+
+function saveActiveNote({ immediate = false } = {}) {
   clearTimeout(notesState.autosaveTimer);
   notesState.autosaveTimer = null;
-  if (!notesState.pageId || !notesState.workspaceId) return;
+  return queuePlainNoteSave(notesState.generation, immediate);
+}
+
+async function persistActiveNote(generation, immediate) {
+  const { pageId, workspaceId } = notesState;
+  const isCurrent = () => notesState.generation === generation;
+  if (!isCurrent() || !pageId || !workspaceId) return true;
+  if (notesState.conflict && !immediate) return false;
   const text = $("notes-editor").value;
   if (!notesState.conflict && text === notesState.lastSavedText) {
     updateNotesFooter({ dirty: false });
-    return;
+    return true;
   }
   if (noteByteLength(text) > MAX_NOTE_BYTES) {
-    $("notes-error").textContent =
-      `Page note exceeds the ${MAX_NOTE_BYTES / 1024} KiB limit.`;
+    $("notes-error").textContent = `Page note exceeds the ${
+      MAX_NOTE_BYTES / 1024
+    } KiB limit.`;
     updateNotesFooter({ dirty: true });
-    return;
-  }
-  if (notesState.saving) {
-    notesState.pendingSave = true;
-    return;
+    return false;
   }
 
   notesState.saving = true;
@@ -5766,12 +7569,13 @@ async function saveActiveNote({ immediate = false } = {}) {
     ? notesState.latestServerVersion
     : state.version;
   const recordSnapshot = !notesState.sessionSnapshotRecorded;
+  const endpoint = `/api/ws/${encodeURIComponent(workspaceId)}/pages/${
+    encodeURIComponent(pageId)
+  }`;
 
   try {
     const result = await apiRequest(
-      `/api/ws/${encodeURIComponent(notesState.workspaceId)}/pages/${
-        encodeURIComponent(notesState.pageId)
-      }`,
+      endpoint,
       {
         method: "PATCH",
         auth: true,
@@ -5784,11 +7588,24 @@ async function saveActiveNote({ immediate = false } = {}) {
       },
     );
 
+    if (!isCurrent()) return true;
     const savedPage = result.page;
-    if (result.version) state.version = result.version;
-    const idx = findIndex(state.data, notesState.pageId);
+    if (
+      result.version &&
+      (state.version === expectedVersion || notesState.conflict)
+    ) {
+      state.version = result.version;
+    }
+    const idx = findIndex(state.data, pageId);
     if (idx !== -1 && savedPage) {
-      state.data.tabs[idx] = savedPage;
+      const localPage = state.data.tabs[idx];
+      if (savedPage.notesMarkdown) {
+        localPage.notesMarkdown = savedPage.notesMarkdown;
+        localPage.noteUpdatedAt = savedPage.noteUpdatedAt;
+      } else {
+        delete localPage.notesMarkdown;
+        delete localPage.noteUpdatedAt;
+      }
       state.allTabs = state.data.tabs;
       syncWorkspaceSelection({ pushHistory: false });
     }
@@ -5809,42 +7626,75 @@ async function saveActiveNote({ immediate = false } = {}) {
       render();
     }
     if (immediate) toast("Note saved");
+    return true;
   } catch (error) {
+    if (!isCurrent()) return true;
     if (error.status === 409) {
       notesState.conflict = true;
       $("notes-conflict-banner").hidden = false;
       try {
-        const latest = await apiRequest(
-          `/api/ws/${encodeURIComponent(notesState.workspaceId)}/pages/${
-            encodeURIComponent(notesState.pageId)
-          }`,
-        );
+        const latest = await apiRequest(endpoint);
+        if (!isCurrent()) return true;
         notesState.latestServerVersion = latest.version || null;
         notesState.latestServerNote =
           typeof latest.page?.notesMarkdown === "string"
             ? latest.page.notesMarkdown
             : "";
-      } catch {
-        // Keep draft intact even if fetching latest failed.
+      } catch (fetchError) {
+        if (isCurrent()) $("notes-error").textContent = fetchError.message;
       }
     } else {
       $("notes-error").textContent = error.message;
     }
+    return false;
   } finally {
-    notesState.saving = false;
-    updateNotesFooter({ dirty: $("notes-editor").value !== notesState.lastSavedText });
-    if (notesState.pendingSave && !notesState.conflict) {
-      notesState.pendingSave = false;
-      saveActiveNote({ immediate: false });
+    if (isCurrent()) {
+      notesState.saving = false;
+      updateNotesFooter({
+        dirty: $("notes-editor").value !== notesState.lastSavedText,
+      });
     }
   }
 }
 
-function openPageDetails(tab, { panel = "notes", opener = null } = {}) {
+let paneTransition = 0;
+
+async function flushPageDrafts() {
+  do {
+    if (!await saveActiveNote()) {
+      setDetailsPanel("notes");
+      return false;
+    }
+    if (!await flushSecureSave()) {
+      setDetailsPanel("secure");
+      return false;
+    }
+  } while (
+    notesState.pageId && $("notes-editor").value !== notesState.lastSavedText
+  );
+  return true;
+}
+
+async function openPageDetails(
+  tab,
+  { panel = "notes", opener = null, focusOpensIn = false } = {},
+) {
   if (!tab) return;
   closeContextMenus();
   closeSuggest();
+  const transition = ++paneTransition;
+  if (!$("notes-backdrop").hidden) {
+    if (notesState.pageId === tab.libraryId) {
+      setDetailsPanel(panel);
+      return;
+    }
+    if (!await flushPageDrafts() || transition !== paneTransition) return;
+    tab = state.data.tabs.find((page) => page.libraryId === tab.libraryId);
+    if (!tab) return;
+  }
   clearTimeout(notesState.autosaveTimer);
+  notesState.autosaveTimer = null;
+  notesState.generation += 1;
   notesState.pageId = tab.libraryId;
   notesState.workspaceId = tab.workspaceId;
   notesState.opener = opener || document.activeElement;
@@ -5853,6 +7703,7 @@ function openPageDetails(tab, { panel = "notes", opener = null } = {}) {
     : "";
   notesState.updatedAt = tab.noteUpdatedAt || null;
   notesState.sessionSnapshotRecorded = false;
+  notesState.saving = false;
   notesState.editCount = 0;
   notesState.nudgeDismissed = false;
   notesState.conflict = false;
@@ -5871,9 +7722,7 @@ function openPageDetails(tab, { panel = "notes", opener = null } = {}) {
   // Prefill external login URL with page origin when HTTPS.
   try {
     const parsed = new URL(tab.url || "");
-    $("ext-link-url").value = parsed.protocol === "https:"
-      ? parsed.origin
-      : "";
+    $("ext-link-url").value = parsed.protocol === "https:" ? parsed.origin : "";
   } catch {
     $("ext-link-url").value = "";
   }
@@ -5893,43 +7742,67 @@ function openPageDetails(tab, { panel = "notes", opener = null } = {}) {
     catPill.append(dot(tab.category), el("span", "", tab.category));
     pills.push(catPill);
   }
+  const savedAge = formatSavedAge(tab.savedAt);
+  if (savedAge) {
+    const savedPill = el("span", "notes-meta-pill notes-saved-pill");
+    savedPill.append(
+      iconSvg("history"),
+      el("span", "", `Saved ${savedAge.short} · ${savedAge.date}`),
+    );
+    pills.push(savedPill);
+  }
   $("notes-meta-pills").replaceChildren(...pills);
 
   $("notes-backdrop").hidden = false;
   updateNotesFooter({ dirty: false });
   setDetailsPanel(panel);
   renderPageCredentialPanels();
+  const generation = notesState.generation;
   loadPageExternalLinks(tab.libraryId).then((links) => {
-    if (notesState.pageId !== tab.libraryId) return;
+    if (notesState.generation !== generation) return;
     notesState.externalLinks = links;
     renderPageCredentialPanels();
   });
-  if (panel === "notes") {
+  if (panel === "page") {
+    if (focusOpensIn && !$("pane-page-open-target-wrap").hidden) {
+      $("pane-page-open-target").focus();
+    } else {
+      $("pane-page-title").focus();
+    }
+  } else if (panel === "notes") {
     setNotesMode(notesState.lastSavedText.trim() ? "read" : "edit");
     if (notesState.mode === "read") {
       $("notes-mode-edit").focus();
     }
   } else {
-    $("page-tab-logins").focus();
+    $(panel === "secure" ? "page-tab-secure" : "page-tab-logins").focus();
   }
 }
 
-function openNotesDrawer(tab, opts = {}) {
-  openPageDetails(tab, { panel: "notes", ...opts });
+// Opens Logins first, then Notes, then Secure notes, based on what the page has.
+function defaultPagePanel(tab) {
+  const counts = state.credStatus?.pageCounts?.[tab.libraryId];
+  if (counts?.loginCount) return "logins";
+  if (hasNote(tab)) return "notes";
+  return counts?.hasSensitiveNote ? "secure" : "logins";
 }
 
 async function closeNotesDrawer() {
   if ($("notes-backdrop").hidden) return;
-  if (notesState.autosaveTimer && !notesState.conflict) {
-    await saveActiveNote({ immediate: false });
-  }
+  const transition = ++paneTransition;
+  if (!await flushPageDrafts() || transition !== paneTransition) return;
+  clearSecureNote();
   const opener = notesState.opener;
   $("notes-backdrop").hidden = true;
+  notesState.generation += 1;
   notesState.pageId = null;
   notesState.workspaceId = null;
   notesState.opener = null;
+  vaultUiState.revealed.clear();
   render();
-  if (opener && typeof opener.focus === "function" && document.contains(opener)) {
+  if (
+    opener && typeof opener.focus === "function" && document.contains(opener)
+  ) {
     opener.focus();
   }
 }
@@ -5948,24 +7821,544 @@ $("notes-preview").addEventListener("dblclick", () => setNotesMode("edit"));
 $("notes-save-now").addEventListener("click", () => {
   saveActiveNote({ immediate: true });
 });
-$("notes-nudge-logins").addEventListener("click", () => {
-  setDetailsPanel("logins");
-});
+$("notes-nudge-secure").addEventListener("click", () => activateSecureNote());
 $("notes-nudge-dismiss").addEventListener("click", () => {
   notesState.nudgeDismissed = true;
   $("notes-secret-nudge").hidden = true;
 });
-$("notes-sensitive-action").addEventListener("click", () => {
-  setDetailsPanel("logins");
-  if (state.credStatus?.provider === "external") {
-    $("external-link-details").open = true;
-    $("ext-link-kind").value = "sensitive-note";
-    $("ext-link-url-wrap").hidden = true;
-    $("ext-link-label").focus();
+// Topbar & In-App Vault dialogs event listeners
+$("vm-unlock-btn").addEventListener("click", () => {
+  openVaultUnlockDialog({ onAfterUnlock: () => renderVaultManagerDialog() });
+});
+$("vm-lock-btn").addEventListener("click", () => lockVaultInApp());
+$("vm-filter-all").addEventListener("click", () => {
+  vaultUiState.filter = "all";
+  renderVaultManagerDialog();
+});
+$("vm-filter-logins").addEventListener("click", () => {
+  vaultUiState.filter = "login";
+  renderVaultManagerDialog();
+});
+$("vm-filter-notes").addEventListener("click", () => {
+  vaultUiState.filter = "sensitive-note";
+  renderVaultManagerDialog();
+});
+$("vm-search").addEventListener("input", () => renderVaultManagerDialog());
+$("vm-add-login").addEventListener(
+  "click",
+  () => openVaultEntryDialog({ kind: "login" }),
+);
+$("vm-add-note").addEventListener(
+  "click",
+  () => openVaultEntryDialog({ kind: "sensitive-note" }),
+);
+
+$("vu-toggle-pw").addEventListener("click", () => {
+  const show = $("vu-passphrase").type === "password";
+  setAppPwVisible($("vu-passphrase"), $("vu-toggle-pw"), show, "passphrase");
+});
+$("vu-init-toggle-pw").addEventListener("click", () => {
+  const show = $("vu-init-pass").type === "password";
+  setAppPwVisible(
+    $("vu-init-pass"),
+    $("vu-init-toggle-pw"),
+    show,
+    "passphrase",
+  );
+});
+$("vu-toggle-recovery").addEventListener("click", () => {
+  vaultUiState.unlockMode = vaultUiState.unlockMode === "passphrase"
+    ? "recovery"
+    : "passphrase";
+  $("vu-error").textContent = "";
+  updateVaultUnlockMode();
+  $(vaultUiState.unlockMode === "recovery" ? "vu-recovery" : "vu-passphrase")
+    .focus();
+});
+$("vu-totp").addEventListener("input", () => {
+  const input = $("vu-totp");
+  const digits = input.value.replace(/\D/g, "").slice(0, 6);
+  if (input.value !== digits) input.value = digits;
+  updateVaultUnlockMode();
+  if (digits.length === 6 && $("vu-passphrase").value) {
+    $("vu-unlock-form").requestSubmit();
   }
 });
+let vuUnlockInFlight = false;
+$("vu-unlock-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  $("vu-error").textContent = "";
+  const mode = vaultUiState.unlockMode;
+  const useTouchId = vaultUnlockUsesTouchId();
+  if (mode === "passphrase" && !$("vu-totp-wrap").hidden) {
+    if (!$("vu-passphrase").value) {
+      $("vu-passphrase").focus();
+      return;
+    }
+    if (!useTouchId && !/^\d{6}$/.test($("vu-totp").value)) {
+      $("vu-totp").focus();
+      return;
+    }
+  }
+  if (vuUnlockInFlight) return;
+  vuUnlockInFlight = true;
+  if (useTouchId) {
+    $("vu-submit").disabled = true;
+    $("vu-submit").textContent = "Approve with Touch ID…";
+  }
+  try {
+    const payload = mode === "quick"
+      ? { quickUnlock: true }
+      : mode === "recovery"
+      ? { recoveryKey: $("vu-recovery").value.trim() }
+      : useTouchId
+      ? { passphrase: $("vu-passphrase").value, userPresence: true }
+      : {
+        passphrase: $("vu-passphrase").value,
+        totpCode: $("vu-totp").value.trim() || undefined,
+      };
+    const res = await vaultApi("/api/vault/unlock", payload, {
+      requireToken: false,
+    });
+    vaultUiState.token = res.vaultToken;
+    vaultUiState.unlocked = true;
+    resetVaultIdleTimer();
+    renderVaultLockButton();
+    $("vu-passphrase").value = "";
+    $("vu-totp").value = "";
+    $("vu-recovery").value = "";
+    await refreshVaultEntriesInApp();
+    $("vault-unlock-dialog").close();
+    renderVaultManagerDialog();
+    renderPageCredentialPanels();
+    toast("Local Vault unlocked");
+    const cb = vaultUiState.onAfterUnlock;
+    vaultUiState.onAfterUnlock = null;
+    if (typeof cb === "function") cb();
+  } catch (error) {
+    $("vu-error").textContent = error.message;
+    if (mode === "quick") {
+      if (/passphrase/i.test(error.message) && state.credStatus) {
+        state.credStatus.quickUnlockExpiresAt = null;
+      }
+      vaultUiState.unlockMode = "passphrase";
+      updateVaultUnlockMode();
+      $("vu-passphrase").focus();
+    }
+  } finally {
+    vuUnlockInFlight = false;
+    $("vu-submit").disabled = false;
+    updateVaultUnlockMode();
+  }
+});
+$("vu-init-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  $("vu-init-error").textContent = "";
+  const pass = $("vu-init-pass").value;
+  const confirm = $("vu-init-confirm").value;
+  if (pass.length < 8) {
+    $("vu-init-error").textContent =
+      "Master passphrase must be at least 8 characters.";
+    return;
+  }
+  if (pass !== confirm) {
+    $("vu-init-error").textContent = "Passphrases do not match.";
+    return;
+  }
+  try {
+    const res = await vaultApi(
+      "/api/vault/init",
+      { passphrase: pass },
+      { requireToken: false },
+    );
+    vaultUiState.token = res.vaultToken;
+    vaultUiState.unlocked = true;
+    if (res.status) state.credStatus = res.status;
+    resetVaultIdleTimer();
+    renderVaultLockButton();
+    $("vu-init-pass").value = "";
+    $("vu-init-confirm").value = "";
+    await refreshVaultEntriesInApp();
+    $("vu-title").textContent = "Save your recovery key";
+    $("vu-init-form").hidden = true;
+    $("vu-recovery-code").textContent = res.recoveryKey;
+    $("vu-recovery-created").hidden = false;
+    renderVaultManagerDialog();
+    renderPageCredentialPanels();
+  } catch (error) {
+    $("vu-init-error").textContent = error.message;
+  }
+});
+$("vu-copy-recovery").addEventListener("click", () => {
+  navigator.clipboard.writeText($("vu-recovery-code").textContent || "").then(
+    () => toast("Copied recovery key"),
+  ).catch(() => {});
+});
+$("vu-recovery-done").addEventListener("click", () => {
+  $("vu-recovery-code").textContent = "";
+  $("vault-unlock-dialog").close();
+  toast("Local Vault created and unlocked");
+  const cb = vaultUiState.onAfterUnlock;
+  vaultUiState.onAfterUnlock = null;
+  if (typeof cb === "function") cb();
+});
+
+for (const btn of $("ve-kind-row").querySelectorAll("[data-ve-kind]")) {
+  btn.addEventListener("click", () => {
+    $("ve-kind").value = btn.dataset.veKind;
+    updateVeFormFields();
+  });
+}
+$("ve-adv-toggle").addEventListener("click", () => {
+  setVeAdvOpen($("ve-adv-box").hidden);
+});
+$("ve-url").addEventListener("input", updateVeFormFields);
+$("ve-page").addEventListener("change", updateVeFormFields);
+$("ve-toggle-pw").addEventListener("click", () => {
+  const show = $("ve-pass").type === "password";
+  setAppPwVisible($("ve-pass"), $("ve-toggle-pw"), show, "password");
+});
+$("ve-gen-pw").addEventListener("click", async () => {
+  $("ve-error").textContent = "";
+  try {
+    const res = await vaultApi("/api/vault/generate", {});
+    const gen = res.generated;
+    $("ve-pass").value = gen.value;
+    setAppPwVisible($("ve-pass"), $("ve-toggle-pw"), true, "password");
+    $("ve-entropy").textContent =
+      `${gen.value.length} chars · ${gen.entropyBits} bits`;
+    $("ve-entropy").hidden = false;
+  } catch (error) {
+    $("ve-error").textContent = error.message;
+  }
+});
+$("ve-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  $("ve-error").textContent = "";
+  const kind = $("ve-kind").value;
+  const isNote = kind === "sensitive-note";
+  const editId = $("ve-id").value || "";
+  const rawUrl = $("ve-url").value.trim();
+  const bindPageId = $("ve-page").value || "";
+  if (!editId && !isNote && !$("ve-page-wrap").hidden && !bindPageId) {
+    $("ve-error").textContent = "Choose a saved page for this login.";
+    return;
+  }
+  if (!isNote && rawUrl && !rawUrl.startsWith("https://")) {
+    $("ve-error").textContent = "Login URL must start with https://.";
+    return;
+  }
+  const existing = editId
+    ? vaultUiState.entries.find((e) => e.id === editId)
+    : null;
+  const approvedOrigins = existing?.approvedOrigins
+    ? [...existing.approvedOrigins]
+    : [];
+  if (!isNote && rawUrl) {
+    try {
+      const u = new URL(rawUrl);
+      const norm = u.port && u.port !== "443"
+        ? `https://${u.hostname.toLowerCase()}:${u.port}`
+        : `https://${u.hostname.toLowerCase()}`;
+      if (!approvedOrigins.includes(norm)) approvedOrigins.push(norm);
+    } catch {
+      $("ve-error").textContent = "Enter a valid https:// login URL.";
+      return;
+    }
+  }
+  const rawLabel = isNote
+    ? $("ve-note-label").value.trim()
+    : $("ve-label").value.trim();
+  const label = rawLabel || defaultVeLabel(kind, rawUrl, bindPageId);
+  const rawPath = $("ve-path").value.trim();
+  try {
+    const res = await vaultApi("/api/vault/entries/upsert", {
+      entry: {
+        id: editId || ($("ve-form").dataset.draftId ??= crypto.randomUUID()),
+        kind,
+        label,
+        username: isNote ? null : ($("ve-user").value.trim() || null),
+        password: (isNote || kind === "sso")
+          ? null
+          : ($("ve-pass").value || null),
+        secureNote: isNote ? ($("ve-note").value || null) : null,
+        loginUrl: isNote ? null : (rawUrl || null),
+        approvedOrigins: isNote ? [] : approvedOrigins,
+        matchPathPrefix: isNote ? null : (rawPath || null),
+        createdAt: "",
+        updatedAt: "",
+      },
+      bindPageId: bindPageId || null,
+      preferred: !editId && Boolean(bindPageId),
+    });
+    if (res?.status) state.credStatus = res.status;
+    vaultUiState.revealed.delete(editId);
+    if (editId && editId === secureState.entryId) {
+      const securePageId = secureState.pageId;
+      clearSecureNote();
+      secureState.pageId = securePageId;
+    }
+    await refreshVaultEntriesInApp();
+    $("vault-entry-dialog").close();
+    render();
+    renderPageCredentialPanels();
+    renderVaultManagerDialog();
+    toast(editId ? "Updated entry in Local Vault" : "Saved to Local Vault");
+  } catch (error) {
+    $("ve-error").textContent = error.message;
+  }
+});
+$("ve-delete-btn").addEventListener("click", async () => {
+  const editId = $("ve-id").value;
+  if (!editId) return;
+  if (!vaultUiState.confirmDeleteArmed) {
+    vaultUiState.confirmDeleteArmed = true;
+    $("ve-delete-btn").textContent = "Confirm delete";
+    return;
+  }
+  $("ve-error").textContent = "";
+  try {
+    const res = await vaultApi(
+      `/api/vault/entries/${encodeURIComponent(editId)}/delete`,
+      {},
+    );
+    if (res?.status) state.credStatus = res.status;
+    vaultUiState.confirmDeleteArmed = false;
+    vaultUiState.revealed.delete(editId);
+    if (editId && editId === secureState.entryId) {
+      const securePageId = secureState.pageId;
+      clearSecureNote();
+      secureState.pageId = securePageId;
+    }
+    await refreshVaultEntriesInApp();
+    $("vault-entry-dialog").close();
+    render();
+    renderPageCredentialPanels();
+    renderVaultManagerDialog();
+    toast("Deleted entry from Local Vault");
+  } catch (error) {
+    $("ve-error").textContent = error.message;
+  }
+});
+
+// Authenticator app (TOTP) setup & disable inside Vault & Logins settings dialog
+function renderTotpQr(qr) {
+  const box = $("vault-totp-qr");
+  if (!qr?.path) {
+    box.replaceChildren();
+    box.hidden = true;
+    return;
+  }
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", `0 0 ${qr.size} ${qr.size}`);
+  svg.setAttribute("shape-rendering", "crispEdges");
+  svg.setAttribute("aria-hidden", "true");
+  const bg = document.createElementNS(ns, "rect");
+  bg.setAttribute("width", String(qr.size));
+  bg.setAttribute("height", String(qr.size));
+  bg.setAttribute("fill", "#fff");
+  const modules = document.createElementNS(ns, "path");
+  modules.setAttribute("d", qr.path);
+  modules.setAttribute("fill", "#000");
+  svg.append(bg, modules);
+  box.replaceChildren(svg);
+  box.hidden = false;
+}
+
+async function beginTotpSetupInSettings() {
+  $("vault-totp-error").textContent = "";
+  try {
+    const res = await vaultApi("/api/vault/totp/begin", {});
+    vaultUiState.pendingTotpSecret = res.secret;
+    $("vault-totp-secret-code").textContent = res.secret.match(/.{1,4}/g).join(
+      " ",
+    );
+    renderTotpQr(res.qr);
+    $("vault-totp-setup-box").querySelector(".totp-manual").open = false;
+    $("vault-totp-verify-code").value = "";
+    $("vault-totp-setup-box").hidden = false;
+    $("vault-totp-setup-btn").hidden = true;
+    $("vault-totp-verify-code").focus();
+  } catch (error) {
+    toast(error.message);
+  }
+}
+$("vault-totp-setup-btn").addEventListener("click", () => {
+  ensureVaultUnlockedThen(() => beginTotpSetupInSettings());
+});
+$("vault-totp-copy-secret").addEventListener("click", () => {
+  navigator.clipboard.writeText(vaultUiState.pendingTotpSecret || "").then(
+    () => toast("Copied authenticator setup key"),
+  ).catch(() => {});
+});
+$("vault-totp-cancel").addEventListener("click", () => {
+  vaultUiState.pendingTotpSecret = "";
+  renderTotpQr(null);
+  $("vault-totp-secret-code").textContent = "";
+  $("vault-totp-setup-box").hidden = true;
+  $("vault-totp-setup-btn").hidden = false;
+  $("vault-totp-verify-code").value = "";
+  $("vault-totp-error").textContent = "";
+});
+$("vault-totp-setup-box").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  $("vault-totp-error").textContent = "";
+  const code = $("vault-totp-verify-code").value.trim();
+  if (!/^\d{6}$/.test(code)) {
+    $("vault-totp-error").textContent =
+      "Enter the 6-digit code from your authenticator app.";
+    return;
+  }
+  try {
+    const res = await vaultApi("/api/vault/totp/enable", {
+      secret: vaultUiState.pendingTotpSecret,
+      code,
+    });
+    if (res?.status) state.credStatus = res.status;
+    vaultUiState.pendingTotpSecret = "";
+    renderTotpQr(null);
+    $("vault-totp-secret-code").textContent = "";
+    $("vault-totp-setup-box").hidden = true;
+    $("vault-totp-verify-code").value = "";
+    renderVaultSettingsDialog();
+    toast("Authenticator app (TOTP) enabled");
+  } catch (error) {
+    $("vault-totp-error").textContent = error.message;
+  }
+});
+$("vault-totp-disable-btn").addEventListener("click", () => {
+  ensureVaultUnlockedThen(async () => {
+    try {
+      const res = await vaultApi("/api/vault/totp/disable", {});
+      if (res?.status) state.credStatus = res.status;
+      renderVaultSettingsDialog();
+      toast("Authenticator app (TOTP) disabled");
+    } catch (error) {
+      toast(error.message);
+    }
+  });
+});
+$("vault-touchid-btn").addEventListener("click", () => {
+  const turnOn = !state.credStatus?.touchIdEnabled;
+  ensureVaultUnlockedThen(async () => {
+    const btn = $("vault-touchid-btn");
+    btn.disabled = true;
+    if (turnOn) btn.textContent = "Approve…";
+    try {
+      const res = await vaultApi(
+        turnOn ? "/api/vault/touchid/enable" : "/api/vault/touchid/disable",
+        {},
+      );
+      if (res?.status) state.credStatus = res.status;
+      toast(
+        turnOn ? "Touch ID unlock turned on" : "Touch ID unlock turned off",
+      );
+    } catch (error) {
+      toast(error.message);
+    } finally {
+      btn.disabled = false;
+      renderVaultSettingsDialog();
+    }
+  });
+});
+$("builtin-open-setup-btn").addEventListener("click", () => {
+  openVaultUnlockDialog();
+});
+$("page-tab-edit").addEventListener("click", () => setDetailsPanel("page"));
 $("page-tab-notes").addEventListener("click", () => setDetailsPanel("notes"));
+$("page-tab-secure").addEventListener("click", () => setDetailsPanel("secure"));
 $("page-tab-logins").addEventListener("click", () => setDetailsPanel("logins"));
+$("pane-page-remove").addEventListener("click", () => {
+  const tab = activeNoteTab();
+  if (tab) openRemove(tab);
+});
+$("pane-page-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const tab = activeNoteTab();
+  if (!tab) return;
+  $("pane-page-error").textContent = "";
+  const title = $("pane-page-title").value.trim();
+  const url = $("pane-page-url").value.trim();
+  const workspaceId = $("pane-page-workspace").value || tab.workspaceId;
+  const category = canonicalEditorCategory(
+    workspaceId,
+    $("pane-page-category").value,
+  );
+  if (!title || !category) {
+    $("pane-page-error").textContent = "A title and category are required.";
+    return;
+  }
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    $("pane-page-error").textContent =
+      "Enter a full URL, such as https://example.com.";
+    return;
+  }
+  if (
+    tab.url !== url && !["http:", "https:"].includes(parsed.protocol)
+  ) {
+    $("pane-page-error").textContent =
+      "New URLs must start with http:// or https://.";
+    return;
+  }
+  const next = structuredClone(state.data);
+  const idx = findIndex(next, tab.libraryId);
+  if (idx < 0) return;
+  const page = next.tabs[idx];
+  const formTags = $("pane-page-tags").value.split(",").map((t) => t.trim())
+    .filter(Boolean);
+  const nextPageSetting = !$("pane-page-open-target-wrap").hidden
+    ? decodeOpenSetting($("pane-page-open-target").value)
+    : normalizeOpenSetting(page.openTarget);
+  if (
+    nextPageSetting !== null &&
+    nextPageSetting !== SYSTEM_TARGET_VALUE &&
+    !isOpenTargetAvailable(
+      nextPageSetting,
+      state.browsers,
+      state.browsersLoaded,
+    )
+  ) {
+    $("pane-page-error").textContent =
+      "Choose an available profile or switch to Inherit before saving.";
+    return;
+  }
+  Object.assign(page, {
+    workspaceId,
+    title,
+    url,
+    category,
+    tags: [...new Set(formTags)],
+  });
+  if (nextPageSetting === null) delete page.openTarget;
+  else page.openTarget = nextPageSetting;
+  delete page.pinned;
+  try {
+    await save(next, "Page updated");
+    notesState.workspaceId = workspaceId;
+    $("notes-drawer-title").textContent = title;
+    $("notes-drawer-url").textContent = url;
+    const pills = [];
+    const ws = workspaceById(workspaceId);
+    if (ws && state.workspaces.length > 1) {
+      const wsPill = el("span", "notes-meta-pill");
+      wsPill.append(workspaceDot(ws), el("span", "", ws.name));
+      pills.push(wsPill);
+    }
+    if (category) {
+      const catPill = el("span", "notes-meta-pill");
+      catPill.append(dot(category), el("span", "", category));
+      pills.push(catPill);
+    }
+    $("notes-meta-pills").replaceChildren(...pills);
+    renderPageCredentialPanels();
+  } catch (error) {
+    $("pane-page-error").textContent = error.message;
+  }
+});
 $("cred-provider-builtin").addEventListener("click", () => {
   updateCredentialConfig({ provider: "built-in" });
 });
@@ -5983,12 +8376,18 @@ $("logins-override-select").addEventListener("change", () => {
   notesState.profileOverride = val ? val : null;
   $("logins-error").textContent = "";
 });
-$("builtin-open-login-btn").addEventListener("click", () => {
-  const tab = activeNoteTab();
-  if (tab?.url) openLoginDestination(tab.url);
-});
+for (const btn of document.querySelectorAll("[data-copy-cli]")) {
+  btn.addEventListener("click", () => {
+    navigator.clipboard.writeText(btn.dataset.copyCli || "").then(() => {
+      toast("Copied command");
+    }).catch(() => {});
+  });
+}
 $("builtin-refresh-status").addEventListener("click", () => {
-  loadCredentialStatus().then(() => toast("Refreshed vault status"));
+  loadCredentialStatus().then(() => {
+    renderVaultSettingsDialog();
+    toast("Refreshed vault status");
+  });
 });
 $("ext-link-kind").addEventListener("change", () => {
   $("ext-link-url-wrap").hidden = $("ext-link-kind").value === "sensitive-note";
@@ -6067,9 +8466,23 @@ $("notes-export-md").addEventListener("click", () => {
   toast(`Exported ${a.download}`);
 });
 
-for (const btn of document.querySelectorAll("#notes-md-toolbar [data-md]")) {
+function notesEdited() {
+  scheduleNoteAutosave();
+  if (notesState.mode === "split") renderNotesPreviewAndOutline();
+}
+
+const MARKDOWN_EDITORS = {
+  "notes-editor": {
+    onEdit: notesEdited,
+    onSave: () => saveActiveNote({ immediate: true }),
+  },
+  "secure-editor": { onEdit: secureEdited, onSave: () => flushSecureSave() },
+};
+
+for (const btn of document.querySelectorAll(".notes-md-toolbar [data-md]")) {
   btn.addEventListener("click", () => {
-    const ta = $("notes-editor");
+    const editorId = btn.closest(".notes-md-toolbar").dataset.editor;
+    const ta = $(editorId);
     const next = applyMarkdownEdit(
       ta.value,
       ta.selectionStart,
@@ -6079,88 +8492,78 @@ for (const btn of document.querySelectorAll("#notes-md-toolbar [data-md]")) {
     ta.value = next.text;
     ta.focus();
     ta.setSelectionRange(next.selectionStart, next.selectionEnd);
-    scheduleNoteAutosave();
-    if (notesState.mode === "split") renderNotesPreviewAndOutline();
+    MARKDOWN_EDITORS[editorId].onEdit();
   });
 }
 
-$("notes-editor").addEventListener("input", () => {
-  scheduleNoteAutosave();
-  if (notesState.mode === "split") renderNotesPreviewAndOutline();
-});
+// Shared Markdown editing: shortcut formatting, URL paste-to-link, list continuation, save.
+function wireMarkdownEditor(ta, { onEdit, onSave }) {
+  ta.addEventListener("paste", (event) => {
+    const pasted = (event.clipboardData || globalThis.clipboardData)?.getData(
+      "text",
+    );
+    const wrapped = wrapUrlPaste(
+      ta.value,
+      ta.selectionStart,
+      ta.selectionEnd,
+      pasted,
+    );
+    if (wrapped) {
+      event.preventDefault();
+      ta.value = wrapped.text;
+      ta.setSelectionRange(wrapped.cursor, wrapped.cursor);
+      onEdit();
+    }
+  });
+  ta.addEventListener("keydown", (event) => {
+    const mod = event.metaKey || event.ctrlKey;
+    if (mod && !event.altKey) {
+      const k = event.key.toLowerCase();
+      const map = { b: "bold", i: "italic", k: "link" };
+      const action = map[k] || (event.shiftKey && k === "d" ? "dated" : null);
+      if (action) {
+        event.preventDefault();
+        const next = applyMarkdownEdit(
+          ta.value,
+          ta.selectionStart,
+          ta.selectionEnd,
+          action,
+        );
+        ta.value = next.text;
+        ta.setSelectionRange(next.selectionStart, next.selectionEnd);
+        onEdit();
+        return;
+      }
+      if (event.key === "Enter" || k === "s") {
+        event.preventDefault();
+        onSave();
+        return;
+      }
+    }
+    if (event.key === "Enter" && !mod && !event.shiftKey) {
+      const next = continueListOnEnter(
+        ta.value,
+        ta.selectionStart,
+        ta.selectionEnd,
+      );
+      if (next) {
+        event.preventDefault();
+        ta.value = next.text;
+        ta.setSelectionRange(next.cursor, next.cursor);
+        onEdit();
+      }
+    }
+  });
+}
+
+for (const [id, handlers] of Object.entries(MARKDOWN_EDITORS)) {
+  wireMarkdownEditor($(id), handlers);
+}
+
+$("notes-editor").addEventListener("input", notesEdited);
 $("notes-editor").addEventListener("blur", () => {
   if (notesState.autosaveTimer && !notesState.conflict) {
     saveActiveNote({ immediate: false });
-  }
-});
-$("notes-editor").addEventListener("paste", (event) => {
-  const ta = $("notes-editor");
-  const pasted = (event.clipboardData || globalThis.clipboardData)?.getData(
-    "text",
-  );
-  const wrapped = wrapUrlPaste(
-    ta.value,
-    ta.selectionStart,
-    ta.selectionEnd,
-    pasted,
-  );
-  if (wrapped) {
-    event.preventDefault();
-    ta.value = wrapped.text;
-    ta.setSelectionRange(wrapped.cursor, wrapped.cursor);
-    scheduleNoteAutosave();
-    if (notesState.mode === "split") renderNotesPreviewAndOutline();
-  }
-});
-$("notes-editor").addEventListener("keydown", (event) => {
-  const ta = $("notes-editor");
-  const mod = event.metaKey || event.ctrlKey;
-  if (mod && !event.altKey) {
-    const k = event.key.toLowerCase();
-    if (k === "b" || k === "i" || k === "k") {
-      event.preventDefault();
-      const map = { b: "bold", i: "italic", k: "link" };
-      const next = applyMarkdownEdit(
-        ta.value,
-        ta.selectionStart,
-        ta.selectionEnd,
-        map[k],
-      );
-      ta.value = next.text;
-      ta.setSelectionRange(next.selectionStart, next.selectionEnd);
-      scheduleNoteAutosave();
-      if (notesState.mode === "split") renderNotesPreviewAndOutline();
-      return;
-    }
-    if (event.shiftKey && k === "d") {
-      event.preventDefault();
-      const next = applyMarkdownEdit(
-        ta.value,
-        ta.selectionStart,
-        ta.selectionEnd,
-        "dated",
-      );
-      ta.value = next.text;
-      ta.setSelectionRange(next.selectionStart, next.selectionEnd);
-      scheduleNoteAutosave();
-      if (notesState.mode === "split") renderNotesPreviewAndOutline();
-      return;
-    }
-    if (event.key === "Enter" || k === "s") {
-      event.preventDefault();
-      saveActiveNote({ immediate: true });
-      return;
-    }
-  }
-  if (event.key === "Enter" && !mod && !event.shiftKey) {
-    const next = continueListOnEnter(ta.value, ta.selectionStart, ta.selectionEnd);
-    if (next) {
-      event.preventDefault();
-      ta.value = next.text;
-      ta.setSelectionRange(next.cursor, next.cursor);
-      scheduleNoteAutosave();
-      if (notesState.mode === "split") renderNotesPreviewAndOutline();
-    }
   }
 });
 
@@ -6172,7 +8575,8 @@ function truncateSnapshotLabel(label, max = 120) {
 
 function updateRenameDialogState() {
   const from = state.renamingCategory || currentCategory();
-  const sourceWsId = state.renamingWorkspaceId || singleEffectiveWorkspace()?.id;
+  const sourceWsId = state.renamingWorkspaceId ||
+    singleEffectiveWorkspace()?.id;
   const sourceWs = sourceWsId ? workspaceById(sourceWsId) : null;
   const name = $("category-name").value.trim();
   const destVal = $("category-workspace").value || sourceWsId;
@@ -6191,9 +8595,10 @@ function updateRenameDialogState() {
     $("category-new-ws-handle-note").textContent = "";
   }
 
-  const count = state.allTabs.filter((tab) =>
-    tab.workspaceId === sourceWsId && tab.category === from
-  ).length;
+  const count =
+    state.allTabs.filter((tab) =>
+      tab.workspaceId === sourceWsId && tab.category === from
+    ).length;
   const countLabel = `${count} ${count === 1 ? "page" : "pages"}`;
   const movingLib = Boolean(destVal) && destVal !== sourceWsId;
   const renamingCat = Boolean(name) && name !== from;
@@ -6206,7 +8611,8 @@ function updateRenameDialogState() {
   const saveBtn = $("rename-save");
   const note = $("rename-note");
   if (isNewWs) {
-    const targetName = $("category-new-ws-name").value.trim() || "a new library";
+    const targetName = $("category-new-ws-name").value.trim() ||
+      "a new library";
     saveBtn.textContent = "Move & create library";
     note.textContent = renamingCat
       ? `Creates “${targetName}” and moves ${countLabel} there as “${name}”.`
@@ -6219,13 +8625,19 @@ function updateRenameDialogState() {
     } else {
       saveBtn.textContent = renamingCat ? "Move & save" : "Move category";
       note.textContent = renamingCat
-        ? `Moves ${countLabel} from “${sourceWs?.name || "current"}” to “${destWs.name}” as “${name}”.`
-        : `Moves ${countLabel} from “${sourceWs?.name || "current"}” to “${destWs.name}”.`;
+        ? `Moves ${countLabel} from “${
+          sourceWs?.name || "current"
+        }” to “${destWs.name}” as “${name}”.`
+        : `Moves ${countLabel} from “${
+          sourceWs?.name || "current"
+        }” to “${destWs.name}”.`;
     }
   } else if (renamingCat && destHasCat) {
     saveBtn.textContent = "Merge categories";
     note.textContent =
-      `Merges all ${countLabel} from “${from}” into existing “${name}” in “${sourceWs?.name || "this library"}”.`;
+      `Merges all ${countLabel} from “${from}” into existing “${name}” in “${
+        sourceWs?.name || "this library"
+      }”.`;
   } else {
     saveBtn.textContent = "Save";
     note.textContent =
@@ -6332,7 +8744,9 @@ function updateRenameDialogState() {
         formatOpenTargetShort(effectiveTarget, state.browsers)
       }.${
         own
-          ? ` ${own === 1 ? "1 page keeps its" : `${own} pages keep their`} own setting.`
+          ? ` ${
+            own === 1 ? "1 page keeps its" : `${own} pages keep their`
+          } own setting.`
           : ""
       } Renaming or moving keeps this setting.`;
     }
@@ -6347,9 +8761,10 @@ function openEditCategoryDialog(
   const targetWsId = workspaceId || singleEffectiveWorkspace()?.id;
   if (!name || !targetWsId) return;
   const ws = workspaceById(targetWsId);
-  const count = state.allTabs.filter((tab) =>
-    tab.workspaceId === targetWsId && tab.category === name
-  ).length;
+  const count =
+    state.allTabs.filter((tab) =>
+      tab.workspaceId === targetWsId && tab.category === name
+    ).length;
   state.renamingCategory = name;
   state.renamingWorkspaceId = targetWsId;
   $("rename-dialog-title").textContent = "Edit category";
@@ -6400,7 +8815,8 @@ $("cat-open-target").addEventListener("change", updateRenameDialogState);
 
 handleForm("rename-form", "rename-dialog", "rename-error", async () => {
   const from = state.renamingCategory || currentCategory();
-  const sourceWsId = state.renamingWorkspaceId || singleEffectiveWorkspace()?.id;
+  const sourceWsId = state.renamingWorkspaceId ||
+    singleEffectiveWorkspace()?.id;
   const name = storedCategory($("category-name").value.trim());
   if (!name) throw new Error("A category name is required.");
   if (isPinnedCategory(from) && name !== from) {
@@ -6444,7 +8860,9 @@ handleForm("rename-form", "rename-dialog", "rename-error", async () => {
       ws.name.trim().toLowerCase() === newWsName.toLowerCase()
     );
     if (duplicateName) {
-      throw new Error(`A library named “${duplicateName.name}” already exists.`);
+      throw new Error(
+        `A library named “${duplicateName.name}” already exists.`,
+      );
     }
     const existingIds = new Set(next.workspaces.map((ws) => ws.id));
     destWsId = slugifyWorkspaceId(newWsName, existingIds);
@@ -6531,19 +8949,27 @@ handleForm("rename-form", "rename-dialog", "rename-error", async () => {
 
 $("category-delete-btn").addEventListener("click", () => {
   const from = state.renamingCategory;
-  const targetWsId = state.renamingWorkspaceId || singleEffectiveWorkspace()?.id;
+  const targetWsId = state.renamingWorkspaceId ||
+    singleEffectiveWorkspace()?.id;
   if (!from || !targetWsId) return;
   const ws = workspaceById(targetWsId);
   const count = state.allTabs.filter((tab) =>
     tab.workspaceId === targetWsId && tab.category === from
   ).length;
-  if ($("rename-dialog").open) $("rename-dialog").close();
+  if ($("rename-dialog").open) {
+    $("rename-dialog").close();
+  }
   $("delete-cat-title").textContent = `Delete “${from}”?`;
   $("delete-cat-desc").textContent = ws
-    ? `This deletes all ${count} ${count === 1 ? "page" : "pages"} in “${from}” from “${ws.name}”.`
-    : `This deletes all ${count} ${count === 1 ? "page" : "pages"} in “${from}”.`;
-  $("delete-cat-submit").textContent =
-    `Delete ${count} ${count === 1 ? "page" : "pages"}`;
+    ? `This deletes all ${count} ${
+      count === 1 ? "page" : "pages"
+    } in “${from}” from “${ws.name}”.`
+    : `This deletes all ${count} ${
+      count === 1 ? "page" : "pages"
+    } in “${from}”.`;
+  $("delete-cat-submit").textContent = `Delete ${count} ${
+    count === 1 ? "page" : "pages"
+  }`;
   $("delete-cat-error").textContent = "";
   showDialog("delete-category-dialog");
 });
@@ -6554,7 +8980,8 @@ handleForm(
   "delete-cat-error",
   async () => {
     const from = state.renamingCategory;
-    const targetWsId = state.renamingWorkspaceId || singleEffectiveWorkspace()?.id;
+    const targetWsId = state.renamingWorkspaceId ||
+      singleEffectiveWorkspace()?.id;
     if (!from || !targetWsId) {
       throw new Error("Category no longer exists. Reload.");
     }
@@ -6631,7 +9058,11 @@ function lockedPinnedReorderRow(count) {
     grip,
     dot(PINNED_CATEGORY),
     el("span", "reorder-cat-name", PINNED_CATEGORY),
-    el("span", "reorder-cat-count", `${count} ${count === 1 ? "page" : "pages"}`),
+    el(
+      "span",
+      "reorder-cat-count",
+      `${count} ${count === 1 ? "page" : "pages"}`,
+    ),
     el("span", "reorder-cat-arrows", "Always first"),
   );
   return li;
@@ -6697,29 +9128,31 @@ function renderReorderCategoriesList() {
       const arrows = el("span", "reorder-cat-arrows");
       const upBtn = el("button", "reorder-cat-arrow", "↑");
       upBtn.type = "button";
-      upBtn.title = `Move “${name}” up`;
+      upBtn.dataset.tip = `Move “${name}” up`;
       upBtn.setAttribute("aria-label", `Move ${name} up`);
       upBtn.disabled = idx === 0;
       upBtn.addEventListener("click", () => {
         if (idx === 0) return;
-        [state.reorderingCategories[idx - 1], state.reorderingCategories[idx]] = [
-          state.reorderingCategories[idx],
-          state.reorderingCategories[idx - 1],
-        ];
+        [state.reorderingCategories[idx - 1], state.reorderingCategories[idx]] =
+          [
+            state.reorderingCategories[idx],
+            state.reorderingCategories[idx - 1],
+          ];
         renderReorderCategoriesList();
       });
 
       const downBtn = el("button", "reorder-cat-arrow", "↓");
       downBtn.type = "button";
-      downBtn.title = `Move “${name}” down`;
+      downBtn.dataset.tip = `Move “${name}” down`;
       downBtn.setAttribute("aria-label", `Move ${name} down`);
       downBtn.disabled = idx === names.length - 1;
       downBtn.addEventListener("click", () => {
         if (idx >= names.length - 1) return;
-        [state.reorderingCategories[idx + 1], state.reorderingCategories[idx]] = [
-          state.reorderingCategories[idx],
-          state.reorderingCategories[idx + 1],
-        ];
+        [state.reorderingCategories[idx + 1], state.reorderingCategories[idx]] =
+          [
+            state.reorderingCategories[idx],
+            state.reorderingCategories[idx + 1],
+          ];
         renderReorderCategoriesList();
       });
 
@@ -6818,13 +9251,20 @@ function prepareImport(snapshot, { fromFile = false } = {}) {
   if (snapshot.groups.some((group) => !group || !Number.isInteger(group.id))) {
     throw new Error("Imported groups must have integer IDs.");
   }
-  // Live windows often contain extension, DevTools, or still-loading tabs; skip them.
+  // Live windows often contain DevTools or still-loading tabs; skip them.
   const supported = snapshot.tabs.filter((tab) => {
     if (!tab || typeof tab !== "object" || typeof tab.url !== "string") {
       return false;
     }
     try {
-      return ["http:", "https:", "chrome:", "about:", "file:"].includes(
+      return [
+        "http:",
+        "https:",
+        "chrome:",
+        "chrome-extension:",
+        "about:",
+        "file:",
+      ].includes(
         new URL(tab.url).protocol,
       );
     } catch {
@@ -6847,7 +9287,9 @@ function prepareImport(snapshot, { fromFile = false } = {}) {
   $("import-title").textContent = fromFile
     ? "Choose pages to import"
     : "Save open pages";
-  $("confirm-import").textContent = fromFile ? "Import selected" : "Save selected";
+  $("confirm-import").textContent = fromFile
+    ? "Import selected"
+    : "Save selected";
   const targetWsId = defaultTargetWorkspaceId();
   populateWorkspaceSelect($("import-workspace"), targetWsId);
   $("import-workspace-wrap").hidden = state.workspaces.length < 2;
@@ -6871,22 +9313,28 @@ function renderImportList(targetWorkspaceId) {
   );
   const fresh = savedFlags.filter((saved) => !saved).length;
   const notes = [
-    repeats ? `${repeats} repeated ${repeats === 1 ? "tab" : "tabs"} merged` : "",
-    skipped ? `${skipped} unsupported ${skipped === 1 ? "tab" : "tabs"} skipped` : "",
+    repeats
+      ? `${repeats} repeated ${repeats === 1 ? "tab" : "tabs"} merged`
+      : "",
+    skipped
+      ? `${skipped} unsupported ${skipped === 1 ? "tab" : "tabs"} skipped`
+      : "",
   ].filter(Boolean);
   $("import-description").textContent =
     `${importable.length} pages found, ${fresh} new${
       notes.length ? `, ${notes.join(", ")}` : ""
-    }. Saved pages start unchecked; checking one updates it instead of adding a copy.`;
+    }. Saved pages, browser and extension pages, and TabLibrary start unchecked; checking a saved page updates it instead of adding a copy.`;
   $("import-list").replaceChildren(...importable.map((tab, index) => {
     const saved = savedFlags[index];
+    const web = isImportPreselected(tab.url, location.origin);
     const otherWs = !saved ? otherByKey.get(canonicalUrlKey(tab.url)) : null;
     const label = el("label", "import-row");
     const checkbox = el("input");
     checkbox.type = "checkbox";
     checkbox.value = String(index);
-    checkbox.checked = !saved;
+    checkbox.checked = !saved && web;
     checkbox.dataset.existing = String(saved);
+    checkbox.dataset.web = String(web);
     checkbox.addEventListener("change", updateSelection);
     const info = host(tab.url);
     const avatar = el("span", "avatar", info.name.charAt(0).toUpperCase());
@@ -6921,7 +9369,11 @@ function updateSelection() {
 
 for (
   const [id, predicate] of [
-    ["select-new", (input) => input.dataset.existing !== "true"],
+    [
+      "select-new",
+      (input) =>
+        input.dataset.existing !== "true" && input.dataset.web === "true",
+    ],
     ["select-all", () => true],
     ["select-none", () => false],
   ]
@@ -6990,7 +9442,9 @@ handleForm("import-form", "import-dialog", "import-error", async () => {
   const targetWsName = workspaceById(targetWsId)?.name || targetWsId;
   const addedCount = selected.length - updatedCount;
   const summary = [
-    addedCount ? `${addedCount} ${addedCount === 1 ? "page" : "pages"} saved` : "",
+    addedCount
+      ? `${addedCount} ${addedCount === 1 ? "page" : "pages"} saved`
+      : "",
     updatedCount ? `${updatedCount} updated` : "",
   ].filter(Boolean).join(", ");
   await save(next, summary, {
@@ -7438,7 +9892,7 @@ function renderBpRows() {
 
       const rmBtn = el("button", "bp-remove", "×");
       rmBtn.type = "button";
-      rmBtn.title = "Remove profile";
+      rmBtn.dataset.tip = "Remove profile";
       rmBtn.setAttribute("aria-label", "Remove profile");
       rmBtn.addEventListener("click", () => {
         bpDraftRows.splice(idx, 1);
@@ -7621,7 +10075,9 @@ $("bp-local-state-file").addEventListener("change", async (event) => {
     bpDraftRows = imported;
     renderBpRows();
     toast(
-      `Loaded ${imported.length} profile${imported.length === 1 ? "" : "s"} — click Save profiles to apply`,
+      `Loaded ${imported.length} profile${
+        imported.length === 1 ? "" : "s"
+      } — click Save profiles to apply`,
     );
   } catch (error) {
     console.error(error);
@@ -7662,7 +10118,10 @@ $("bp-refresh-browsers").addEventListener("click", async () => {
     syncOpenTargetDialogsAfterRefresh();
     const targetBrowser = list.find((b) => b.id === bpActiveBrowserId) ||
       list.find((b) => b.permissionDenied);
-    if (!targetBrowser || !targetBrowser.permissionDenied || targetBrowser.profiles?.length) {
+    if (
+      !targetBrowser || !targetBrowser.permissionDenied ||
+      targetBrowser.profiles?.length
+    ) {
       loadBpDraftForBrowser(bpActiveBrowserId);
       toast("Browser profiles refreshed");
     } else {
@@ -7676,47 +10135,58 @@ $("bp-refresh-browsers").addEventListener("click", async () => {
   }
 });
 
-handleForm("browser-profiles-form", "browser-profiles-dialog", "bp-error", async () => {
-  const browserId = bpActiveBrowserId;
-  const existingSaved = Array.isArray(state.configuredProfiles?.[browserId])
-    ? state.configuredProfiles[browserId]
-    : [];
-  const workspacesById = new Map(
-    existingSaved
-      .filter((p) => Array.isArray(p.workspaces) && p.workspaces.length)
-      .map((p) => [p.id, p.workspaces]),
-  );
+handleForm(
+  "browser-profiles-form",
+  "browser-profiles-dialog",
+  "bp-error",
+  async () => {
+    const browserId = bpActiveBrowserId;
+    const existingSaved = Array.isArray(state.configuredProfiles?.[browserId])
+      ? state.configuredProfiles[browserId]
+      : [];
+    const workspacesById = new Map(
+      existingSaved
+        .filter((p) => Array.isArray(p.workspaces) && p.workspaces.length)
+        .map((p) => [p.id, p.workspaces]),
+    );
 
-  const profiles = [];
-  for (const row of bpDraftRows) {
-    const id = (row.id || "").trim();
-    const name = (row.name || "").trim();
-    const email = (row.email || "").trim();
-    if (!id && !name && !email) continue;
-    if (!id) {
-      throw new Error(
-        `Enter a Profile directory (e.g. Default or Profile 1) for "${name || email}".`,
-      );
+    const profiles = [];
+    for (const row of bpDraftRows) {
+      const id = (row.id || "").trim();
+      const name = (row.name || "").trim();
+      const email = (row.email || "").trim();
+      if (!id && !name && !email) continue;
+      if (!id) {
+        throw new Error(
+          `Enter a Profile directory (e.g. Default or Profile 1) for "${
+            name || email
+          }".`,
+        );
+      }
+      const existingWs = browserId === "edge" ? workspacesById.get(id) : null;
+      profiles.push({
+        id,
+        name: name || id,
+        ...(email ? { email } : {}),
+        ...(existingWs ? { workspaces: existingWs } : {}),
+      });
     }
-    const existingWs = browserId === "edge" ? workspacesById.get(id) : null;
-    profiles.push({
-      id,
-      name: name || id,
-      ...(email ? { email } : {}),
-      ...(existingWs ? { workspaces: existingWs } : {}),
-    });
-  }
 
-  const result = await apiRequest("/api/browser-profiles", {
-    method: "PUT",
-    auth: true,
-    body: { browserId, profiles },
-    fallbackError: "Could not save browser profiles.",
-  });
-  applyBrowsersPayload(result);
-  syncOpenTargetDialogsAfterRefresh();
-  toast(profiles.length ? "Browser profiles saved" : "Manual browser profiles cleared");
-});
+    const result = await apiRequest("/api/browser-profiles", {
+      method: "PUT",
+      auth: true,
+      body: { browserId, profiles },
+      fallbackError: "Could not save browser profiles.",
+    });
+    applyBrowsersPayload(result);
+    syncOpenTargetDialogsAfterRefresh();
+    toast(
+      profiles.length
+        ? "Browser profiles saved"
+        : "Manual browser profiles cleared",
+    );
+  },
+);
 
 async function loadBrowsers() {
   try {
@@ -7767,7 +10237,11 @@ async function openUrlsViaServer(
   return { opened: count, newWindow: openedInNewWindow };
 }
 
-function openSingleTab(tab, explicitTarget = undefined) {
+/**
+ * Opens one page. Without an explicit destination, an already open tab for the
+ * page is focused instead of opening another.
+ */
+async function openSingleTab(tab, explicitTarget = undefined) {
   const target = explicitTarget !== undefined
     ? normalizeOpenTarget(explicitTarget)
     : resolveEffectiveOpenTarget(
@@ -7777,13 +10251,39 @@ function openSingleTab(tab, explicitTarget = undefined) {
       state.browsersLoaded,
     );
   if (!target) {
-    globalThis.open(tab.url, "_blank", "noopener,noreferrer");
+    if (
+      !globalThis.chrome?.runtime?.sendMessage ||
+      explicitTarget !== undefined ||
+      !/^https?:/i.test(tab.url)
+    ) {
+      globalThis.open(tab.url, "_blank", "noopener,noreferrer");
+    } else if (await focusOpenTab(tab.url)) {
+      toast("Switched to the open page");
+    } else {
+      try {
+        await openUrlsViaServer([tab.url], { silent: true });
+      } catch (error) {
+        toast(error.message);
+      }
+    }
     return;
   }
   runTargetedOpen([tab.url], target, {
     newWindow: false,
     label: formatOpenTarget(target, state.browsers),
   });
+}
+
+async function openBackgroundTab(tab) {
+  await sendExtensionMessage(savedExtensionId(), {
+    type: "TAB_LIBRARY_OPEN_SET",
+    title: tab.title || tab.url || "TabLibrary",
+    urls: [tab.url],
+    newWindow: false,
+    group: false,
+    active: false,
+  });
+  toast("Opened page in a background tab");
 }
 
 function savedExtensionId() {
@@ -7806,14 +10306,20 @@ async function dispatchOpenSet({ title, urls, newWindow, group }) {
   });
   if (group && response.grouped === false) {
     toast(
-      `Opened ${response.opened} ${response.opened === 1 ? "page" : "pages"} in a new window (tab grouping unavailable)`,
+      `Opened ${response.opened} ${
+        response.opened === 1 ? "page" : "pages"
+      } in a new window (tab grouping unavailable)`,
     );
   } else if (group && response.grouped) {
     toast(
-      `Opened ${response.opened} ${response.opened === 1 ? "page" : "pages"} in a new tab group`,
+      `Opened ${response.opened} ${
+        response.opened === 1 ? "page" : "pages"
+      } in a new tab group`,
     );
   } else {
-    toast(`Opened ${response.opened} ${response.opened === 1 ? "page" : "pages"}`);
+    toast(
+      `Opened ${response.opened} ${response.opened === 1 ? "page" : "pages"}`,
+    );
   }
 }
 
@@ -7879,7 +10385,8 @@ async function executeOpenGroups({
   let totalOpened = 0;
   for (const group of groups) {
     const urls = group.tabs.map((t) => t.url);
-    const grouped = wantGrouped && urls.length > 1 && !group.target?.workspaceId;
+    const grouped = wantGrouped && urls.length > 1 &&
+      !group.target?.workspaceId;
     if (!group.target && globalThis.chrome?.runtime?.sendMessage) {
       try {
         await sendExtensionMessage(savedExtensionId(), {
@@ -8089,12 +10596,11 @@ function updateWorkspaceOpenHelp() {
   }
   const wsTabs = state.allTabs.filter((t) => t.workspaceId === ws.id);
   const catNames = [...new Set(wsTabs.map((t) => t.category).filter(Boolean))];
-  const inheritingCats = catNames.filter((c) =>
-    getCategoryOpenSetting(ws, c) === null
-  ).length;
-  const inheritingPages = wsTabs.filter((t) =>
-    resolvePageOpenTarget(t, ws).from === "library"
-  ).length;
+  const inheritingCats =
+    catNames.filter((c) => getCategoryOpenSetting(ws, c) === null).length;
+  const inheritingPages =
+    wsTabs.filter((t) => resolvePageOpenTarget(t, ws).from === "library")
+      .length;
   help.textContent = `${inheritingCats} ${
     inheritingCats === 1 ? "category" : "categories"
   } and ${inheritingPages} ${
@@ -8105,9 +10611,7 @@ function updateWorkspaceOpenHelp() {
 function openWorkspaceDialog(ws = null, { focusOpensIn = false } = {}) {
   state.editingWorkspace = ws?.id ?? null;
   wsHandleTouched = Boolean(ws);
-  $("workspace-dialog-title").textContent = ws
-    ? "Edit Library"
-    : "New Library";
+  $("workspace-dialog-title").textContent = ws ? "Edit Library" : "New Library";
   $("ws-name").value = ws?.name || "";
   if (ws) {
     $("ws-handle").value = ws.id;
@@ -8183,79 +10687,84 @@ $("ws-copy-url").addEventListener("click", async () => {
   }
 });
 
-handleForm("workspace-form", "workspace-dialog", "workspace-error", async () => {
-  const name = $("ws-name").value.trim();
-  if (!name) throw new Error("A library name is required.");
-  const duplicate = state.workspaces.find((ws) =>
-    ws.id !== state.editingWorkspace &&
-    ws.name.trim().toLowerCase() === name.toLowerCase()
-  );
-  if (duplicate) throw new Error("A library with this name already exists.");
-
-  const handle = $("ws-handle").value.trim().toLowerCase();
-  if (!WORKSPACE_HANDLE_RE.test(handle)) {
-    throw new Error(
-      "Handle must use lowercase letters, numbers, and hyphens (e.g. test-ws-1).",
+handleForm(
+  "workspace-form",
+  "workspace-dialog",
+  "workspace-error",
+  async () => {
+    const name = $("ws-name").value.trim();
+    if (!name) throw new Error("A library name is required.");
+    const duplicate = state.workspaces.find((ws) =>
+      ws.id !== state.editingWorkspace &&
+      ws.name.trim().toLowerCase() === name.toLowerCase()
     );
-  }
-  if (handle === "all") {
-    throw new Error('The handle "all" is reserved.');
-  }
-  const duplicateHandle = state.workspaces.find((ws) =>
-    ws.id !== state.editingWorkspace &&
-    ws.id.toLowerCase() === handle
-  );
-  if (duplicateHandle) {
-    throw new Error(`Handle "${handle}" is already in use.`);
-  }
+    if (duplicate) throw new Error("A library with this name already exists.");
 
-  const next = structuredClone(state.data);
-  let switchToId = null;
-  let renamedCurrent = null;
-  if (state.editingWorkspace) {
-    const oldId = state.editingWorkspace;
-    const ws = next.workspaces.find((item) => item.id === oldId);
-    if (!ws) throw new Error("Library no longer exists. Reload.");
-    ws.name = name;
-    if (handle !== oldId) {
-      ws.id = handle;
-      for (const tab of next.tabs) {
-        if (tab.workspaceId === oldId) tab.workspaceId = handle;
+    const handle = $("ws-handle").value.trim().toLowerCase();
+    if (!WORKSPACE_HANDLE_RE.test(handle)) {
+      throw new Error(
+        "Handle must use lowercase letters, numbers, and hyphens (e.g. test-ws-1).",
+      );
+    }
+    if (handle === "all") {
+      throw new Error('The handle "all" is reserved.');
+    }
+    const duplicateHandle = state.workspaces.find((ws) =>
+      ws.id !== state.editingWorkspace &&
+      ws.id.toLowerCase() === handle
+    );
+    if (duplicateHandle) {
+      throw new Error(`Handle "${handle}" is already in use.`);
+    }
+
+    const next = structuredClone(state.data);
+    let switchToId = null;
+    let renamedCurrent = null;
+    if (state.editingWorkspace) {
+      const oldId = state.editingWorkspace;
+      const ws = next.workspaces.find((item) => item.id === oldId);
+      if (!ws) throw new Error("Library no longer exists. Reload.");
+      ws.name = name;
+      if (handle !== oldId) {
+        ws.id = handle;
+        for (const tab of next.tabs) {
+          if (tab.workspaceId === oldId) tab.workspaceId = handle;
+        }
+        if (state.selectedLibraries.includes(oldId)) renamedCurrent = handle;
       }
-      if (state.selectedLibraries.includes(oldId)) renamedCurrent = handle;
+      if (state.wsColor === null) delete ws.color;
+      else ws.color = state.wsColor;
+      const nextOpenTarget = decodeOpenTarget($("ws-open-target").value);
+      if (nextOpenTarget) ws.openTarget = nextOpenTarget;
+      else delete ws.openTarget;
+    } else {
+      const created = { id: handle, name, archived: false };
+      if (state.wsColor !== null) created.color = state.wsColor;
+      const nextOpenTarget = decodeOpenTarget($("ws-open-target").value);
+      if (nextOpenTarget) created.openTarget = nextOpenTarget;
+      next.workspaces.push(created);
+      switchToId = handle;
     }
-    if (state.wsColor === null) delete ws.color;
-    else ws.color = state.wsColor;
-    const nextOpenTarget = decodeOpenTarget($("ws-open-target").value);
-    if (nextOpenTarget) ws.openTarget = nextOpenTarget;
-    else delete ws.openTarget;
-  } else {
-    const created = { id: handle, name, archived: false };
-    if (state.wsColor !== null) created.color = state.wsColor;
-    const nextOpenTarget = decodeOpenTarget($("ws-open-target").value);
-    if (nextOpenTarget) created.openTarget = nextOpenTarget;
-    next.workspaces.push(created);
-    switchToId = handle;
-  }
-  const previousEditingId = state.editingWorkspace;
-  await save(next, previousEditingId ? "Library updated" : "Library created");
-  if (previousEditingId && handle !== previousEditingId) {
-    const savedNote = loadWorkspaceOrgNote(previousEditingId);
-    if (savedNote) {
-      saveWorkspaceOrgNote(handle, savedNote);
-      saveWorkspaceOrgNote(previousEditingId, "");
+    const previousEditingId = state.editingWorkspace;
+    await save(next, previousEditingId ? "Library updated" : "Library created");
+    if (previousEditingId && handle !== previousEditingId) {
+      const savedNote = loadWorkspaceOrgNote(previousEditingId);
+      if (savedNote) {
+        saveWorkspaceOrgNote(handle, savedNote);
+        saveWorkspaceOrgNote(previousEditingId, "");
+      }
     }
-  }
-  if (renamedCurrent) {
-    setSelectedLibraries(
-      state.selectedLibraries.map((id) =>
-        id === previousEditingId ? renamedCurrent : id
-      ),
-    );
-  } else if (switchToId) {
-    switchWorkspace(switchToId);
-  }
-});
+    if (renamedCurrent) {
+      setSelectedLibraries(
+        state.selectedLibraries.map((id) =>
+          id === previousEditingId ? renamedCurrent : id
+        ),
+      );
+    } else if (switchToId) {
+      switchWorkspace(switchToId);
+    }
+  },
+);
 
 async function archiveWorkspaceToSnapshot(ws) {
   if (!state.allTabs.some((tab) => tab.workspaceId === ws.id)) {
@@ -8327,7 +10836,9 @@ function openDeleteWorkspaceDialog(ws) {
     state.allTabs.filter((tab) => tab.workspaceId === ws.id).length;
   $("delete-ws-title").textContent = `Delete “${ws.name}”?`;
   $("delete-ws-desc").textContent = pageCount > 0
-    ? `This library contains ${pageCount} ${pageCount === 1 ? "page" : "pages"}, which will be moved to the library selected below before “${ws.name}” is deleted.`
+    ? `This library contains ${pageCount} ${
+      pageCount === 1 ? "page" : "pages"
+    }, which will be moved to the library selected below before “${ws.name}” is deleted.`
     : `This empty library (“/ws/${ws.id}”) will be deleted.`;
 
   const reassignWrap = $("delete-ws-reassign-wrap");
@@ -8385,7 +10896,9 @@ handleForm(
     );
     state.deletingWorkspace = null;
     if (state.selectedLibraries.includes(ws.id)) {
-      setSelectedLibraries(state.selectedLibraries.filter((id) => id !== ws.id));
+      setSelectedLibraries(
+        state.selectedLibraries.filter((id) => id !== ws.id),
+      );
     }
   },
 );
@@ -8416,7 +10929,10 @@ function syncMergeTargetOptions(preferredTarget = null) {
   const pageCounts = new Map();
   for (const tab of state.allTabs) {
     if (selectedIds.has(tab.workspaceId)) {
-      pageCounts.set(tab.workspaceId, (pageCounts.get(tab.workspaceId) ?? 0) + 1);
+      pageCounts.set(
+        tab.workspaceId,
+        (pageCounts.get(tab.workspaceId) ?? 0) + 1,
+      );
     }
   }
 
@@ -8471,9 +10987,10 @@ function updateMergeDialogState() {
     }
   }
 
-  $("merge-ws-count").textContent = `${selected.length} selected · ${totalPages} ${
-    totalPages === 1 ? "page" : "pages"
-  }`;
+  $("merge-ws-count").textContent =
+    `${selected.length} selected · ${totalPages} ${
+      totalPages === 1 ? "page" : "pages"
+    }`;
 
   const targetVal = $("merge-ws-target").value;
   const isNew = selected.length >= 2 && targetVal === NEW_WORKSPACE_OPTION;
@@ -8506,20 +11023,20 @@ function updateMergeDialogState() {
     if (isNew) {
       const targetName = $("merge-ws-new-name").value.trim() ||
         "your new library";
-      summary.textContent =
-        `Moves all ${totalPages} ${
-          totalPages === 1 ? "page" : "pages"
-        } into “${targetName}” and removes the ${selected.length} source libraries.${dupeNote}`;
+      summary.textContent = `Moves all ${totalPages} ${
+        totalPages === 1 ? "page" : "pages"
+      } into “${targetName}” and removes the ${selected.length} source libraries.${dupeNote}`;
     } else {
       const destWs = workspaceById(targetVal);
       const removedNames = selected
         .filter((ws) => ws.id !== targetVal)
         .map((ws) => `“${ws.name}”`)
         .join(", ");
-      summary.textContent =
-        `Moves all ${totalPages} ${
-          totalPages === 1 ? "page" : "pages"
-        } into “${destWs?.name || targetVal}” and removes ${removedNames}.${dupeNote}`;
+      summary.textContent = `Moves all ${totalPages} ${
+        totalPages === 1 ? "page" : "pages"
+      } into “${
+        destWs?.name || targetVal
+      }” and removes ${removedNames}.${dupeNote}`;
     }
   }
 
@@ -8596,7 +11113,9 @@ $("merge-ws-new-handle").addEventListener("input", () => {
   const lower = $("merge-ws-new-handle").value.toLowerCase();
   if ($("merge-ws-new-handle").value !== lower) {
     $("merge-ws-new-handle").value = lower;
-    if (cursor !== null) $("merge-ws-new-handle").setSelectionRange(cursor, cursor);
+    if (cursor !== null) {
+      $("merge-ws-new-handle").setSelectionRange(cursor, cursor);
+    }
   }
   updateMergeUrlPreview();
 });
@@ -8682,9 +11201,8 @@ handleForm(
       destName = targetWs.name;
     }
 
-    const totalPages = next.tabs.filter((tab) =>
-      tab.workspaceId === destId
-    ).length;
+    const totalPages =
+      next.tabs.filter((tab) => tab.workspaceId === destId).length;
     const mergedOrder = [];
     const seenOrder = new Set();
     for (const srcWs of selectedList) {
@@ -8755,7 +11273,9 @@ function exportDisplayedJson() {
   const filtered = hasSearchFilters();
   if (!filtered && !state.selectedLibraries.length) {
     downloadJson(state.data, "tablibrary-all-workspaces.json");
-    toast(`Exported ${tabs.length} ${tabs.length === 1 ? "page" : "pages"} to JSON`);
+    toast(
+      `Exported ${tabs.length} ${tabs.length === 1 ? "page" : "pages"} to JSON`,
+    );
     return;
   }
   const wsIds = new Set(tabs.map((tab) => tab.workspaceId));
@@ -8777,7 +11297,9 @@ function exportDisplayedJson() {
       : `${ws.id}-tabs.json`
     : "tablibrary-selected-tabs.json";
   downloadJson(payload, filename);
-  toast(`Exported ${tabs.length} ${tabs.length === 1 ? "page" : "pages"} to JSON`);
+  toast(
+    `Exported ${tabs.length} ${tabs.length === 1 ? "page" : "pages"} to JSON`,
+  );
 }
 
 // Organize workspace with AI + Deterministic Exact-URL Deduplication
@@ -8912,8 +11434,9 @@ function refreshOrgStep1() {
   const dupCount = orgState.exactDuplicates.length;
   $("org-exact-callout").hidden = dupCount === 0;
   if (dupCount > 0) {
-    $("org-exact-count").textContent =
-      `${dupCount} exact ${dupCount === 1 ? "duplicate" : "duplicates"} found locally`;
+    $("org-exact-count").textContent = `${dupCount} exact ${
+      dupCount === 1 ? "duplicate" : "duplicates"
+    } found locally`;
   }
 
   $("org-batch-wrap").hidden = orgState.batches.length <= 1;
@@ -8923,7 +11446,9 @@ function refreshOrgStep1() {
         const opt = el(
           "option",
           "",
-          `Batch ${idx + 1} of ${orgState.batches.length} (${batch.length} pages)`,
+          `Batch ${
+            idx + 1
+          } of ${orgState.batches.length} (${batch.length} pages)`,
         );
         opt.value = String(idx);
         return opt;
@@ -8987,8 +11512,9 @@ function buildStep2Prompt() {
   const dupNote = orgState.exactDuplicates.length
     ? ` · ${orgState.exactDuplicates.length} exact duplicates pre-detected`
     : "";
-  $("org-payload-summary").textContent =
-    `${pageCount} ${pageCount === 1 ? "page" : "pages"} prepared (~${estimatedTokens.toLocaleString()} tokens)${dupNote}.`;
+  $("org-payload-summary").textContent = `${pageCount} ${
+    pageCount === 1 ? "page" : "pages"
+  } prepared (~${estimatedTokens.toLocaleString()} tokens)${dupNote}.`;
   $("org-prompt-preview").textContent = prompt;
 }
 
@@ -9311,10 +11837,14 @@ handleForm("organize-form", "organize-dialog", "org-error", async () => {
   if (updatedCount) parts.push(`${updatedCount} updated`);
   if (removedCount) parts.push(`${removedCount} removed`);
   const stagedId = orgState.stagedPlanId;
-  await save(nextData, `Organized ${orgState.workspace.name} (${parts.join(", ")})`, {
-    snapshotLabel: `Before AI organize · ${orgState.workspace.name}`,
-    undoable: true,
-  });
+  await save(
+    nextData,
+    `Organized ${orgState.workspace.name} (${parts.join(", ")})`,
+    {
+      snapshotLabel: `Before AI organize · ${orgState.workspace.name}`,
+      undoable: true,
+    },
+  );
   if (stagedId) {
     orgState.stagedPlanId = null;
     await deleteStagedPlan(stagedId).catch((err) => console.error(err));
@@ -9333,7 +11863,9 @@ function renderStagedPlanBanner() {
   const counts = [];
   if (latest.updatesCount) {
     counts.push(
-      `${latest.updatesCount} ${latest.updatesCount === 1 ? "update" : "updates"}`,
+      `${latest.updatesCount} ${
+        latest.updatesCount === 1 ? "update" : "updates"
+      }`,
     );
   }
   if (latest.removalsCount) {
@@ -9449,7 +11981,8 @@ async function openStagedPlanReview(
   orgState.workspaceTabs = wsTabs;
   orgState.stagedPlanId = staged.id;
   orgState.plan = {
-    summary: staged.summary || rawPlan.summary || "Staged MCP organization plan",
+    summary: staged.summary || rawPlan.summary ||
+      "Staged MCP organization plan",
     removals,
     updates,
     newCategories: [...newCatSet].sort((a, b) => a.localeCompare(b)),
@@ -9458,7 +11991,8 @@ async function openStagedPlanReview(
   };
 
   $("org-dialog-title").textContent = `Review AI plan for “${ws.name}”`;
-  $("org-dialog-sub").textContent = `Staged via MCP · ${wsTabs.length} pages in library`;
+  $("org-dialog-sub").textContent =
+    `Staged via MCP · ${wsTabs.length} pages in library`;
   renderOrgStep3();
   setOrgStep(3);
   showDialog("organize-dialog");
@@ -9490,12 +12024,11 @@ function openRestoreLibraryDialog(id, conflict) {
   restoringArchive = { id, conflict };
   restoreHandleTouched = false;
   $("restore-lib-title").textContent = `Restore “${conflict.originalName}”`;
-  $("restore-lib-desc").textContent =
-    conflict.nameTaken && conflict.handleTaken
-      ? `A library named “${conflict.originalName}” (/ws/${conflict.originalHandle}) already exists. Choose a new name and handle to restore into.`
-      : conflict.nameTaken
-      ? `A library named “${conflict.originalName}” already exists. Choose a new name to restore into.`
-      : `The handle “/ws/${conflict.originalHandle}” is already in use. Choose a new handle to restore into.`;
+  $("restore-lib-desc").textContent = conflict.nameTaken && conflict.handleTaken
+    ? `A library named “${conflict.originalName}” (/ws/${conflict.originalHandle}) already exists. Choose a new name and handle to restore into.`
+    : conflict.nameTaken
+    ? `A library named “${conflict.originalName}” already exists. Choose a new name to restore into.`
+    : `The handle “/ws/${conflict.originalHandle}” is already in use. Choose a new handle to restore into.`;
   $("restore-lib-name").value = conflict.suggestedName ||
     `${conflict.originalName} (restored)`;
   $("restore-lib-handle").value = conflict.suggestedHandle || "";
@@ -9607,16 +12140,24 @@ function makeHistoryRow(entry) {
     const titleWrap = el("div", "history-meta-title");
     if (entry.workspace) titleWrap.append(workspaceDot(entry.workspace));
     titleWrap.append(
-      el("strong", "", entry.workspace?.name || entry.label || `Archive #${entry.id}`),
+      el(
+        "strong",
+        "",
+        entry.workspace?.name || entry.label || `Archive #${entry.id}`,
+      ),
       el("span", "history-badge", "Archived"),
     );
-    const handleText = entry.workspace?.id ? `/ws/${entry.workspace.id} · ` : "";
+    const handleText = entry.workspace?.id
+      ? `/ws/${entry.workspace.id} · `
+      : "";
     meta.append(
       titleWrap,
       el(
         "span",
         "",
-        `${stamp} · ${handleText}${entry.pages} ${entry.pages === 1 ? "page" : "pages"}`,
+        `${stamp} · ${handleText}${entry.pages} ${
+          entry.pages === 1 ? "page" : "pages"
+        }`,
       ),
     );
   } else {
@@ -9628,7 +12169,9 @@ function makeHistoryRow(entry) {
       el(
         "span",
         "",
-        `${stamp} · ${entry.pages} ${entry.pages === 1 ? "page" : "pages"} · rev ${entry.revision}`,
+        `${stamp} · ${entry.pages} ${
+          entry.pages === 1 ? "page" : "pages"
+        } · rev ${entry.revision}`,
       ),
     );
   }
@@ -9676,7 +12219,11 @@ function makeHistoryRow(entry) {
     try {
       await deleteSnapshotEntry(entry.id);
       await refreshHistory();
-      toast(isArchive ? "Deleted archived library snapshot" : `Deleted snapshot #${entry.id}`);
+      toast(
+        isArchive
+          ? "Deleted archived library snapshot"
+          : `Deleted snapshot #${entry.id}`,
+      );
     } catch (error) {
       console.error(error);
       $("history-error").textContent = error.message;
@@ -9774,7 +12321,6 @@ for (const dialog of document.querySelectorAll("dialog")) {
       if (dialog.id === "organize-dialog") orgState.stagedPlanId = null;
       syncUrl({ pushHistory: false });
     }
-    if (!document.querySelector("dialog[open]")) focusSearch();
   });
 }
 
@@ -9788,8 +12334,21 @@ try {
   const initialAddUrl = startupUrl.searchParams.get("url");
   const initialAddTitle = startupUrl.searchParams.get("title");
   const initialReviewPlan = startupUrl.searchParams.get("reviewPlan");
+  const initialVault = startupUrl.searchParams.get("vault");
+  const initialPane = startupUrl.searchParams.get("pane");
   let stripped = false;
-  for (const key of ["import", "ext", "add", "url", "title", "reviewPlan"]) {
+  for (
+    const key of [
+      "import",
+      "ext",
+      "add",
+      "url",
+      "title",
+      "reviewPlan",
+      "vault",
+      "pane",
+    ]
+  ) {
     if (startupUrl.searchParams.has(key)) {
       startupUrl.searchParams.delete(key);
       stripped = true;
@@ -9809,7 +12368,13 @@ try {
     initialRoute.view !== "workspace" || initialReviewPlan,
   );
   $("search-kbd").textContent = `${MOD_KEY}/`;
+  $("lib-filter").dataset.tip = `Libraries · ${MOD_KEY};`;
+  $("lib-filter").setAttribute(
+    "aria-keyshortcuts",
+    IS_MAC ? "Meta+;" : "Control+;",
+  );
   $("order-menu-btn").replaceChildren(iconSvg("order"));
+  $("status-menu-btn").replaceChildren(moreVerticalIcon());
   await load();
   if (state.query) {
     if (promoteQueryTokens().libAdded) {
@@ -9841,10 +12406,12 @@ try {
   } else if (initialAdd === "1" && initialAddUrl) {
     syncUrl({ pushHistory: false });
     const prefill = { url: initialAddUrl, title: initialAddTitle || "" };
-    openEditor(
-      findSavedPage(defaultTargetWorkspaceId(), initialAddUrl),
-      prefill,
-    );
+    const savedPage = findSavedPage(defaultTargetWorkspaceId(), initialAddUrl);
+    if (savedPage && PAGE_PANELS.includes(initialPane)) {
+      openPageDetails(savedPage, { panel: initialPane });
+    } else {
+      openEditor(savedPage, prefill);
+    }
   } else if (initialRoute.view === "history") {
     await openHistoryDialog({ pushHistory: false });
   } else if (initialRoute.view === "organize") {
@@ -9857,6 +12424,9 @@ try {
     await openStagedPlanReview(initialReviewPlan, null, {
       pushHistory: false,
     });
+  } else if (initialVault === "1") {
+    syncUrl({ pushHistory: false });
+    await openVaultManagerDialog();
   } else {
     syncUrl({ pushHistory: false });
   }

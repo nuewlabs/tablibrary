@@ -9,6 +9,7 @@ import {
   formatOperatorValue,
   getOperatorContext,
   hostNameOf,
+  noteMatchSnippet,
   parseStructuredQuery,
   removeQuerySpan,
   splitQueryTokens,
@@ -253,15 +254,26 @@ Deno.test("getOperatorContext detects active operators, quotes, lists, and negat
 });
 
 Deno.test("extractQueryChips and removeQuerySpan expose and remove structured chips cleanly", () => {
-  const q = '#chat -#stale site:github.com cat:"Needs Review" is:pinned -draft react #123';
+  const q =
+    '#chat -#stale site:github.com cat:"Needs Review" is:pinned -draft react #123';
   const chips = extractQueryChips(q);
   assert.deepEqual(
-    chips.map((c) => ({ kind: c.kind, negated: c.negated, label: c.label, dot: c.dot })),
+    chips.map((c) => ({
+      kind: c.kind,
+      negated: c.negated,
+      label: c.label,
+      dot: c.dot,
+    })),
     [
       { kind: "tag", negated: false, label: "#chat", dot: null },
       { kind: "tag", negated: true, label: "-#stale", dot: null },
       { kind: "site", negated: false, label: "site: github.com", dot: null },
-      { kind: "cat", negated: false, label: "Needs Review", dot: "Needs Review" },
+      {
+        kind: "cat",
+        negated: false,
+        label: "Needs Review",
+        dot: "Needs Review",
+      },
       { kind: "is", negated: false, label: "is: pinned", dot: null },
       { kind: "word", negated: true, label: "-draft", dot: null },
     ],
@@ -302,7 +314,9 @@ Deno.test("extractQueryChips and removeQuerySpan expose and remove structured ch
   assert.equal(split.remainder, "react #123");
 
   // lib: / ws: / -lib: support
-  const libParsed = parseStructuredQuery("lib:work,personal -ws:archive site:github.com");
+  const libParsed = parseStructuredQuery(
+    "lib:work,personal -ws:archive site:github.com",
+  );
   assert.deepEqual(libParsed.libraries, [["work", "personal"]]);
   assert.deepEqual(libParsed.negLibraries, [["archive"]]);
   assert.deepEqual(libParsed.sites, [["github.com"]]);
@@ -373,6 +387,49 @@ Deno.test("is:note and note: operators filter notes without affecting plain sear
     ],
   );
 
+  // is:login / -is:login uses non-secret client loginPageIds context
+  const loginPageIds = new Set(["p1"]);
+  assert.deepEqual(
+    filterAndRankTabs(tabsWithNotes, "is:login", { loginPageIds }).map((r) =>
+      r.tab.libraryId
+    ),
+    ["p1"],
+  );
+  assert.deepEqual(
+    filterAndRankTabs(tabsWithNotes, "-is:login", { loginPageIds }).map((r) =>
+      r.tab.libraryId
+    ),
+    ["p2", "p3"],
+  );
+
+  // is:secure and is:open use non-secret page ID sets
+  const securePageIds = new Set(["p2"]);
+  const openPageIds = new Set(["p3"]);
+  assert.deepEqual(
+    filterAndRankTabs(tabsWithNotes, "is:secure", { securePageIds }).map((r) =>
+      r.tab.libraryId
+    ),
+    ["p2"],
+  );
+  assert.deepEqual(
+    filterAndRankTabs(tabsWithNotes, "-is:secure", { securePageIds }).map((r) =>
+      r.tab.libraryId
+    ),
+    ["p1", "p3"],
+  );
+  assert.deepEqual(
+    filterAndRankTabs(tabsWithNotes, "is:open", { openPageIds }).map((r) =>
+      r.tab.libraryId
+    ),
+    ["p3"],
+  );
+  assert.deepEqual(
+    filterAndRankTabs(tabsWithNotes, "-is:open", { openPageIds }).map((r) =>
+      r.tab.libraryId
+    ),
+    ["p1", "p2"],
+  );
+
   assert.deepEqual(getOperatorContext("lib:"), {
     kind: "lib",
     negated: false,
@@ -396,8 +453,25 @@ Deno.test("is:note and note: operators filter notes without affecting plain sear
     })),
     [
       { kind: "lib", raw: "lib:Default", label: "Default", isLibrary: true },
-      { kind: "lib", raw: "-lib:Archive", label: "-lib: Archive", isLibrary: false },
+      {
+        kind: "lib",
+        raw: "-lib:Archive",
+        label: "-lib: Archive",
+        isLibrary: false,
+      },
     ],
   );
   assert.equal(libSplit.remainder, "docs");
+});
+
+Deno.test("noteMatchSnippet excerpts the earliest note: match on one line", () => {
+  const md =
+    "## Failover\nCheck the primary\n\nreplica lag before every deploy window.";
+  assert.equal(
+    noteMatchSnippet(md, ["deploy", "primary"], 8),
+    "…eck the primary replica…",
+  );
+  assert.equal(noteMatchSnippet("short note", ["note"]), "short note");
+  assert.equal(noteMatchSnippet(md, ["missing"]), "");
+  assert.equal(noteMatchSnippet(undefined, ["x"]), "");
 });

@@ -15,12 +15,20 @@ Deno.test("pageKind recognizes pull requests, issues, tickets, docs, sheets, das
     ["https://github.com/acme/tab-sync/issues/4498", "issue", "#4498"],
     ["https://gitlab.com/acme/app/-/merge_requests/77", "pr", "!77"],
     ["https://acme.atlassian.net/browse/PROJ-1182", "ticket", "PROJ-1182"],
-    ["https://acme.atlassian.net/jira/software/c/projects/PROJ/boards/1?selectedIssue=PROJ-9", "ticket", "PROJ-9"],
+    [
+      "https://acme.atlassian.net/jira/software/c/projects/PROJ/boards/1?selectedIssue=PROJ-9",
+      "ticket",
+      "PROJ-9",
+    ],
     ["https://linear.app/acme/issue/ENG-42/fix-login", "ticket", "ENG-42"],
     ["https://docs.google.com/document/d/1Qx/edit", "doc", null],
     ["https://docs.google.com/spreadsheets/d/1Cm/edit", "sheet", null],
     ["https://acme.atlassian.net/wiki/spaces/PLAT/pages/88123", "doc", null],
-    ["https://grafana.acme.internal/d/svc-latency/service-latency", "dashboard", null],
+    [
+      "https://grafana.acme.internal/d/svc-latency/service-latency",
+      "dashboard",
+      null,
+    ],
     ["https://www.google.com/search?q=rust+sqlite", "search", null],
     ["https://files.acme.internal/specs/sync-architecture.pdf", "pdf", null],
     ["https://www.youtube.com/watch?v=abc", "video", null],
@@ -31,8 +39,14 @@ Deno.test("pageKind recognizes pull requests, issues, tickets, docs, sheets, das
 });
 
 Deno.test("pageKind leaves unknown pages and invalid URLs without a kind", () => {
-  assert.deepEqual(pageKind("https://sqlite.org/wal.html"), { kind: null, token: null });
-  assert.deepEqual(pageKind("https://github.com/acme/tab-sync"), { kind: null, token: null });
+  assert.deepEqual(pageKind("https://sqlite.org/wal.html"), {
+    kind: null,
+    token: null,
+  });
+  assert.deepEqual(pageKind("https://github.com/acme/tab-sync"), {
+    kind: null,
+    token: null,
+  });
   assert.deepEqual(pageKind("not a url"), { kind: null, token: null });
 });
 
@@ -56,10 +70,17 @@ Deno.test("cleanTitle strips site suffixes and moves identifiers into a token", 
       "[PROJ-1182] Migrate billing jobs to queue - Jira",
       "https://acme.atlassian.net/browse/PROJ-1182",
     ),
-    { title: "Migrate billing jobs to queue", token: "PROJ-1182", kind: "ticket" },
+    {
+      title: "Migrate billing jobs to queue",
+      token: "PROJ-1182",
+      kind: "ticket",
+    },
   );
   assert.equal(
-    cleanTitle("Q4 Platform Roadmap - Google Docs", "https://docs.google.com/document/d/1/edit").title,
+    cleanTitle(
+      "Q4 Platform Roadmap - Google Docs",
+      "https://docs.google.com/document/d/1/edit",
+    ).title,
     "Q4 Platform Roadmap",
   );
   assert.equal(
@@ -77,14 +98,18 @@ Deno.test("cleanTitle strips site suffixes and moves identifiers into a token", 
     "Service latency · p95",
   );
   assert.equal(
-    cleanTitle("rust sqlite wal - Google Search", "https://www.google.com/search?q=x").title,
+    cleanTitle(
+      "rust sqlite wal - Google Search",
+      "https://www.google.com/search?q=x",
+    ).title,
     "rust sqlite wal",
   );
 });
 
 Deno.test("cleanTitle strips a last segment that names the page's own site", () => {
   assert.equal(
-    cleanTitle("Status overview | Acme Status", "https://status.acme.internal/").title,
+    cleanTitle("Status overview | Acme Status", "https://status.acme.internal/")
+      .title,
     "Status overview",
   );
 });

@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::model::LibraryError;
-use crate::storage::{now_iso_utc, set_private_file_perms};
+use crate::presence::SessionEnvironment;
+use crate::storage::{VaultRestoreLibrary, create_private_file, ensure_private_dir, now_iso_utc};
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
 use argon2::{Algorithm, Argon2, Params, Version};
@@ -12,9 +13,11 @@ use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use sha1::Sha1;
 use sha2::{Digest, Sha256, Sha512};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use subtle::ConstantTimeEq;
 use url::Url;
@@ -23,6 +26,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 pub const VAULT_FORMAT_VERSION: u32 = 1;
 pub const VAULT_FILE_NAME: &str = "tablibrary.vault";
+pub const VAULT_PAGE_LINKS_FILE_NAME: &str = "vault-page-links.json";
 pub const CREDENTIAL_SETTINGS_FILE_NAME: &str = "credential-settings.json";
 pub const EXTERNAL_LINKS_FILE_NAME: &str = "external-links.json";
 pub const PAIRINGS_FILE_NAME: &str = "vault-pairings.json";
@@ -50,6 +54,8 @@ pub const TOTP_DIGITS: u32 = 6;
 pub const TOTP_MAX_SKEW_STEPS: i64 = 1;
 pub const TOTP_MAX_FAILURES: u32 = 5;
 pub const TOTP_LOCKOUT_SECONDS: u64 = 300;
+/// Touch ID quick unlock needs the master passphrase again after this long.
+pub const QUICK_UNLOCK_MAX_AGE_SECONDS: u64 = 30 * 86_400;
 
 pub const DEFAULT_PASSWORD_LENGTH: usize = 24;
 pub const MIN_PASSWORD_LENGTH: usize = 12;
@@ -146,6 +152,36 @@ pub enum EntryKind {
 pub struct PageCredentialCount {
     pub login_count: usize,
     pub has_sensitive_note: bool,
+}
+
+/// Non-secret local dashboard card summary for a vault entry linked to a page.
+/// Stored device-locally outside `tablibrary.vault` and `tablibrary.db`; never holds
+/// passwords, usernames, TOTP secrets, or sensitive note bodies.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PageLinkedSummary {
+    pub entry_id: String,
+    pub label: String,
+    pub kind: EntryKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub approved_origins: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub match_path_prefix: Option<String>,
+    #[serde(default)]
+    pub preferred: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct VaultPageLinksFile {
+    version: u32,
+    library_instance_id: String,
+    #[serde(default)]
+    revision: Option<String>,
+    #[serde(default)]
+    pages: BTreeMap<String, Vec<PageLinkedSummary>>,
 }
 
 /// Path A (Existing Password Manager) local association — never holds passwords or tokens.
@@ -248,11 +284,22 @@ impl KdfParams {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 struct EncryptedBlob {
     nonce: String,
     ciphertext: String,
+}
+
+/// Root key wrapped by a random key held in the Keychain. The expiry is bound
+/// into the AEAD associated data, so editing it breaks decryption.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct QuickUnlockEnvelope {
+    expires_epoch: u64,
+    wrapped_root: EncryptedBlob,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -291,9 +338,21 @@ struct VaultFile {
     totp_envelope: Option<EncryptedBlob>,
     #[serde(default)]
     totp_state: TotpRateLimitState,
+    /// Opt-in Touch ID / Apple Watch: quick unlock, and a stand-in for the
+    /// TOTP code after the passphrase.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    user_presence_unlock: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    quick_unlock: Option<QuickUnlockEnvelope>,
     /// Non-secret page counts only (no usernames, titles, or origins).
     #[serde(default)]
     page_counts: BTreeMap<String, PageCredentialCount>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    page_links_revision: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    library_instance_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    session_epoch: Option<String>,
     updated_at: String,
 }
 
@@ -313,6 +372,8 @@ pub struct CredentialEntry {
     pub login_url: Option<String>,
     #[serde(default)]
     pub approved_origins: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub match_path_prefix: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tenant_hint: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -354,6 +415,26 @@ struct TotpSecretConfig {
     digits: u32,
     period: u64,
     algorithm: String,
+}
+
+impl TotpSecretConfig {
+    fn validated_secret(&self) -> Result<Zeroizing<Vec<u8>>, LibraryError> {
+        let secret = Zeroizing::new(
+            BASE32_NOPAD
+                .decode(self.secret_b32.as_bytes())
+                .map_err(|_| LibraryError::Validation("Corrupt TOTP verifier seed.".into()))?,
+        );
+        if self.algorithm != "SHA1"
+            || self.period != TOTP_PERIOD_SECONDS
+            || self.digits != TOTP_DIGITS
+            || secret.len() < 16
+        {
+            return Err(LibraryError::Validation(
+                "Invalid TOTP verifier configuration.".into(),
+            ));
+        }
+        Ok(secret)
+    }
 }
 
 impl Drop for TotpSecretConfig {
@@ -426,6 +507,24 @@ pub struct GeneratedSecret {
     pub warning: Option<String>,
 }
 
+/// Mints a 256-bit OS-CSPRNG ephemeral session token and its SHA-256 digest.
+pub fn mint_ephemeral_token() -> Result<(String, [u8; 32]), LibraryError> {
+    let mut raw = [0u8; 32];
+    fill_random(&mut raw)?;
+    let token = BASE64URL_NOPAD.encode(&raw);
+    let hash = hash_token_sha256(&token);
+    raw.zeroize();
+    Ok((token, hash))
+}
+
+/// Computes the SHA-256 digest of a bearer token for constant-time verification.
+pub fn hash_token_sha256(token: &str) -> [u8; 32] {
+    let digest = Sha256::digest(token.as_bytes());
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&digest);
+    out
+}
+
 /// Validates and normalizes an exact HTTPS origin (`https://host[:non-default-port]`).
 /// Rejects HTTP, non-HTTPS schemes, wildcards, and embedded credentials.
 pub fn normalize_https_origin(raw: &str) -> Result<String, LibraryError> {
@@ -490,6 +589,54 @@ pub fn origin_matches_approved(current_url: &str, approved_origins: &[String]) -
     approved_origins
         .iter()
         .any(|approved| normalize_https_origin(approved).is_ok_and(|norm| norm == current))
+}
+
+/// Normalizes an optional virtual path prefix (for example `/portal/hr`).
+pub fn normalize_path_prefix(raw: &str) -> Result<String, LibraryError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(LibraryError::Validation(
+            "Path prefix must not be empty.".into(),
+        ));
+    }
+    if trimmed.len() > 256 || trimmed.chars().any(char::is_whitespace) {
+        return Err(LibraryError::Validation(
+            "Path prefix must be 1 to 256 non-whitespace characters.".into(),
+        ));
+    }
+    if !trimmed.starts_with('/')
+        || trimmed.contains('?')
+        || trimmed.contains('#')
+        || trimmed.contains("..")
+    {
+        return Err(LibraryError::Validation(
+            "Path prefix must start with '/' and must not contain '?', '#', or '..'.".into(),
+        ));
+    }
+    let normalized = trimmed.trim_end_matches('/');
+    Ok(if normalized.is_empty() {
+        "/".to_string()
+    } else {
+        normalized.to_string()
+    })
+}
+
+/// Checks whether a URL's path matches an optional virtual path prefix.
+pub fn path_matches_prefix(current_url: &str, prefix: Option<&str>) -> bool {
+    let Some(raw_prefix) = prefix else {
+        return true;
+    };
+    let Ok(norm_prefix) = normalize_path_prefix(raw_prefix) else {
+        return false;
+    };
+    if norm_prefix == "/" {
+        return true;
+    }
+    let Ok(parsed) = Url::parse(current_url.trim()) else {
+        return false;
+    };
+    let path = parsed.path();
+    path == norm_prefix || path.starts_with(&format!("{norm_prefix}/"))
 }
 
 /// Validates a documented external manager launch URI (rejecting dangerous schemes or embedded secrets).
@@ -682,6 +829,24 @@ pub fn totp_otpauth_uri(secret_b32: &str, account_label: &str) -> String {
     )
 }
 
+/// QR code for `data` as an SVG path in module units with a 4-module quiet zone.
+/// Returns the full side length (including the quiet zone) and the path data.
+pub fn qr_svg_path(data: &str) -> Result<(usize, String), LibraryError> {
+    const QUIET: usize = 4;
+    let code = qrcode::QrCode::with_error_correction_level(data, qrcode::EcLevel::M)
+        .map_err(|e| LibraryError::Other(format!("QR encoding failed: {e}")))?;
+    let width = code.width();
+    let mut path = String::new();
+    for (i, color) in code.to_colors().iter().enumerate() {
+        if *color == qrcode::Color::Dark {
+            let x = i % width + QUIET;
+            let y = i / width + QUIET;
+            path.push_str(&format!("M{x} {y}h1v1h-1z"));
+        }
+    }
+    Ok((width + QUIET * 2, path))
+}
+
 fn format_recovery_key(raw: &[u8; 32]) -> String {
     let b32 = BASE32_NOPAD.encode(raw);
     b32.as_bytes()
@@ -791,25 +956,45 @@ fn decrypt_aead(
 }
 
 fn write_atomic_private(path: &Path, bytes: &[u8]) -> Result<(), LibraryError> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
+    write_private(path, bytes, true)
+}
+
+fn write_private(path: &Path, bytes: &[u8], replace: bool) -> Result<(), LibraryError> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    tmp.write_all(bytes)?;
+    tmp.as_file().sync_all()?;
+    if replace {
+        tmp.persist(path)
+    } else {
+        tmp.persist_noclobber(path)
     }
-    let tmp = path.with_extension(format!("tmp.{}", Uuid::new_v4()));
-    fs::write(&tmp, bytes)?;
-    set_private_file_perms(&tmp)?;
-    fs::rename(&tmp, path)?;
-    set_private_file_perms(path)?;
+    .map_err(|err| err.error)?;
+    if let Err(err) = fs::File::open(parent).and_then(|dir| dir.sync_all()) {
+        eprintln!("tablibrary: credential file committed but directory sync failed: {err}");
+    }
     Ok(())
 }
 
 fn read_bounded_file(path: &Path, max_bytes: usize) -> Result<Vec<u8>, LibraryError> {
-    let meta = fs::metadata(path)?;
-    if meta.len() as usize > max_bytes {
+    let file = fs::File::open(path)?;
+    let mut bytes = Vec::new();
+    file.take(max_bytes as u64 + 1).read_to_end(&mut bytes)?;
+    check_vault_size(bytes.len(), max_bytes)?;
+    Ok(bytes)
+}
+
+fn check_vault_size(size: usize, max_bytes: usize) -> Result<(), LibraryError> {
+    if size > max_bytes {
         return Err(LibraryError::Validation(
             "Vault file exceeds maximum allowed size.".into(),
         ));
     }
-    Ok(fs::read(path)?)
+    Ok(())
 }
 
 fn now_unix_seconds() -> u64 {
@@ -833,6 +1018,49 @@ fn sha256_hex(input: &str) -> String {
 pub struct CredentialStore {
     data_dir: PathBuf,
     allow_test_kdf: bool,
+    quick_unlock_keys: QuickUnlockKeys,
+}
+
+enum QuickUnlockKeys {
+    Keychain,
+    #[cfg(test)]
+    Memory(std::sync::Mutex<HashMap<String, [u8; 32]>>),
+}
+
+impl QuickUnlockKeys {
+    fn put(&self, vault_id: &str, key: &[u8; 32]) -> Result<(), LibraryError> {
+        match self {
+            Self::Keychain => crate::keychain::put_quick_unlock_key(vault_id, key),
+            #[cfg(test)]
+            Self::Memory(map) => {
+                map.lock().unwrap().insert(vault_id.to_string(), *key);
+                Ok(())
+            }
+        }
+    }
+
+    fn get(&self, vault_id: &str) -> Option<Zeroizing<[u8; 32]>> {
+        match self {
+            Self::Keychain => crate::keychain::get_quick_unlock_key(vault_id),
+            #[cfg(test)]
+            Self::Memory(map) => map
+                .lock()
+                .unwrap()
+                .get(vault_id)
+                .copied()
+                .map(Zeroizing::new),
+        }
+    }
+
+    fn delete(&self, vault_id: &str) {
+        match self {
+            Self::Keychain => crate::keychain::delete_quick_unlock_key(vault_id),
+            #[cfg(test)]
+            Self::Memory(map) => {
+                map.lock().unwrap().remove(vault_id);
+            }
+        }
+    }
 }
 
 impl CredentialStore {
@@ -840,6 +1068,7 @@ impl CredentialStore {
         Self {
             data_dir: data_dir.into(),
             allow_test_kdf: false,
+            quick_unlock_keys: QuickUnlockKeys::Keychain,
         }
     }
 
@@ -848,11 +1077,20 @@ impl CredentialStore {
         Self {
             data_dir: data_dir.into(),
             allow_test_kdf: true,
+            quick_unlock_keys: QuickUnlockKeys::Memory(Default::default()),
         }
+    }
+
+    pub fn data_dir(&self) -> &Path {
+        &self.data_dir
     }
 
     pub fn vault_path(&self) -> PathBuf {
         self.data_dir.join(VAULT_FILE_NAME)
+    }
+
+    pub fn vault_page_links_path(&self) -> PathBuf {
+        self.data_dir.join(VAULT_PAGE_LINKS_FILE_NAME)
     }
 
     pub fn settings_path(&self) -> PathBuf {
@@ -868,20 +1106,42 @@ impl CredentialStore {
     }
 
     pub fn load_or_create_settings(&self) -> Result<CredentialSettings, LibraryError> {
-        let path = self.settings_path();
-        if path.is_file() {
-            let raw = fs::read_to_string(&path)?;
-            let parsed: CredentialSettings = serde_json::from_str(&raw)?;
-            return Ok(parsed);
+        match fs::read(self.settings_path()) {
+            Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+            Err(err) if err.kind() == ErrorKind::NotFound => {
+                let _lock = self.lock_writes()?;
+                self.settings_locked()
+            }
+            Err(err) => Err(err.into()),
         }
-        let settings = CredentialSettings::new_default();
-        self.save_settings(&settings)?;
-        Ok(settings)
+    }
+
+    fn settings_locked(&self) -> Result<CredentialSettings, LibraryError> {
+        let path = self.settings_path();
+        match fs::read(&path) {
+            Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+            Err(err) if err.kind() == ErrorKind::NotFound => {
+                let settings = CredentialSettings::new_default();
+                write_atomic_private(&path, &serde_json::to_vec_pretty(&settings)?)?;
+                Ok(settings)
+            }
+            Err(err) => Err(err.into()),
+        }
     }
 
     pub fn save_settings(&self, settings: &CredentialSettings) -> Result<(), LibraryError> {
+        let _lock = self.lock_writes()?;
         let json = serde_json::to_vec_pretty(settings)?;
         write_atomic_private(&self.settings_path(), &json)
+    }
+
+    fn lock_writes(&self) -> Result<fs::File, LibraryError> {
+        ensure_private_dir(&self.data_dir)?;
+        let path = self.data_dir.join("credential-store.lock");
+        create_private_file(&path)?;
+        let lock = fs::OpenOptions::new().read(true).write(true).open(path)?;
+        lock.lock()?;
+        Ok(lock)
     }
 
     pub fn vault_exists(&self) -> bool {
@@ -890,7 +1150,11 @@ impl CredentialStore {
 
     fn read_vault_file(&self) -> Result<VaultFile, LibraryError> {
         let bytes = read_bounded_file(&self.vault_path(), MAX_VAULT_FILE_BYTES)?;
-        let vf: VaultFile = serde_json::from_slice(&bytes)
+        self.parse_vault(&bytes)
+    }
+
+    fn parse_vault(&self, bytes: &[u8]) -> Result<VaultFile, LibraryError> {
+        let vf: VaultFile = serde_json::from_slice(bytes)
             .map_err(|_| LibraryError::Validation("Vault file is corrupt or unreadable.".into()))?;
         if vf.version != VAULT_FORMAT_VERSION {
             return Err(LibraryError::Validation(format!(
@@ -904,7 +1168,31 @@ impl CredentialStore {
 
     fn write_vault_file(&self, vf: &VaultFile) -> Result<(), LibraryError> {
         let bytes = serde_json::to_vec_pretty(vf)?;
+        check_vault_size(bytes.len(), MAX_VAULT_FILE_BYTES)?;
         write_atomic_private(&self.vault_path(), &bytes)
+    }
+
+    fn read_session_vault(&self, session: &mut VaultSession) -> Result<VaultFile, LibraryError> {
+        let vf = self.read_vault_file()?;
+        if !session.matches(&vf)? {
+            session.lock();
+            return Err(LibraryError::Conflict(
+                "Vault changed in another process. Unlock it again.".into(),
+            ));
+        }
+        session.ensure_active()?;
+        Ok(vf)
+    }
+
+    pub(crate) fn session_is_current(
+        &self,
+        session: &mut VaultSession,
+    ) -> Result<bool, LibraryError> {
+        if !session.is_locked() && session.matches(&self.read_vault_file()?)? {
+            return Ok(true);
+        }
+        session.lock();
+        Ok(false)
     }
 
     /// Initializes a new encrypted vault, returning the one-time offline recovery key.
@@ -913,6 +1201,7 @@ impl CredentialStore {
         passphrase: &str,
         kdf: KdfParams,
     ) -> Result<(String, VaultSession), LibraryError> {
+        let _lock = self.lock_writes()?;
         if self.vault_exists() {
             return Err(LibraryError::Conflict("Local vault already exists.".into()));
         }
@@ -941,6 +1230,7 @@ impl CredentialStore {
         let rec_aad = format!("tablibrary:vault:v{VAULT_FORMAT_VERSION}:{vault_id}:wrap:recovery");
         let recovery_envelope = encrypt_aead(&rec_kek, &*root_key, rec_aad.as_bytes())?;
 
+        let settings = self.settings_locked()?;
         let vf = VaultFile {
             version: VAULT_FORMAT_VERSION,
             vault_id: vault_id.clone(),
@@ -952,13 +1242,17 @@ impl CredentialStore {
             bindings: Vec::new(),
             totp_envelope: None,
             totp_state: TotpRateLimitState::default(),
+            user_presence_unlock: false,
+            quick_unlock: None,
             page_counts: BTreeMap::new(),
+            page_links_revision: None,
+            library_instance_id: Some(settings.library_instance_id),
+            session_epoch: None,
             updated_at: now_iso_utc(),
         };
         self.write_vault_file(&vf)?;
-        let settings = self.load_or_create_settings()?;
         let session = VaultSession::open(
-            vault_id,
+            &vf,
             salt,
             root_key,
             Duration::from_secs(settings.idle_lock_seconds),
@@ -981,27 +1275,225 @@ impl CredentialStore {
         totp_code: Option<&str>,
         now_epoch: u64,
     ) -> Result<VaultSession, LibraryError> {
+        let _lock = self.lock_writes()?;
         let mut vf = self.read_vault_file()?;
         let salt = decode_salt(&vf.salt)?;
-        let kek = derive_passphrase_kek(passphrase, &salt, vf.kdf)?;
-        let aad = format!(
-            "tablibrary:vault:v{VAULT_FORMAT_VERSION}:{}:wrap:passphrase",
-            vf.vault_id
-        );
-        let root_vec = decrypt_aead(&kek, &vf.passphrase_envelope, aad.as_bytes())?;
-        if root_vec.len() != 32 {
-            return Err(LibraryError::Validation("Corrupt root key length.".into()));
-        }
-        let mut root_key = Zeroizing::new([0u8; 32]);
-        root_key.copy_from_slice(&root_vec);
+        let root_key = unwrap_root_with_passphrase(&vf, &salt, passphrase)?;
 
-        if let Some(totp_blob) = vf.totp_envelope.clone() {
-            self.verify_totp_gate(&mut vf, &root_key, &salt, &totp_blob, totp_code, now_epoch)?;
+        if let Some(cfg) = self.decrypt_totp_with(&vf, &root_key, &salt)? {
+            self.verify_totp_gate(&mut vf, &cfg, totp_code, now_epoch)?;
         }
+        self.renew_quick_unlock(&mut vf, &root_key, now_epoch);
+        self.open_session(&vf, salt, root_key)
+    }
 
-        let settings = self.load_or_create_settings()?;
+    /// Unlocks with the passphrase, then an OS user-presence approval in place
+    /// of the TOTP code. `approve` runs only after the passphrase is verified.
+    pub fn unlock_with_passphrase_and_presence(
+        &self,
+        passphrase: &str,
+        approve: impl FnOnce() -> Result<(), LibraryError>,
+    ) -> Result<VaultSession, LibraryError> {
+        self.unlock_with_passphrase_and_presence_at(passphrase, approve, now_unix_seconds())
+    }
+
+    pub fn unlock_with_passphrase_and_presence_at(
+        &self,
+        passphrase: &str,
+        approve: impl FnOnce() -> Result<(), LibraryError>,
+        now_epoch: u64,
+    ) -> Result<VaultSession, LibraryError> {
+        let vf = self.read_vault_file()?;
+        if vf.totp_envelope.is_none() || !vf.user_presence_unlock {
+            return Err(LibraryError::Validation(
+                "Touch ID approval is not turned on for this vault.".into(),
+            ));
+        }
+        if let Some(until) = vf.totp_state.locked_until_epoch
+            && now_epoch < until
+        {
+            return Err(LibraryError::Validation(
+                "Additional unlock verification is temporarily rate-limited. Try again later."
+                    .into(),
+            ));
+        }
+        let salt = decode_salt(&vf.salt)?;
+        let root_key = unwrap_root_with_passphrase(&vf, &salt, passphrase)?;
+        approve()?;
+        let _lock = self.lock_writes()?;
+        let mut current = self.read_vault_file()?;
+        if current.vault_id != vf.vault_id
+            || current.session_epoch != vf.session_epoch
+            || current.salt != vf.salt
+            || !current.user_presence_unlock
+            || current.totp_envelope != vf.totp_envelope
+            || current
+                .totp_state
+                .locked_until_epoch
+                .is_some_and(|until| now_epoch < until)
+        {
+            return Err(LibraryError::Conflict(
+                "Vault unlock settings changed. Try again.".into(),
+            ));
+        }
+        self.renew_quick_unlock(&mut current, &root_key, now_epoch);
+        self.open_session(&current, salt, root_key)
+    }
+
+    /// Unlocks with Touch ID or Apple Watch alone while the quick-unlock
+    /// window from the last passphrase unlock is open. `approve` runs before
+    /// the Keychain key is read.
+    pub fn unlock_with_quick_unlock(
+        &self,
+        approve: impl FnOnce() -> Result<(), LibraryError>,
+    ) -> Result<VaultSession, LibraryError> {
+        self.unlock_with_quick_unlock_at(approve, now_unix_seconds())
+    }
+
+    pub fn unlock_with_quick_unlock_at(
+        &self,
+        approve: impl FnOnce() -> Result<(), LibraryError>,
+        now_epoch: u64,
+    ) -> Result<VaultSession, LibraryError> {
+        let vf = self.read_vault_file()?;
+        if !vf.user_presence_unlock {
+            return Err(LibraryError::Validation(
+                "Touch ID unlock is not turned on for this vault.".into(),
+            ));
+        }
+        let Some(envelope) = vf
+            .quick_unlock
+            .as_ref()
+            .filter(|env| now_epoch < env.expires_epoch)
+        else {
+            if let Some(expired) = vf.quick_unlock.as_ref() {
+                let _lock = self.lock_writes()?;
+                let mut current = self.read_vault_file()?;
+                if current.vault_id == vf.vault_id
+                    && current.session_epoch == vf.session_epoch
+                    && current.quick_unlock.as_ref() == Some(expired)
+                {
+                    self.clear_quick_unlock(&mut current)?;
+                }
+            }
+            return Err(quick_unlock_needs_passphrase());
+        };
+        let started = Instant::now();
+        approve()?;
+        let _lock = self.lock_writes()?;
+        let mut current = self.read_vault_file()?;
+        if current.vault_id != vf.vault_id
+            || current.session_epoch != vf.session_epoch
+            || current.salt != vf.salt
+            || !current.user_presence_unlock
+            || current.quick_unlock.as_ref() != Some(envelope)
+            || now_epoch.saturating_add(started.elapsed().as_secs()) >= envelope.expires_epoch
+        {
+            return Err(quick_unlock_needs_passphrase());
+        }
+        let root_key = self
+            .quick_unlock_keys
+            .get(envelope.key_id.as_deref().unwrap_or(&vf.vault_id))
+            .and_then(|qk| {
+                let aad = quick_unlock_aad(&vf.vault_id, envelope.expires_epoch);
+                decrypt_aead(&qk, &envelope.wrapped_root, aad.as_bytes()).ok()
+            })
+            .filter(|root| root.len() == 32)
+            .map(|root| {
+                let mut key = Zeroizing::new([0u8; 32]);
+                key.copy_from_slice(&root);
+                key
+            });
+        let Some(root_key) = root_key else {
+            self.clear_quick_unlock(&mut current)?;
+            return Err(quick_unlock_needs_passphrase());
+        };
+        let salt = decode_salt(&vf.salt)?;
+        self.open_session(&current, salt, root_key)
+    }
+
+    /// Seconds since the Unix epoch until which Touch ID alone can unlock.
+    pub fn quick_unlock_expires_at(&self) -> Option<u64> {
+        if !self.vault_exists() {
+            return None;
+        }
+        let vf = self.read_vault_file().ok()?;
+        if !vf.user_presence_unlock {
+            return None;
+        }
+        vf.quick_unlock
+            .map(|env| env.expires_epoch)
+            .filter(|exp| now_unix_seconds() < *exp)
+    }
+
+    /// Starts a new quick-unlock window after a passphrase unlock. Keychain
+    /// failures leave quick unlock off rather than blocking the unlock.
+    fn renew_quick_unlock(&self, vf: &mut VaultFile, root_key: &[u8; 32], now_epoch: u64) {
+        if !vf.user_presence_unlock {
+            return;
+        }
+        if let Err(err) = self.commit_quick_unlock(vf, root_key, now_epoch) {
+            eprintln!("tablibrary: Touch ID unlock renewal failed: {err}");
+        }
+    }
+
+    fn commit_quick_unlock(
+        &self,
+        vf: &mut VaultFile,
+        root_key: &[u8; 32],
+        now_epoch: u64,
+    ) -> Result<(), LibraryError> {
+        let mut qk = Zeroizing::new([0u8; 32]);
+        fill_random(&mut *qk)?;
+        let expires_epoch = now_epoch + QUICK_UNLOCK_MAX_AGE_SECONDS;
+        let aad = quick_unlock_aad(&vf.vault_id, expires_epoch);
+        let wrapped_root = encrypt_aead(&qk, root_key, aad.as_bytes())?;
+        let key_id = Uuid::new_v4().to_string();
+        self.quick_unlock_keys.put(&key_id, &qk)?;
+        let previous = vf.quick_unlock.replace(QuickUnlockEnvelope {
+            expires_epoch,
+            wrapped_root,
+            key_id: Some(key_id.clone()),
+        });
+        vf.updated_at = now_iso_utc();
+        if let Err(err) = self.write_vault_file(vf) {
+            self.quick_unlock_keys.delete(&key_id);
+            vf.quick_unlock = previous;
+            return Err(err);
+        }
+        self.delete_quick_unlock_key(&vf.vault_id, previous.as_ref());
+        Ok(())
+    }
+
+    fn delete_quick_unlock_key(&self, vault_id: &str, envelope: Option<&QuickUnlockEnvelope>) {
+        if let Some(envelope) = envelope {
+            self.quick_unlock_keys
+                .delete(envelope.key_id.as_deref().unwrap_or(vault_id));
+        }
+    }
+
+    fn clear_quick_unlock(&self, vf: &mut VaultFile) -> Result<(), LibraryError> {
+        let previous = vf.quick_unlock.take();
+        vf.updated_at = now_iso_utc();
+        self.write_vault_file(vf)?;
+        self.delete_quick_unlock_key(&vf.vault_id, previous.as_ref());
+        Ok(())
+    }
+
+    fn open_session(
+        &self,
+        vf: &VaultFile,
+        salt: [u8; 16],
+        root_key: Zeroizing<[u8; 32]>,
+    ) -> Result<VaultSession, LibraryError> {
+        let settings = self.settings_locked()?;
+        if let Err(err) =
+            self.repair_page_links(vf, &root_key, &salt, &settings.library_instance_id)
+        {
+            eprintln!("tablibrary: could not repair vault page summaries: {err}");
+        }
         Ok(VaultSession::open(
-            vf.vault_id,
+            vf,
             salt,
             root_key,
             Duration::from_secs(settings.idle_lock_seconds),
@@ -1011,9 +1503,7 @@ impl CredentialStore {
     fn verify_totp_gate(
         &self,
         vf: &mut VaultFile,
-        root_key: &[u8; 32],
-        salt: &[u8; 16],
-        totp_blob: &EncryptedBlob,
+        cfg: &TotpSecretConfig,
         totp_code: Option<&str>,
         now_epoch: u64,
     ) -> Result<(), LibraryError> {
@@ -1034,24 +1524,7 @@ impl CredentialStore {
                 )
             })?;
 
-        let totp_key = derive_hkdf_subkey(
-            root_key,
-            salt,
-            format!(
-                "tablibrary/vault/v{VAULT_FORMAT_VERSION}/{}/totp",
-                vf.vault_id
-            )
-            .as_bytes(),
-        )?;
-        let aad = format!(
-            "tablibrary:vault:v{VAULT_FORMAT_VERSION}:{}:totp",
-            vf.vault_id
-        );
-        let pt = decrypt_aead(&totp_key, totp_blob, aad.as_bytes())?;
-        let cfg: TotpSecretConfig = serde_json::from_slice(&pt)?;
-        let secret = BASE32_NOPAD
-            .decode(cfg.secret_b32.as_bytes())
-            .map_err(|_| LibraryError::Validation("Corrupt TOTP verifier seed.".into()))?;
+        let secret = cfg.validated_secret()?;
 
         let base_step = now_epoch / cfg.period;
         let mut matched_step: Option<u64> = None;
@@ -1106,6 +1579,7 @@ impl CredentialStore {
         &self,
         recovery_key: &str,
     ) -> Result<VaultSession, LibraryError> {
+        let _lock = self.lock_writes()?;
         let vf = self.read_vault_file()?;
         let salt = decode_salt(&vf.salt)?;
         let recovery_raw = parse_recovery_key(recovery_key)?;
@@ -1128,13 +1602,7 @@ impl CredentialStore {
         }
         let mut root_key = Zeroizing::new([0u8; 32]);
         root_key.copy_from_slice(&root_vec);
-        let settings = self.load_or_create_settings()?;
-        Ok(VaultSession::open(
-            vf.vault_id,
-            salt,
-            root_key,
-            Duration::from_secs(settings.idle_lock_seconds),
-        ))
+        self.open_session(&vf, salt, root_key)
     }
 
     /// Changes the master passphrase by atomically rewrapping the root key under a fresh salt.
@@ -1144,10 +1612,10 @@ impl CredentialStore {
         new_passphrase: &str,
         new_kdf: KdfParams,
     ) -> Result<String, LibraryError> {
-        session.ensure_active()?;
         validate_passphrase(new_passphrase)?;
         new_kdf.validate(self.allow_test_kdf)?;
-        let mut vf = self.read_vault_file()?;
+        let _lock = self.lock_writes()?;
+        let mut vf = self.read_session_vault(session)?;
         let root_key = session.root_key_copy()?;
         let old_salt = decode_salt(&vf.salt)?;
         let entries = self.decrypt_entries_with(&vf, &root_key, &old_salt)?;
@@ -1192,7 +1660,7 @@ impl CredentialStore {
             None => None,
         };
         vf.updated_at = now_iso_utc();
-        self.write_vault_file(&vf)?;
+        self.clear_quick_unlock(&mut vf)?;
         session.update_salt(new_salt);
         Ok(recovery_key)
     }
@@ -1204,7 +1672,6 @@ impl CredentialStore {
         confirm_code: &str,
         now_epoch: u64,
     ) -> Result<(), LibraryError> {
-        session.ensure_active()?;
         let secret = BASE32_NOPAD
             .decode(secret_b32.trim().to_ascii_uppercase().as_bytes())
             .map_err(|_| LibraryError::Validation("Invalid base32 TOTP secret.".into()))?;
@@ -1225,7 +1692,8 @@ impl CredentialStore {
                 "Confirmation code did not match. Check device clock and retry.".into(),
             ));
         }
-        let mut vf = self.read_vault_file()?;
+        let _lock = self.lock_writes()?;
+        let mut vf = self.read_session_vault(session)?;
         let salt = decode_salt(&vf.salt)?;
         let root_key = session.root_key_copy()?;
         let cfg = TotpSecretConfig {
@@ -1244,6 +1712,58 @@ impl CredentialStore {
         self.write_vault_file(&vf)
     }
 
+    pub fn disable_totp(&self, session: &mut VaultSession) -> Result<(), LibraryError> {
+        let _lock = self.lock_writes()?;
+        let mut vf = self.read_session_vault(session)?;
+        vf.totp_envelope = None;
+        vf.totp_state = TotpRateLimitState::default();
+        vf.updated_at = now_iso_utc();
+        self.write_vault_file(&vf)
+    }
+
+    /// Turns on Touch ID / Apple Watch unlock and starts the first
+    /// quick-unlock window. Requires an unlocked session and a fresh approval.
+    pub fn enable_user_presence_unlock(
+        &self,
+        session: &mut VaultSession,
+        approve: impl FnOnce() -> Result<(), LibraryError>,
+    ) -> Result<(), LibraryError> {
+        self.enable_user_presence_unlock_at(session, approve, now_unix_seconds())
+    }
+
+    pub fn enable_user_presence_unlock_at(
+        &self,
+        session: &mut VaultSession,
+        approve: impl FnOnce() -> Result<(), LibraryError>,
+        now_epoch: u64,
+    ) -> Result<(), LibraryError> {
+        session.ensure_active()?;
+        approve()?;
+        let _lock = self.lock_writes()?;
+        let mut vf = self.read_session_vault(session)?;
+        let root_key = session.root_key_copy()?;
+        vf.user_presence_unlock = true;
+        self.commit_quick_unlock(&mut vf, &root_key, now_epoch)
+    }
+
+    pub fn disable_user_presence_unlock(
+        &self,
+        session: &mut VaultSession,
+    ) -> Result<(), LibraryError> {
+        let _lock = self.lock_writes()?;
+        let mut vf = self.read_session_vault(session)?;
+        vf.user_presence_unlock = false;
+        self.clear_quick_unlock(&mut vf)
+    }
+
+    pub fn has_user_presence_unlock(&self) -> Result<bool, LibraryError> {
+        if !self.vault_exists() {
+            return Ok(false);
+        }
+        let vf = self.read_vault_file()?;
+        Ok(vf.user_presence_unlock)
+    }
+
     pub fn has_totp_enabled(&self) -> Result<bool, LibraryError> {
         if !self.vault_exists() {
             return Ok(false);
@@ -1255,8 +1775,7 @@ impl CredentialStore {
         &self,
         session: &mut VaultSession,
     ) -> Result<Vec<CredentialEntry>, LibraryError> {
-        session.ensure_active()?;
-        let vf = self.read_vault_file()?;
+        let vf = self.read_session_vault(session)?;
         let salt = decode_salt(&vf.salt)?;
         let root_key = session.root_key_copy()?;
         self.decrypt_entries_with(&vf, &root_key, &salt)
@@ -1266,19 +1785,39 @@ impl CredentialStore {
         &self,
         session: &mut VaultSession,
     ) -> Result<Vec<PageBinding>, LibraryError> {
-        session.ensure_active()?;
-        let vf = self.read_vault_file()?;
+        let vf = self.read_session_vault(session)?;
         let salt = decode_salt(&vf.salt)?;
         let root_key = session.root_key_copy()?;
         self.decrypt_bindings_with(&vf, &root_key, &salt)
     }
 
+    pub fn list_entries_and_bindings(
+        &self,
+        session: &mut VaultSession,
+    ) -> Result<(Vec<CredentialEntry>, Vec<PageBinding>), LibraryError> {
+        let vf = self.read_session_vault(session)?;
+        let salt = decode_salt(&vf.salt)?;
+        let root = session.root_key_copy()?;
+        Ok((
+            self.decrypt_entries_with(&vf, &root, &salt)?,
+            self.decrypt_bindings_with(&vf, &root, &salt)?,
+        ))
+    }
+
     pub fn upsert_entry(
         &self,
         session: &mut VaultSession,
-        mut entry: CredentialEntry,
+        entry: CredentialEntry,
     ) -> Result<CredentialEntry, LibraryError> {
-        session.ensure_active()?;
+        self.upsert_entry_with_binding(session, entry, None)
+    }
+
+    pub fn upsert_entry_with_binding(
+        &self,
+        session: &mut VaultSession,
+        mut entry: CredentialEntry,
+        link: Option<(&str, bool)>,
+    ) -> Result<CredentialEntry, LibraryError> {
         if entry.label.trim().is_empty() || entry.label.chars().count() > 160 {
             return Err(LibraryError::Validation(
                 "Credential label must be 1 to 160 characters.".into(),
@@ -1300,30 +1839,98 @@ impl CredentialStore {
             }
         }
         entry.approved_origins = normalized_origins;
+        entry.match_path_prefix = match entry.match_path_prefix {
+            Some(ref raw) if !raw.trim().is_empty() => Some(normalize_path_prefix(raw)?),
+            _ => None,
+        };
         if entry.id.trim().is_empty() {
             entry.id = Uuid::new_v4().to_string();
         }
         let now = now_iso_utc();
-        if entry.created_at.is_empty() {
-            entry.created_at = now.clone();
-        }
+        entry.created_at = now.clone();
         entry.updated_at = now;
 
-        let mut vf = self.read_vault_file()?;
+        let _lock = self.lock_writes()?;
+        let settings = self.settings_locked()?;
+        let mut vf = self.read_session_vault(session)?;
         let salt = decode_salt(&vf.salt)?;
         let root_key = session.root_key_copy()?;
         let mut entries = self.decrypt_entries_with(&vf, &root_key, &salt)?;
-        let bindings = self.decrypt_bindings_with(&vf, &root_key, &salt)?;
+        let mut bindings = self.decrypt_bindings_with(&vf, &root_key, &salt)?;
         if let Some(existing) = entries.iter_mut().find(|e| e.id == entry.id) {
+            entry.created_at.clone_from(&existing.created_at);
             *existing = entry.clone();
         } else {
             entries.push(entry.clone());
         }
         vf.entries = self.encrypt_entries_with(&vf.vault_id, &root_key, &salt, &entries)?;
-        vf.page_counts = rebuild_page_counts(&entries, &bindings);
-        vf.updated_at = now_iso_utc();
-        self.write_vault_file(&vf)?;
+        if let Some((page_id, preferred)) = link {
+            upsert_page_binding(
+                &mut bindings,
+                &settings.library_instance_id,
+                page_id,
+                &entry.id,
+                preferred,
+            );
+            vf.bindings = self.encrypt_bindings_with(&vf.vault_id, &root_key, &salt, &bindings)?;
+        }
+        self.commit_linked_vault(&mut vf, &settings.library_instance_id, &entries, &bindings)?;
         Ok(entry)
+    }
+
+    pub fn approve_origin(
+        &self,
+        session: &mut VaultSession,
+        entry_id: &str,
+        origin_url: &str,
+    ) -> Result<CredentialEntry, LibraryError> {
+        let normalized = normalize_https_origin(origin_url)?;
+        let _lock = self.lock_writes()?;
+        let settings = self.settings_locked()?;
+        let mut vf = self.read_session_vault(session)?;
+        let salt = decode_salt(&vf.salt)?;
+        let root_key = session.root_key_copy()?;
+        let mut entries = self.decrypt_entries_with(&vf, &root_key, &salt)?;
+        let bindings = self.decrypt_bindings_with(&vf, &root_key, &salt)?;
+        let entry = entries
+            .iter_mut()
+            .find(|e| e.id == entry_id)
+            .ok_or_else(|| {
+                LibraryError::NotFound(format!("Credential entry '{entry_id}' not found."))
+            })?;
+        if !entry.approved_origins.contains(&normalized) {
+            entry.approved_origins.push(normalized);
+            entry.updated_at = now_iso_utc();
+        }
+        let updated = entry.clone();
+        vf.entries = self.encrypt_entries_with(&vf.vault_id, &root_key, &salt, &entries)?;
+        self.commit_linked_vault(&mut vf, &settings.library_instance_id, &entries, &bindings)?;
+        Ok(updated)
+    }
+
+    pub fn delete_entry(
+        &self,
+        session: &mut VaultSession,
+        entry_id: &str,
+    ) -> Result<(), LibraryError> {
+        let _lock = self.lock_writes()?;
+        let settings = self.settings_locked()?;
+        let mut vf = self.read_session_vault(session)?;
+        let salt = decode_salt(&vf.salt)?;
+        let root_key = session.root_key_copy()?;
+        let mut entries = self.decrypt_entries_with(&vf, &root_key, &salt)?;
+        let before = entries.len();
+        entries.retain(|e| e.id != entry_id);
+        if entries.len() == before {
+            return Err(LibraryError::NotFound(format!(
+                "Credential entry '{entry_id}' not found."
+            )));
+        }
+        let mut bindings = self.decrypt_bindings_with(&vf, &root_key, &salt)?;
+        bindings.retain(|b| b.entry_id != entry_id);
+        vf.entries = self.encrypt_entries_with(&vf.vault_id, &root_key, &salt, &entries)?;
+        vf.bindings = self.encrypt_bindings_with(&vf.vault_id, &root_key, &salt, &bindings)?;
+        self.commit_linked_vault(&mut vf, &settings.library_instance_id, &entries, &bindings)
     }
 
     pub fn bind_entry_to_page(
@@ -1333,9 +1940,9 @@ impl CredentialStore {
         entry_id: &str,
         preferred: bool,
     ) -> Result<PageBinding, LibraryError> {
-        session.ensure_active()?;
-        let settings = self.load_or_create_settings()?;
-        let mut vf = self.read_vault_file()?;
+        let _lock = self.lock_writes()?;
+        let settings = self.settings_locked()?;
+        let mut vf = self.read_session_vault(session)?;
         let salt = decode_salt(&vf.salt)?;
         let root_key = session.root_key_copy()?;
         let entries = self.decrypt_entries_with(&vf, &root_key, &salt)?;
@@ -1345,37 +1952,43 @@ impl CredentialStore {
             )));
         }
         let mut bindings = self.decrypt_bindings_with(&vf, &root_key, &salt)?;
-        if preferred {
-            for b in &mut bindings {
-                if b.library_instance_id == settings.library_instance_id && b.page_id == page_id {
-                    b.preferred = false;
-                }
-            }
-        }
-        let binding = if let Some(existing) = bindings.iter_mut().find(|b| {
-            b.library_instance_id == settings.library_instance_id
-                && b.page_id == page_id
-                && b.entry_id == entry_id
-        }) {
-            existing.preferred = preferred;
-            existing.clone()
-        } else {
-            let b = PageBinding {
-                id: Uuid::new_v4().to_string(),
-                library_instance_id: settings.library_instance_id.clone(),
-                page_id: page_id.to_string(),
-                entry_id: entry_id.to_string(),
-                preferred,
-                created_at: now_iso_utc(),
-            };
-            bindings.push(b.clone());
-            b
-        };
+        let binding = upsert_page_binding(
+            &mut bindings,
+            &settings.library_instance_id,
+            page_id,
+            entry_id,
+            preferred,
+        );
         vf.bindings = self.encrypt_bindings_with(&vf.vault_id, &root_key, &salt, &bindings)?;
-        vf.page_counts = rebuild_page_counts(&entries, &bindings);
-        vf.updated_at = now_iso_utc();
-        self.write_vault_file(&vf)?;
+        self.commit_linked_vault(&mut vf, &settings.library_instance_id, &entries, &bindings)?;
         Ok(binding)
+    }
+
+    pub fn unbind_entry_from_page(
+        &self,
+        session: &mut VaultSession,
+        page_id: &str,
+        entry_id: &str,
+    ) -> Result<bool, LibraryError> {
+        let _lock = self.lock_writes()?;
+        let settings = self.settings_locked()?;
+        let mut vf = self.read_session_vault(session)?;
+        let salt = decode_salt(&vf.salt)?;
+        let root_key = session.root_key_copy()?;
+        let entries = self.decrypt_entries_with(&vf, &root_key, &salt)?;
+        let mut bindings = self.decrypt_bindings_with(&vf, &root_key, &salt)?;
+        let before = bindings.len();
+        bindings.retain(|b| {
+            !(b.library_instance_id == settings.library_instance_id
+                && b.page_id == page_id
+                && b.entry_id == entry_id)
+        });
+        let removed = bindings.len() != before;
+        if removed {
+            vf.bindings = self.encrypt_bindings_with(&vf.vault_id, &root_key, &salt, &bindings)?;
+            self.commit_linked_vault(&mut vf, &settings.library_instance_id, &entries, &bindings)?;
+        }
+        Ok(removed)
     }
 
     pub fn entries_for_origin(
@@ -1383,7 +1996,6 @@ impl CredentialStore {
         session: &mut VaultSession,
         current_url: &str,
     ) -> Result<Vec<CredentialEntry>, LibraryError> {
-        session.ensure_active()?;
         let _ = normalize_https_origin(current_url)?;
         let entries = self.list_entries(session)?;
         Ok(entries
@@ -1396,37 +2008,220 @@ impl CredentialStore {
     }
 
     pub fn export_encrypted_backup(&self, dest: &Path) -> Result<(), LibraryError> {
-        // Validate integrity/version before exporting.
-        let _ = self.read_vault_file()?;
-        let bytes = read_bounded_file(&self.vault_path(), MAX_VAULT_FILE_BYTES)?;
-        write_atomic_private(dest, &bytes)
+        let _lock = self.lock_writes()?;
+        let mut vf = self.read_vault_file()?;
+        vf.quick_unlock = None;
+        let bytes = serde_json::to_vec_pretty(&vf)?;
+        write_private(dest, &bytes, false)
     }
 
     pub fn restore_encrypted_backup(
         &self,
         src: &Path,
-        verify_passphrase: Option<&str>,
+        passphrase: &str,
+        library: Option<&VaultRestoreLibrary>,
+        replace: bool,
+        entries_only: bool,
     ) -> Result<(), LibraryError> {
+        let _lock = self.lock_writes()?;
+        let previous = if self.vault_path().try_exists()? {
+            if !replace {
+                return Err(LibraryError::Conflict(
+                    "A local vault exists. Keep a backup and pass --replace to overwrite it."
+                        .into(),
+                ));
+            }
+            match self.read_vault_file() {
+                Ok(vf) => Some(vf),
+                Err(err) => {
+                    eprintln!(
+                        "tablibrary: existing vault cannot be read for Keychain cleanup: {err}"
+                    );
+                    None
+                }
+            }
+        } else {
+            None
+        };
         let bytes = read_bounded_file(src, MAX_VAULT_FILE_BYTES)?;
-        let vf: VaultFile = serde_json::from_slice(&bytes)
-            .map_err(|_| LibraryError::Validation("Backup file is corrupt or invalid.".into()))?;
-        if vf.version != VAULT_FORMAT_VERSION {
-            return Err(LibraryError::Validation(format!(
-                "Unsupported vault backup version {}.",
-                vf.version
-            )));
+        let mut vf = self.parse_vault(&bytes)?;
+        let salt = decode_salt(&vf.salt)?;
+        let root = unwrap_root_with_passphrase(&vf, &salt, passphrase)?;
+        let entries = self.decrypt_entries_with(&vf, &root, &salt)?;
+        let mut bindings = self.decrypt_bindings_with(&vf, &root, &salt)?;
+        if let Some(cfg) = self.decrypt_totp_with(&vf, &root, &salt)? {
+            cfg.validated_secret()?;
         }
-        vf.kdf.validate(self.allow_test_kdf)?;
-        if let Some(pass) = verify_passphrase {
-            let salt = decode_salt(&vf.salt)?;
-            let kek = derive_passphrase_kek(pass, &salt, vf.kdf)?;
-            let aad = format!(
-                "tablibrary:vault:v{VAULT_FORMAT_VERSION}:{}:wrap:passphrase",
-                vf.vault_id
+        if BASE64URL_NOPAD
+            .decode(vf.recovery_envelope.nonce.as_bytes())
+            .map(|v| v.len())
+            != Ok(12)
+            || BASE64URL_NOPAD
+                .decode(vf.recovery_envelope.ciphertext.as_bytes())
+                .map(|v| v.len())
+                != Ok(48)
+        {
+            return Err(LibraryError::Validation(
+                "Malformed recovery key envelope in backup.".into(),
+            ));
+        }
+        let ids: HashSet<_> = entries.iter().map(|entry| entry.id.as_str()).collect();
+        let mut binding_ids = HashSet::new();
+        let mut links = HashSet::new();
+        if ids.len() != entries.len()
+            || bindings.iter().any(|b| {
+                !ids.contains(b.entry_id.as_str())
+                    || !binding_ids.insert(&b.id)
+                    || !links.insert((&b.library_instance_id, &b.page_id, &b.entry_id))
+            })
+        {
+            return Err(LibraryError::Validation(
+                "Backup has duplicate or invalid vault records.".into(),
+            ));
+        }
+        let settings = self.settings_locked()?;
+        if entries_only {
+            bindings.clear();
+        } else if !bindings.is_empty() {
+            let library = library.ok_or_else(restore_library_mismatch)?;
+            let source_identity = library
+                .backup_identity
+                .as_deref()
+                .unwrap_or(&settings.library_instance_id);
+            for binding in &mut bindings {
+                if binding.library_instance_id != source_identity
+                    || !library.page_ids.contains(&binding.page_id)
+                {
+                    return Err(restore_library_mismatch());
+                }
+                binding
+                    .library_instance_id
+                    .clone_from(&settings.library_instance_id);
+            }
+        }
+        vf.bindings = self.encrypt_bindings_with(&vf.vault_id, &root, &salt, &bindings)?;
+        vf.session_epoch = Some(Uuid::new_v4().to_string());
+        vf.quick_unlock = None;
+        vf.user_presence_unlock = false;
+        vf.totp_state = TotpRateLimitState::default();
+        self.commit_linked_vault(&mut vf, &settings.library_instance_id, &entries, &bindings)?;
+        if let Some(old) = previous {
+            self.delete_quick_unlock_key(&old.vault_id, old.quick_unlock.as_ref());
+        }
+        Ok(())
+    }
+
+    fn commit_linked_vault(
+        &self,
+        vf: &mut VaultFile,
+        library_instance_id: &str,
+        entries: &[CredentialEntry],
+        bindings: &[PageBinding],
+    ) -> Result<(), LibraryError> {
+        vf.page_counts = rebuild_page_counts(entries, bindings, library_instance_id);
+        vf.library_instance_id = Some(library_instance_id.to_string());
+        vf.page_links_revision = Some(Uuid::new_v4().to_string());
+        vf.updated_at = now_iso_utc();
+        self.write_vault_file(vf)?;
+        if let Err(err) = self.sync_vault_page_links(vf, library_instance_id, entries, bindings) {
+            eprintln!(
+                "tablibrary: vault committed but page summaries could not be refreshed: {err}"
             );
-            let _ = decrypt_aead(&kek, &vf.passphrase_envelope, aad.as_bytes())?;
         }
-        write_atomic_private(&self.vault_path(), &bytes)
+        Ok(())
+    }
+
+    fn repair_page_links(
+        &self,
+        vf: &VaultFile,
+        root_key: &[u8; 32],
+        salt: &[u8; 16],
+        library_instance_id: &str,
+    ) -> Result<(), LibraryError> {
+        match self.read_page_links(vf, library_instance_id) {
+            Ok(Some(_)) => return Ok(()),
+            Ok(None) => {}
+            Err(err) => eprintln!("tablibrary: vault page summaries are unreadable: {err}"),
+        }
+        let entries = self.decrypt_entries_with(vf, root_key, salt)?;
+        let bindings = self.decrypt_bindings_with(vf, root_key, salt)?;
+        self.sync_vault_page_links(vf, library_instance_id, &entries, &bindings)
+    }
+
+    fn sync_vault_page_links(
+        &self,
+        vf: &VaultFile,
+        library_instance_id: &str,
+        entries: &[CredentialEntry],
+        bindings: &[PageBinding],
+    ) -> Result<(), LibraryError> {
+        let by_id: HashMap<&str, &CredentialEntry> =
+            entries.iter().map(|e| (e.id.as_str(), e)).collect();
+        let mut pages: BTreeMap<String, Vec<PageLinkedSummary>> = BTreeMap::new();
+        for binding in bindings {
+            if binding.library_instance_id != library_instance_id {
+                continue;
+            }
+            let Some(entry) = by_id.get(binding.entry_id.as_str()) else {
+                continue;
+            };
+            pages
+                .entry(binding.page_id.clone())
+                .or_default()
+                .push(PageLinkedSummary {
+                    entry_id: entry.id.clone(),
+                    label: entry.label.clone(),
+                    kind: entry.kind.clone(),
+                    login_url: entry.login_url.clone(),
+                    approved_origins: entry.approved_origins.clone(),
+                    match_path_prefix: entry.match_path_prefix.clone(),
+                    preferred: binding.preferred,
+                });
+        }
+        let file = VaultPageLinksFile {
+            version: 1,
+            library_instance_id: library_instance_id.to_string(),
+            revision: vf.page_links_revision.clone(),
+            pages,
+        };
+        let bytes = serde_json::to_vec_pretty(&file)?;
+        check_vault_size(bytes.len(), MAX_VAULT_FILE_BYTES)?;
+        write_atomic_private(&self.vault_page_links_path(), &bytes)
+    }
+
+    fn read_page_links(
+        &self,
+        vf: &VaultFile,
+        library_instance_id: &str,
+    ) -> Result<Option<VaultPageLinksFile>, LibraryError> {
+        let path = self.vault_page_links_path();
+        let bytes = match read_bounded_file(&path, MAX_VAULT_FILE_BYTES) {
+            Ok(bytes) => bytes,
+            Err(LibraryError::Io(err)) if err.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(err) => return Err(err),
+        };
+        let parsed: VaultPageLinksFile = serde_json::from_slice(&bytes)?;
+        Ok((parsed.version == 1
+            && parsed.library_instance_id == library_instance_id
+            && parsed.revision == vf.page_links_revision)
+            .then_some(parsed))
+    }
+
+    pub fn public_page_entries(
+        &self,
+    ) -> Result<BTreeMap<String, Vec<PageLinkedSummary>>, LibraryError> {
+        let settings = self.load_or_create_settings()?;
+        if settings.provider != CredentialProvider::BuiltIn || !self.vault_exists() {
+            return Ok(BTreeMap::new());
+        }
+        let vf = self.read_vault_file()?;
+        match self.read_page_links(&vf, &settings.library_instance_id) {
+            Ok(file) => Ok(file.map_or_else(BTreeMap::new, |file| file.pages)),
+            Err(err) => {
+                eprintln!("tablibrary: vault page summaries unavailable until unlock: {err}");
+                Ok(BTreeMap::new())
+            }
+        }
     }
 
     pub fn public_page_counts(
@@ -1438,7 +2233,15 @@ impl CredentialStore {
                 if !self.vault_exists() {
                     return Ok(BTreeMap::new());
                 }
-                Ok(self.read_vault_file()?.page_counts)
+                let vf = self.read_vault_file()?;
+                if vf
+                    .library_instance_id
+                    .as_deref()
+                    .is_some_and(|id| id != settings.library_instance_id)
+                {
+                    return Ok(BTreeMap::new());
+                }
+                Ok(vf.page_counts)
             }
             CredentialProvider::External => {
                 let links = self.list_external_links(None)?;
@@ -1534,6 +2337,7 @@ impl CredentialStore {
         }
 
         let settings = self.load_or_create_settings()?;
+        let _lock = self.lock_writes()?;
         let mut file = self.read_external_links_file()?;
         if file.links.len() >= MAX_EXTERNAL_LINKS {
             return Err(LibraryError::Validation(
@@ -1571,6 +2375,7 @@ impl CredentialStore {
     }
 
     pub fn remove_external_link(&self, link_id: &str) -> Result<(), LibraryError> {
+        let _lock = self.lock_writes()?;
         let mut file = self.read_external_links_file()?;
         let before = file.links.len();
         file.links.retain(|l| l.id != link_id);
@@ -1619,6 +2424,7 @@ impl CredentialStore {
             created_at: now_iso_utc(),
             revoked_at: None,
         };
+        let _lock = self.lock_writes()?;
         let mut file = self.read_pairings_file()?;
         file.pairings.push(pairing.clone());
         self.write_pairings_file(&file)?;
@@ -1650,6 +2456,7 @@ impl CredentialStore {
     }
 
     pub fn revoke_pairing(&self, pairing_id: &str) -> Result<(), LibraryError> {
+        let _lock = self.lock_writes()?;
         let mut file = self.read_pairings_file()?;
         let target = file
             .pairings
@@ -1718,6 +2525,9 @@ impl CredentialStore {
             };
             let pt = decrypt_aead(&subkey, &blob, aad.as_bytes())?;
             let entry: CredentialEntry = serde_json::from_slice(&pt)?;
+            if entry.id != rec.id {
+                return Err(LibraryError::Validation("Vault entry ID mismatch.".into()));
+            }
             out.push(entry);
         }
         Ok(out)
@@ -1779,6 +2589,11 @@ impl CredentialStore {
             };
             let pt = decrypt_aead(&subkey, &blob, aad.as_bytes())?;
             let binding: PageBinding = serde_json::from_slice(&pt)?;
+            if binding.id != rec.id {
+                return Err(LibraryError::Validation(
+                    "Vault binding ID mismatch.".into(),
+                ));
+            }
             out.push(binding);
         }
         Ok(out)
@@ -1832,24 +2647,62 @@ impl CredentialStore {
 pub struct VaultSession {
     vault_id: String,
     salt: [u8; 16],
+    epoch: Option<String>,
+    secrets: Arc<Mutex<SessionSecrets>>,
+}
+
+struct SessionSecrets {
     root_key: Option<Zeroizing<[u8; 32]>>,
     idle_timeout: Duration,
     last_activity: Instant,
+    environment: SessionEnvironment,
+}
+
+impl SessionSecrets {
+    fn expire(&mut self) {
+        if self.root_key.is_some()
+            && (self.last_activity.elapsed() >= self.idle_timeout
+                || self
+                    .environment
+                    .invalidated_by(SessionEnvironment::capture()))
+        {
+            self.root_key = None;
+        }
+    }
 }
 
 impl VaultSession {
     fn open(
-        vault_id: String,
+        vf: &VaultFile,
         salt: [u8; 16],
         root_key: Zeroizing<[u8; 32]>,
         idle_timeout: Duration,
     ) -> Self {
-        Self {
-            vault_id,
-            salt,
+        let secrets = Arc::new(Mutex::new(SessionSecrets {
             root_key: Some(root_key),
             idle_timeout,
             last_activity: Instant::now(),
+            environment: SessionEnvironment::capture(),
+        }));
+        let weak = Arc::downgrade(&secrets);
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_millis(500));
+                let Some(secrets) = weak.upgrade() else { break };
+                let Ok(mut secrets) = secrets.lock() else {
+                    break;
+                };
+                secrets.expire();
+                if secrets.root_key.is_none() {
+                    break;
+                }
+            }
+        });
+        Self {
+            vault_id: vf.vault_id.clone(),
+            salt,
+            epoch: vf.session_epoch.clone(),
+            secrets,
         }
     }
 
@@ -1857,26 +2710,24 @@ impl VaultSession {
         &self.vault_id
     }
 
-    pub fn is_locked(&mut self) -> bool {
-        if self.root_key.is_none() {
-            return true;
-        }
-        if self.last_activity.elapsed() >= self.idle_timeout {
-            self.lock();
-            return true;
-        }
-        false
+    fn matches(&self, vf: &VaultFile) -> Result<bool, LibraryError> {
+        Ok(self.vault_id == vf.vault_id
+            && self.epoch == vf.session_epoch
+            && self.salt == decode_salt(&vf.salt)?)
     }
 
-    /// Touch activity ONLY on explicit user secret operations, never on passive status polling.
-    pub fn touch(&mut self) {
-        if self.root_key.is_some() {
-            self.last_activity = Instant::now();
-        }
+    pub fn is_locked(&mut self) -> bool {
+        self.secrets.lock().map_or(true, |mut secrets| {
+            secrets.expire();
+            secrets.root_key.is_none()
+        })
     }
 
     pub fn lock(&mut self) {
-        self.root_key = None;
+        self.secrets
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .root_key = None;
         self.salt.zeroize();
     }
 
@@ -1885,15 +2736,26 @@ impl VaultSession {
     }
 
     fn ensure_active(&mut self) -> Result<(), LibraryError> {
-        if self.is_locked() {
+        let mut secrets = self
+            .secrets
+            .lock()
+            .map_err(|_| LibraryError::Other("Vault session state is unavailable.".into()))?;
+        secrets.expire();
+        if secrets.root_key.is_none() {
             return Err(LibraryError::Validation("Vault is locked.".into()));
         }
-        self.touch();
+        secrets.last_activity = Instant::now();
         Ok(())
     }
 
     fn root_key_copy(&self) -> Result<Zeroizing<[u8; 32]>, LibraryError> {
-        self.root_key
+        let mut secrets = self
+            .secrets
+            .lock()
+            .map_err(|_| LibraryError::Other("Vault session state is unavailable.".into()))?;
+        secrets.expire();
+        secrets
+            .root_key
             .as_ref()
             .map(|k| Zeroizing::new(**k))
             .ok_or_else(|| LibraryError::Validation("Vault is locked.".into()))
@@ -1920,6 +2782,35 @@ fn validate_passphrase(passphrase: &str) -> Result<(), LibraryError> {
     Ok(())
 }
 
+fn unwrap_root_with_passphrase(
+    vf: &VaultFile,
+    salt: &[u8; 16],
+    passphrase: &str,
+) -> Result<Zeroizing<[u8; 32]>, LibraryError> {
+    let kek = derive_passphrase_kek(passphrase, salt, vf.kdf)?;
+    let aad = format!(
+        "tablibrary:vault:v{VAULT_FORMAT_VERSION}:{}:wrap:passphrase",
+        vf.vault_id
+    );
+    let root_vec = decrypt_aead(&kek, &vf.passphrase_envelope, aad.as_bytes())?;
+    if root_vec.len() != 32 {
+        return Err(LibraryError::Validation("Corrupt root key length.".into()));
+    }
+    let mut root_key = Zeroizing::new([0u8; 32]);
+    root_key.copy_from_slice(&root_vec);
+    Ok(root_key)
+}
+
+fn quick_unlock_aad(vault_id: &str, expires_epoch: u64) -> String {
+    format!("tablibrary:vault:v{VAULT_FORMAT_VERSION}:{vault_id}:wrap:quick-unlock:{expires_epoch}")
+}
+
+fn quick_unlock_needs_passphrase() -> LibraryError {
+    LibraryError::Validation(
+        "Enter your master passphrase. Touch ID unlock needs it at least every 30 days.".into(),
+    )
+}
+
 fn decode_salt(raw: &str) -> Result<[u8; 16], LibraryError> {
     let bytes = BASE64URL_NOPAD
         .decode(raw.as_bytes())
@@ -1934,16 +2825,59 @@ fn decode_salt(raw: &str) -> Result<[u8; 16], LibraryError> {
     Ok(out)
 }
 
+fn restore_library_mismatch() -> LibraryError {
+    LibraryError::Conflict(
+        "Backup links do not match this library. Restore the matching SQLite backup first or use --entries-only.".into()
+    )
+}
+
+fn upsert_page_binding(
+    bindings: &mut Vec<PageBinding>,
+    library_instance_id: &str,
+    page_id: &str,
+    entry_id: &str,
+    preferred: bool,
+) -> PageBinding {
+    let mut existing = None;
+    for b in bindings
+        .iter_mut()
+        .filter(|b| b.library_instance_id == library_instance_id && b.page_id == page_id)
+    {
+        if b.entry_id == entry_id {
+            b.preferred = preferred;
+            existing = Some(b.clone());
+        } else if preferred {
+            b.preferred = false;
+        }
+    }
+    existing.unwrap_or_else(|| {
+        let binding = PageBinding {
+            id: Uuid::new_v4().to_string(),
+            library_instance_id: library_instance_id.to_string(),
+            page_id: page_id.to_string(),
+            entry_id: entry_id.to_string(),
+            preferred,
+            created_at: now_iso_utc(),
+        };
+        bindings.push(binding.clone());
+        binding
+    })
+}
+
 fn rebuild_page_counts(
     entries: &[CredentialEntry],
     bindings: &[PageBinding],
+    library_instance_id: &str,
 ) -> BTreeMap<String, PageCredentialCount> {
     let by_id: HashMap<&str, EntryKind> = entries
         .iter()
         .map(|e| (e.id.as_str(), e.kind.clone()))
         .collect();
     let mut counts: BTreeMap<String, PageCredentialCount> = BTreeMap::new();
-    for binding in bindings {
+    for binding in bindings
+        .iter()
+        .filter(|b| b.library_instance_id == library_instance_id)
+    {
         let Some(kind) = by_id.get(binding.entry_id.as_str()) else {
             continue;
         };
@@ -1967,6 +2901,237 @@ mod tests {
             iterations: 1,
             parallelism: 1,
         }
+    }
+
+    fn test_entry(id: &str, kind: EntryKind) -> CredentialEntry {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "kind": kind, "label": id, "createdAt": "", "updatedAt": ""
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn independent_writers_keep_both_entries_and_link_retries_are_idempotent() {
+        let dir = TempDir::new().unwrap();
+        let pass = "synthetic master passphrase";
+        let store = CredentialStore::with_test_kdf(dir.path());
+        store.init_vault(pass, fast_kdf()).unwrap();
+        let barrier = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            for id in ["first", "second"] {
+                let barrier = &barrier;
+                let path = dir.path();
+                scope.spawn(move || {
+                    let writer = CredentialStore::with_test_kdf(path);
+                    let mut session = writer.unlock_with_passphrase(pass, None).unwrap();
+                    barrier.wait();
+                    writer
+                        .upsert_entry_with_binding(
+                            &mut session,
+                            test_entry(id, EntryKind::Login),
+                            Some((id, true)),
+                        )
+                        .unwrap();
+                });
+            }
+        });
+        let mut session = store.unlock_with_passphrase(pass, None).unwrap();
+        let before = store.list_bindings(&mut session).unwrap();
+        store
+            .upsert_entry_with_binding(
+                &mut session,
+                test_entry("first", EntryKind::Login),
+                Some(("first", true)),
+            )
+            .unwrap();
+        assert_eq!(store.list_entries(&mut session).unwrap().len(), 2);
+        assert_eq!(store.list_bindings(&mut session).unwrap(), before);
+    }
+
+    #[test]
+    fn vault_write_limits_and_io_failure_preserve_existing_commit() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new().unwrap();
+        let store = CredentialStore::with_test_kdf(dir.path());
+        let (_, mut session) = store
+            .init_vault("synthetic master passphrase", fast_kdf())
+            .unwrap();
+        let entry = test_entry("existing", EntryKind::Login);
+        store.upsert_entry(&mut session, entry.clone()).unwrap();
+        let before = fs::read(store.vault_path()).unwrap();
+        let mut large = entry.clone();
+        large.secure_note = Some("x".repeat(MAX_VAULT_FILE_BYTES));
+        let err = store.upsert_entry(&mut session, large).unwrap_err();
+        assert!(err.to_string().contains("maximum allowed size"), "{err}");
+        assert_eq!(fs::read(store.vault_path()).unwrap(), before);
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o500)).unwrap();
+        let result = store.upsert_entry_with_binding(&mut session, entry, Some(("page", true)));
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(matches!(result, Err(LibraryError::Io(_))));
+        assert_eq!(fs::read(store.vault_path()).unwrap(), before);
+    }
+
+    #[test]
+    fn unlock_repairs_a_summary_when_the_vault_commit_outlives_it() {
+        let dir = TempDir::new().unwrap();
+        let store = CredentialStore::with_test_kdf(dir.path());
+        let pass = "synthetic master passphrase";
+        let (_, mut session) = store.init_vault(pass, fast_kdf()).unwrap();
+        let path = store.vault_page_links_path();
+        fs::create_dir(&path).unwrap();
+        store
+            .upsert_entry_with_binding(
+                &mut session,
+                test_entry("example-login", EntryKind::Login),
+                Some(("page", true)),
+            )
+            .unwrap();
+        assert!(store.public_page_entries().unwrap().is_empty());
+        let vault = fs::read(store.vault_path()).unwrap();
+        fs::remove_dir(path).unwrap();
+        store.unlock_with_passphrase(pass, None).unwrap();
+        assert_eq!(
+            store.public_page_entries().unwrap()["page"][0].entry_id,
+            "example-login"
+        );
+        assert_eq!(fs::read(store.vault_path()).unwrap(), vault);
+    }
+
+    #[test]
+    fn verified_restore_uses_the_matching_sqlite_backup_and_preserves_a_working_vault_on_error() {
+        use crate::storage::Library;
+        use serde_json::json;
+        let dir = TempDir::new().unwrap();
+        let clean = TempDir::new().unwrap();
+        let pass = "synthetic master passphrase";
+        let source = CredentialStore::with_test_kdf(dir.path());
+        let target = CredentialStore::with_test_kdf(clean.path());
+        let (_, mut session) = source.init_vault(pass, fast_kdf()).unwrap();
+        let library = Library::open(
+            &dir.path().join("pages.db"),
+            Some(json!({
+                "schemaVersion": 1, "workspaces": [{"id": "default", "name": "Library"}],
+                "groups": [], "tabs": [{
+                    "libraryId": "page-1", "title": "Example", "url": "https://example.test/",
+                    "workspaceId": "default", "groupId": -1, "category": "Inbox",
+                    "tags": [], "notesMarkdown": "Plain note from the SQLite backup"
+                }]
+            })),
+            None,
+        )
+        .unwrap();
+        for (id, kind) in [
+            ("test-login", EntryKind::Login),
+            ("test-note", EntryKind::SensitiveNote),
+        ] {
+            source
+                .upsert_entry_with_binding(
+                    &mut session,
+                    test_entry(id, kind),
+                    Some(("page-1", false)),
+                )
+                .unwrap();
+        }
+        let settings = source.load_or_create_settings().unwrap();
+        let sqlite_backup = library
+            .create_rotated_backup(
+                &dir.path().join("backups"),
+                1,
+                Some(&settings.library_instance_id),
+            )
+            .unwrap();
+        let restored_db = clean.path().join("pages.db");
+        fs::copy(sqlite_backup, &restored_db).unwrap();
+        let mut restored = Library::open(&restored_db, None, None).unwrap();
+        assert_eq!(
+            restored.read().unwrap().data["tabs"][0]["notesMarkdown"],
+            "Plain note from the SQLite backup"
+        );
+        let sqlite = VaultRestoreLibrary::read(&restored_db).unwrap();
+        let encrypted = dir.path().join("vault.backup");
+        source.export_encrypted_backup(&encrypted).unwrap();
+
+        target
+            .restore_encrypted_backup(&encrypted, pass, Some(&sqlite), false, false)
+            .unwrap();
+        let counts = target.public_page_counts().unwrap();
+        assert_eq!(counts["page-1"].login_count, 1);
+        assert!(counts["page-1"].has_sensitive_note);
+        let mut old_session = target.unlock_with_passphrase(pass, None).unwrap();
+        let original = fs::read(target.vault_path()).unwrap();
+        let wrong = VaultRestoreLibrary {
+            backup_identity: Some("different-library".into()),
+            page_ids: sqlite.page_ids.clone(),
+        };
+        let corrupt = dir.path().join("corrupt.vault");
+        let mut file = source.read_vault_file().unwrap();
+        file.entries[0].ciphertext = "AAAA".into();
+        fs::write(&corrupt, serde_json::to_vec(&file).unwrap()).unwrap();
+        for (path, key, library, replace) in [
+            (&encrypted, pass, &sqlite, false),
+            (&encrypted, "wrong passphrase", &sqlite, true),
+            (&encrypted, pass, &wrong, true),
+            (&corrupt, pass, &sqlite, true),
+        ] {
+            assert!(
+                target
+                    .restore_encrypted_backup(path, key, Some(library), replace, false)
+                    .is_err()
+            );
+            assert_eq!(fs::read(target.vault_path()).unwrap(), original);
+        }
+        target
+            .restore_encrypted_backup(&encrypted, pass, Some(&sqlite), true, false)
+            .unwrap();
+        assert!(target.list_entries(&mut old_session).is_err());
+        assert!(old_session.is_locked());
+
+        let migrated = clean.path().join("migrated.backup");
+        target.export_encrypted_backup(&migrated).unwrap();
+        assert!(
+            target
+                .restore_encrypted_backup(&migrated, pass, Some(&sqlite), true, false)
+                .is_err()
+        );
+        let migrated_settings = target.load_or_create_settings().unwrap();
+        let migrated_db = restored
+            .create_rotated_backup(
+                &clean.path().join("backups"),
+                1,
+                Some(&migrated_settings.library_instance_id),
+            )
+            .unwrap();
+        let migrated_sqlite = VaultRestoreLibrary::read(&migrated_db).unwrap();
+        target
+            .restore_encrypted_backup(&migrated, pass, Some(&migrated_sqlite), true, false)
+            .unwrap();
+        let counts = target.public_page_counts().unwrap();
+        assert_eq!(counts["page-1"].login_count, 1);
+        assert!(counts["page-1"].has_sensitive_note);
+    }
+
+    #[test]
+    fn idle_session_discards_the_key_without_another_request() {
+        let dir = TempDir::new().unwrap();
+        let store = CredentialStore::with_test_kdf(dir.path());
+        let (_, session) = store
+            .init_vault("synthetic passphrase", fast_kdf())
+            .unwrap();
+        session.secrets.lock().unwrap().idle_timeout = Duration::from_millis(30);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while session.secrets.lock().unwrap().root_key.is_some() {
+            assert!(Instant::now() < deadline, "idle session retained its key");
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+
+    #[test]
+    fn qr_svg_path_draws_finder_pattern_inside_quiet_zone() {
+        let uri = totp_otpauth_uri("JBSWY3DPEHPK3PXP", "LocalVault");
+        let (size, path) = qr_svg_path(&uri).expect("qr");
+        assert!(size >= 21 + 8);
+        assert!(path.starts_with("M4 4h1v1h-1z"));
+        assert!(!path.contains("M0 ") && !path.contains("M3 "));
     }
 
     #[test]
@@ -2085,6 +3250,7 @@ mod tests {
                     pending_password: None,
                     login_url: Some("https://login.acme.example/auth".into()),
                     approved_origins: vec![],
+                    match_path_prefix: None,
                     tenant_hint: Some("prod-us".into()),
                     secure_note: Some("canary-sensitive-note-772".into()),
                     created_at: String::new(),
@@ -2106,6 +3272,29 @@ mod tests {
         // Public counts are available even without an unlocked session.
         let counts = store.public_page_counts().unwrap();
         assert_eq!(counts["page-1"].login_count, 1);
+
+        // Non-secret page card summary is available device-locally without exposing secrets.
+        let page_entries = store.public_page_entries().unwrap();
+        assert_eq!(page_entries["page-1"].len(), 1);
+        assert_eq!(page_entries["page-1"][0].label, "Acme Prod Admin");
+        let page_links_raw = fs::read_to_string(store.vault_page_links_path()).unwrap();
+        assert!(!page_links_raw.contains("canary-vault-secret-991"));
+        assert!(!page_links_raw.contains("canary-sensitive-note-772"));
+        assert!(!page_links_raw.contains("ops-admin@acme.example"));
+
+        // Optional virtual path prefix matching enforces boundary segments.
+        assert!(path_matches_prefix(
+            "https://portal.acme.example/hr/login",
+            Some("/hr")
+        ));
+        assert!(path_matches_prefix(
+            "https://portal.acme.example/hr",
+            Some("/hr/")
+        ));
+        assert!(!path_matches_prefix(
+            "https://portal.acme.example/hr-other/login",
+            Some("/hr")
+        ));
 
         // Enable TOTP, test valid code, replay rejection, wrong code, and recovery unlock.
         let totp_secret = generate_totp_secret_b32().unwrap();
@@ -2140,6 +3329,49 @@ mod tests {
             Some("canary-vault-secret-991")
         );
 
+        // Touch ID approval stands in for the code only after opt-in and the passphrase.
+        let approved = || Ok(());
+        assert!(
+            store
+                .unlock_with_passphrase_and_presence("correct-horse-local-pass", approved)
+                .is_err()
+        );
+        assert!(
+            store
+                .enable_user_presence_unlock(&mut unlocked, || {
+                    Err(LibraryError::Validation("cancelled".into()))
+                })
+                .is_err()
+        );
+        assert!(!store.has_user_presence_unlock().unwrap());
+        store
+            .enable_user_presence_unlock(&mut unlocked, approved)
+            .unwrap();
+        assert!(store.has_user_presence_unlock().unwrap());
+        let prompted = std::cell::Cell::new(false);
+        assert!(
+            store
+                .unlock_with_passphrase_and_presence("wrong-pass", || {
+                    prompted.set(true);
+                    Ok(())
+                })
+                .is_err()
+        );
+        assert!(!prompted.get());
+        assert!(
+            store
+                .unlock_with_passphrase_and_presence("correct-horse-local-pass", || {
+                    Err(LibraryError::Validation("cancelled".into()))
+                })
+                .is_err()
+        );
+        let mut presence_session = store
+            .unlock_with_passphrase_and_presence("correct-horse-local-pass", approved)
+            .unwrap();
+        assert!(!presence_session.is_locked());
+        store.disable_user_presence_unlock(&mut unlocked).unwrap();
+        assert!(!store.has_user_presence_unlock().unwrap());
+
         // Export encrypted backup and restore into a clean directory.
         let backup_path = dir.path().join("tablibrary-backup.vault");
         store.export_encrypted_backup(&backup_path).unwrap();
@@ -2147,13 +3379,93 @@ mod tests {
         let clean_store = CredentialStore::with_test_kdf(clean_dir.path());
         assert!(
             clean_store
-                .restore_encrypted_backup(&backup_path, Some("wrong-passphrase"))
+                .restore_encrypted_backup(&backup_path, "wrong-passphrase", None, false, false)
                 .is_err()
         );
         clean_store
-            .restore_encrypted_backup(&backup_path, Some("correct-horse-local-pass"))
+            .restore_encrypted_backup(&backup_path, "correct-horse-local-pass", None, false, true)
             .unwrap();
         let mut recovered = clean_store.unlock_with_recovery_key(&recovery_key).unwrap();
         assert_eq!(clean_store.list_entries(&mut recovered).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn touch_id_quick_unlock_needs_approval_and_expires_after_30_days() {
+        let dir = TempDir::new().unwrap();
+        let store = CredentialStore::with_test_kdf(dir.path());
+        let pass = "correct-horse-local-pass";
+        let (_, mut session) = store.init_vault(pass, fast_kdf()).unwrap();
+        let approved = || Ok(());
+        let cancelled = || Err(LibraryError::Validation("cancelled".into()));
+        let t0 = 1_700_000_000u64;
+
+        assert!(store.unlock_with_quick_unlock_at(approved, t0).is_err());
+        store
+            .enable_user_presence_unlock_at(&mut session, approved, t0)
+            .unwrap();
+        let raw = fs::read_to_string(store.vault_path()).unwrap();
+        assert!(raw.contains("quickUnlock"));
+
+        // The Keychain key is read only after approval.
+        assert!(
+            store
+                .unlock_with_quick_unlock_at(cancelled, t0 + 60)
+                .is_err()
+        );
+        let mut quick = store
+            .unlock_with_quick_unlock_at(approved, t0 + 60)
+            .unwrap();
+        assert!(!quick.is_locked());
+
+        // Editing the stored expiry breaks the envelope and clears quick unlock.
+        let tampered = raw.replace(
+            &format!("\"expiresEpoch\": {}", t0 + QUICK_UNLOCK_MAX_AGE_SECONDS),
+            &format!(
+                "\"expiresEpoch\": {}",
+                t0 + 10 * QUICK_UNLOCK_MAX_AGE_SECONDS
+            ),
+        );
+        assert_ne!(tampered, raw);
+        fs::write(store.vault_path(), &tampered).unwrap();
+        assert!(
+            store
+                .unlock_with_quick_unlock_at(approved, t0 + 60)
+                .is_err()
+        );
+        assert!(
+            !fs::read_to_string(store.vault_path())
+                .unwrap()
+                .contains("quickUnlock")
+        );
+
+        // A passphrase unlock renews the 30-day window; quick unlocks don't.
+        let t1 = t0 + 86_400;
+        store.unlock_with_passphrase_at(pass, None, t1).unwrap();
+        let prompted = std::cell::Cell::new(false);
+        let watch = || {
+            prompted.set(true);
+            Ok(())
+        };
+        assert!(
+            store
+                .unlock_with_quick_unlock_at(watch, t1 + QUICK_UNLOCK_MAX_AGE_SECONDS)
+                .is_err()
+        );
+        assert!(!prompted.get());
+        assert!(
+            !fs::read_to_string(store.vault_path())
+                .unwrap()
+                .contains("quickUnlock")
+        );
+
+        // Turning it off removes the key and the envelope.
+        store.unlock_with_passphrase_at(pass, None, t1).unwrap();
+        store.disable_user_presence_unlock(&mut session).unwrap();
+        assert!(
+            store
+                .unlock_with_quick_unlock_at(approved, t1 + 60)
+                .is_err()
+        );
+        assert!(!store.has_user_presence_unlock().unwrap());
     }
 }

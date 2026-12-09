@@ -3,11 +3,19 @@
 
 import assert from "node:assert/strict";
 import {
+  classifyEntryForUrl,
+  detectLoginFormInDocument,
   fillCredentialsInDocument,
+  findMatchingLoginForCapture,
   normalizeHttpsOrigin,
+  normalizePathPrefix,
+  pathMatchesPrefix,
+  registrableDomain,
 } from "../extension/autofill.js";
 import {
   disconnectVaultPort,
+  ensureAutoMonitorSynced,
+  handleTabUpdatedForVault,
   handleVaultMessage,
   STORAGE_PAIRING_KEY,
 } from "../extension/vault-bridge.js";
@@ -39,9 +47,7 @@ function makeFakeInput({
       return "";
     },
     getBoundingClientRect() {
-      return hidden
-        ? { width: 0, height: 0 }
-        : { width: 220, height: 32 };
+      return hidden ? { width: 0, height: 0 } : { width: 220, height: 32 };
     },
     dispatchEvent(evt) {
       events.push(evt?.type || "event");
@@ -67,7 +73,9 @@ function withFakeDom(href, inputs, fn) {
   globalThis.location = { href };
   globalThis.document = { querySelectorAll: () => inputs };
   globalThis.getComputedStyle = (el) =>
-    el.hidden ? { display: "none" } : { display: "block", visibility: "visible", opacity: "1" };
+    el.hidden
+      ? { display: "none" }
+      : { display: "block", visibility: "visible", opacity: "1" };
   try {
     return { result: fn(), submitted };
   } finally {
@@ -182,6 +190,8 @@ Deno.test("vault-bridge handles opt-in permissions, pairing, unlock, activeTab f
   let brokerLocked = true;
   let permissionsGranted = false;
   let activeUrl = "https://login.acme.example/sign-in";
+  const unlockRequests = [];
+  const noteRequests = [];
 
   const prevChrome = globalThis.chrome;
   globalThis.chrome = {
@@ -223,11 +233,21 @@ Deno.test("vault-bridge handles opt-in permissions, pairing, unlock, activeTab f
                   },
                 });
               } else if (req.op === "unlock") {
+                unlockRequests.push(req);
                 brokerLocked = false;
                 messageListener({ ok: true, data: { locked: false } });
               } else if (req.op === "lock") {
                 brokerLocked = true;
                 messageListener({ ok: true, data: { locked: true } });
+              } else if (req.op === "update_page_note") {
+                noteRequests.push(req);
+                messageListener({
+                  ok: true,
+                  data: {
+                    pageId: req.pageId,
+                    notesMarkdown: req.notesMarkdown,
+                  },
+                });
               } else if (req.op === "get_fill_secret") {
                 if (brokerLocked) {
                   messageListener({ ok: false, error: "Vault is locked." });
@@ -302,6 +322,25 @@ Deno.test("vault-bridge handles opt-in permissions, pairing, unlock, activeTab f
     assert.equal(paired.ok, true);
     assert.equal(storage.get(STORAGE_PAIRING_KEY).pairingId, "pair-1");
 
+    const note = await handleVaultMessage({
+      type: "VAULT_UPDATE_PAGE_NOTE",
+      pageId: "page-1",
+      pageUrl: activeUrl,
+      expectedNotesMarkdown: "Original",
+      notesMarkdown: "## Running note",
+    });
+    assert.equal(brokerLocked, true);
+    assert.equal(note.notesMarkdown, "## Running note");
+    assert.deepEqual(noteRequests[0], {
+      op: "update_page_note",
+      pairingId: "pair-1",
+      pairingToken: "tok-secret-1",
+      pageId: "page-1",
+      pageUrl: activeUrl,
+      expectedNotesMarkdown: "Original",
+      notesMarkdown: "## Running note",
+    });
+
     const unlocked = await handleVaultMessage({
       type: "VAULT_UNLOCK",
       passphrase: "correct-horse-local-pass",
@@ -337,8 +376,452 @@ Deno.test("vault-bridge handles opt-in permissions, pairing, unlock, activeTab f
     // Locking disconnects the port and clears active unlock state.
     const locked = await handleVaultMessage({ type: "VAULT_LOCK" });
     assert.equal(locked.locked, true);
+
+    // Touch ID unlocks forward only the approval flags the broker needs.
+    await handleVaultMessage({
+      type: "VAULT_UNLOCK",
+      quickUnlock: true,
+      passphrase: "ignored",
+    });
+    await handleVaultMessage({
+      type: "VAULT_UNLOCK",
+      passphrase: "correct-horse-local-pass",
+      userPresence: true,
+    });
+    await handleVaultMessage({
+      type: "VAULT_UNLOCK",
+      passphrase: "correct-horse-local-pass",
+      totpCode: "123456",
+      userPresence: true,
+    });
+    const [, quick, presence, withCode] = unlockRequests;
+    assert.equal(quick.quickUnlock, true);
+    assert.equal(quick.passphrase, undefined);
+    assert.equal(presence.userPresence, true);
+    assert.equal(withCode.totpCode, "123456");
+    assert.equal(withCode.userPresence, undefined);
   } finally {
     disconnectVaultPort();
+    globalThis.chrome = prevChrome;
+  }
+});
+
+Deno.test("Option B capture candidate stores in RAM, badges tab, and clears on dismiss", async () => {
+  const badges = [];
+  const prevChrome = globalThis.chrome;
+  globalThis.chrome = {
+    action: {
+      setBadgeText(arg) {
+        badges.push(arg);
+        return Promise.resolve();
+      },
+      setBadgeBackgroundColor() {
+        return Promise.resolve();
+      },
+    },
+    tabs: {
+      query() {
+        return Promise.resolve([
+          { id: 99, url: "https://login.acme.example/sign-in" },
+        ]);
+      },
+    },
+    scripting: {
+      executeScript() {
+        return Promise.resolve([{ result: { ok: true, hasLoginForm: true } }]);
+      },
+    },
+  };
+  try {
+    const cap = await handleVaultMessage(
+      {
+        type: "VAULT_CAPTURE_CANDIDATE",
+        originUrl: "https://login.acme.example",
+        loginUrl: "https://login.acme.example/sign-in",
+        title: "Acme Login",
+        username: "alice@acme.example",
+        password: "captured-secret-123",
+      },
+      { tab: { id: 99 } },
+    );
+    assert.equal(cap.ok, true);
+    assert.equal(badges[0].text, "SAVE");
+
+    const det = await handleVaultMessage({ type: "VAULT_DETECT_ACTIVE_TAB" });
+    assert.equal(det.pendingCapture?.username, "alice@acme.example");
+    assert.equal(det.pendingCapture?.password, "captured-secret-123");
+
+    await handleVaultMessage({ type: "VAULT_DISMISS_PENDING_CAPTURE" });
+    const afterDismiss = await handleVaultMessage({
+      type: "VAULT_DETECT_ACTIVE_TAB",
+    });
+    assert.equal(afterDismiss.pendingCapture, null);
+    assert.equal(badges[badges.length - 1].text, "");
+  } finally {
+    globalThis.chrome = prevChrome;
+  }
+});
+
+Deno.test("Option B capture suppresses unchanged password and flags UPD on password change", async () => {
+  const badges = [];
+  const storage = new Map([
+    [
+      STORAGE_PAIRING_KEY,
+      { pairingId: "pair-1", pairingToken: "tok-secret-1", label: "Test" },
+    ],
+  ]);
+  const prevChrome = globalThis.chrome;
+  globalThis.chrome = {
+    runtime: {
+      id: "knamkfagnbeolkffeiphkomdbkncoebe",
+      connectNative() {
+        let messageListener = null;
+        return {
+          onMessage: {
+            addListener(fn) {
+              messageListener = fn;
+            },
+          },
+          onDisconnect: { addListener() {} },
+          postMessage(req) {
+            queueMicrotask(() => {
+              if (!messageListener) return;
+              if (req.op === "unlock") {
+                messageListener({ ok: true, data: { locked: false } });
+              } else if (
+                req.op === "list_entries_for_origin" ||
+                req.op === "list_all_entries"
+              ) {
+                messageListener({
+                  ok: true,
+                  data: {
+                    entries: [
+                      {
+                        id: "entry-1",
+                        kind: "login",
+                        label: "Acme",
+                        username: "alice@acme.example",
+                        approvedOrigins: ["https://login.acme.example"],
+                      },
+                    ],
+                  },
+                });
+              } else if (req.op === "get_entry_secret") {
+                messageListener({
+                  ok: true,
+                  data: {
+                    id: "entry-1",
+                    kind: "login",
+                    label: "Acme",
+                    username: "alice@acme.example",
+                    password: "old-saved-password",
+                  },
+                });
+              }
+            });
+          },
+          disconnect() {},
+        };
+      },
+    },
+    storage: {
+      local: {
+        get(key) {
+          return Promise.resolve({ [key]: storage.get(key) });
+        },
+        set(obj) {
+          for (const [k, v] of Object.entries(obj)) storage.set(k, v);
+          return Promise.resolve();
+        },
+        remove(key) {
+          storage.delete(key);
+          return Promise.resolve();
+        },
+      },
+    },
+    action: {
+      setBadgeText(arg) {
+        badges.push(arg);
+        return Promise.resolve();
+      },
+      setBadgeBackgroundColor() {
+        return Promise.resolve();
+      },
+    },
+    tabs: {
+      query() {
+        return Promise.resolve([
+          { id: 101, url: "https://login.acme.example/change-password" },
+        ]);
+      },
+    },
+    scripting: {
+      executeScript() {
+        return Promise.resolve([{ result: { ok: true, hasLoginForm: true } }]);
+      },
+    },
+  };
+  try {
+    disconnectVaultPort();
+    await handleVaultMessage({ type: "VAULT_UNLOCK", passphrase: "x" });
+
+    // Unchanged password is suppressed (no SAVE/UPD badge, no pending capture).
+    const sameRes = await handleVaultMessage(
+      {
+        type: "VAULT_CAPTURE_CANDIDATE",
+        originUrl: "https://login.acme.example",
+        username: "alice@acme.example",
+        password: "old-saved-password",
+      },
+      { tab: { id: 101 } },
+    );
+    assert.equal(sameRes.ok, true);
+    assert.equal(sameRes.unchanged, true);
+    const detSame = await handleVaultMessage({
+      type: "VAULT_DETECT_ACTIVE_TAB",
+    });
+    assert.equal(detSame.pendingCapture, null);
+
+    // Changed password (even without username on a change-password page) triggers UPD badge.
+    const changedRes = await handleVaultMessage(
+      {
+        type: "VAULT_CAPTURE_CANDIDATE",
+        originUrl: "https://login.acme.example",
+        loginUrl: "https://login.acme.example/change-password",
+        username: "",
+        password: "rotated-new-password-999",
+      },
+      { tab: { id: 101 } },
+    );
+    assert.equal(changedRes.ok, true);
+    assert.equal(changedRes.isUpdate, true);
+    assert.equal(badges[badges.length - 1].text, "UPD");
+    const detChanged = await handleVaultMessage({
+      type: "VAULT_DETECT_ACTIVE_TAB",
+    });
+    assert.equal(
+      detChanged.pendingCapture?.password,
+      "rotated-new-password-999",
+    );
+
+    // Redirecting to /dashboard on sibling subdomain preserves UPD badge;
+    // navigating to an unrelated domain clears the pending capture.
+    badges.length = 0;
+    await handleTabUpdatedForVault(
+      101,
+      { status: "complete", url: "https://app.acme.example/dashboard" },
+      { url: "https://app.acme.example/dashboard" },
+    );
+    assert.equal(badges[badges.length - 1].text, "UPD");
+
+    await handleTabUpdatedForVault(
+      101,
+      { status: "complete", url: "https://other-site.example/home" },
+      { url: "https://other-site.example/home" },
+    );
+    const afterLeave = await handleVaultMessage({
+      type: "VAULT_DETECT_ACTIVE_TAB",
+    });
+    assert.equal(afterLeave.pendingCapture, null);
+
+    // Navigating back to /dashboard while unlocked shows the site match count badge.
+    badges.length = 0;
+    await handleTabUpdatedForVault(
+      101,
+      { status: "complete", url: "https://app.acme.example/dashboard" },
+      { url: "https://app.acme.example/dashboard" },
+    );
+    assert.equal(badges[badges.length - 1].text, "1");
+  } finally {
+    disconnectVaultPort();
+    globalThis.chrome = prevChrome;
+  }
+});
+
+Deno.test("3-tier site classification isolates multi-tenant hosts and honors virtual path prefixes", () => {
+  assert.equal(registrableDomain("login.acme.com"), "acme.com");
+  assert.equal(registrableDomain("app.acme.co.uk"), "acme.co.uk");
+  assert.equal(registrableDomain("team-a.github.io"), "team-a.github.io");
+  assert.notEqual(
+    registrableDomain("team-a.github.io"),
+    registrableDomain("team-b.github.io"),
+  );
+  assert.equal(registrableDomain("127.0.0.1"), "127.0.0.1");
+  assert.equal(normalizePathPrefix("/portal/hr/"), "/portal/hr");
+  assert.equal(normalizePathPrefix("/../bad"), null);
+  assert.equal(
+    pathMatchesPrefix("https://corp.example/portal/hr/login", "/portal/hr"),
+    true,
+  );
+  assert.equal(
+    pathMatchesPrefix("https://corp.example/portal/hr-other", "/portal/hr"),
+    false,
+  );
+
+  const login = {
+    id: "e1",
+    kind: "login",
+    approvedOrigins: ["https://login.acme.com"],
+    linkedPageIds: ["page-dash"],
+    matchPathPrefix: null,
+  };
+  assert.equal(
+    classifyEntryForUrl(login, "https://login.acme.com/sign-in", [])?.tier,
+    "exact",
+  );
+  assert.equal(
+    classifyEntryForUrl(login, "https://app.acme.com/dashboard", [])?.tier,
+    "related",
+  );
+  assert.equal(
+    classifyEntryForUrl(login, "https://external.other.com/work", ["page-dash"])
+      ?.tier,
+    "related",
+  );
+
+  const scoped = {
+    id: "e2",
+    kind: "login",
+    approvedOrigins: ["https://portal.corp.example"],
+    matchPathPrefix: "/hr",
+    linkedPageIds: [],
+  };
+  assert.equal(
+    classifyEntryForUrl(scoped, "https://portal.corp.example/hr/login", [])
+      ?.tier,
+    "exact",
+  );
+  assert.equal(
+    classifyEntryForUrl(scoped, "https://portal.corp.example/finance/login", [])
+      ?.tier,
+    "related",
+  );
+
+  const note = {
+    id: "n1",
+    kind: "sensitive-note",
+    approvedOrigins: [],
+    linkedPageIds: ["page-dash"],
+  };
+  assert.equal(
+    classifyEntryForUrl(note, "https://app.acme.com/dashboard", ["page-dash"])
+      ?.tier,
+    "linked-note",
+  );
+  assert.equal(
+    classifyEntryForUrl(note, "https://app.acme.com/dashboard", []),
+    null,
+  );
+});
+
+Deno.test("password-change detection picks new password on generic-id forms and matches sibling subdomains", () => {
+  // Simulate a 3-field change-password form whose inputs have generic IDs (p1, p2, p3)
+  // and only <label> text distinguishes Current vs New vs Confirm.
+  const makePw = (id, labelText, value) => ({
+    type: "password",
+    id,
+    name: id,
+    value,
+    disabled: false,
+    readOnly: false,
+    hidden: false,
+    labels: [{ textContent: labelText }],
+    getAttribute: () => "",
+    getBoundingClientRect: () => ({ width: 200, height: 32 }),
+  });
+  const p1 = makePw("field-1", "Current password", "Old-Secret-111");
+  const p2 = makePw("field-2", "New password", "Brand-New-Secret-222");
+  const p3 = makePw("field-3", "Confirm new password", "Brand-New-Secret-222");
+  const prevLoc = globalThis.location;
+  const prevDoc = globalThis.document;
+  try {
+    globalThis.location = { href: "https://account.acme.com/security" };
+    globalThis.document = {
+      querySelectorAll(sel) {
+        return sel === "input" ? [p1, p2, p3] : [];
+      },
+      getElementById: () => null,
+    };
+    const detected = detectLoginFormInDocument("https://account.acme.com");
+    assert.equal(detected.ok, true);
+    assert.equal(detected.isPasswordChange, true);
+    assert.equal(detected.typedPassword, "Brand-New-Secret-222");
+
+    // Even with ZERO label text at all (completely unlabeled 2-password form),
+    // must pick the second (new) password, never the first (old) password.
+    p1.labels = [];
+    p2.labels = [];
+    globalThis.document = {
+      querySelectorAll(sel) {
+        return sel === "input" ? [p1, p2] : [];
+      },
+      getElementById: () => null,
+    };
+    const unlabeled = detectLoginFormInDocument("https://account.acme.com");
+    assert.equal(unlabeled.isPasswordChange, true);
+    assert.equal(unlabeled.typedPassword, "Brand-New-Secret-222");
+  } finally {
+    globalThis.location = prevLoc;
+    globalThis.document = prevDoc;
+  }
+
+  // Sibling subdomain password change without username matches sole site login.
+  const entries = [
+    {
+      id: "e1",
+      kind: "login",
+      label: "Acme",
+      username: "ops@acme.com",
+      approvedOrigins: ["https://login.acme.com"],
+    },
+  ];
+  const matched = findMatchingLoginForCapture(
+    entries,
+    "https://account.acme.com",
+    "",
+    true,
+  );
+  assert.equal(matched?.id, "e1");
+
+  // Password change on same origin still matches sole entry even if form had unrelated text.
+  const matchedNoisy = findMatchingLoginForCapture(
+    entries,
+    "https://login.acme.com",
+    "Wael",
+    true,
+  );
+  assert.equal(matchedNoisy?.id, "e1");
+});
+
+Deno.test("ensureAutoMonitorSynced re-registers content-monitor and injects into open HTTPS tabs", async () => {
+  const registered = [];
+  const injectedTabs = [];
+  const prevChrome = globalThis.chrome;
+  globalThis.chrome = {
+    permissions: {
+      contains: () => Promise.resolve(true),
+    },
+    scripting: {
+      getRegisteredContentScripts: () => Promise.resolve([]),
+      registerContentScripts: (scripts) => {
+        registered.push(...scripts);
+        return Promise.resolve();
+      },
+      executeScript: (spec) => {
+        injectedTabs.push(spec.target.tabId);
+        return Promise.resolve([]);
+      },
+    },
+    tabs: {
+      query: () => Promise.resolve([{ id: 10 }, { id: 20 }]),
+    },
+  };
+  try {
+    const ok = await ensureAutoMonitorSynced();
+    assert.equal(ok, true);
+    assert.equal(registered.length, 1);
+    assert.deepEqual(injectedTabs, [10, 20]);
+  } finally {
     globalThis.chrome = prevChrome;
   }
 });

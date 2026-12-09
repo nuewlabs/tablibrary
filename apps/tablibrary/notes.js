@@ -65,8 +65,10 @@ function formatInline(rawText) {
     return `\u0000TOK${idx}\u0000`;
   };
 
-  text = text.replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g, () =>
-    stash('<span class="note-sanitized-tag">[image blocked]</span>'));
+  text = text.replace(
+    /!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g,
+    () => stash('<span class="note-sanitized-tag">[image blocked]</span>'),
+  );
 
   text = text.replace(
     /\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g,
@@ -74,7 +76,9 @@ function formatInline(rawText) {
       const safe = safeHttpUrl(href);
       if (!safe) return stash(escapeHtml(label));
       return stash(
-        `<a href="${escapeHtml(safe)}" target="_blank" rel="noopener noreferrer">${
+        `<a href="${
+          escapeHtml(safe)
+        }" target="_blank" rel="noopener noreferrer">${
           escapeHtml(label)
         } ↗</a>`,
       );
@@ -86,7 +90,9 @@ function formatInline(rawText) {
   html = html.replace(/~~([^~\n]+)~~/g, "<del>$1</del>");
   html = html.replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
 
+  // deno-lint-ignore no-control-regex
   html = html.replace(/\u0000TOK(\d+)\u0000/g, (_, i) => tokenSlots[Number(i)]);
+  // deno-lint-ignore no-control-regex
   html = html.replace(/\u0000CODE(\d+)\u0000/g, (_, i) => codeSlots[Number(i)]);
   return html;
 }
@@ -123,11 +129,12 @@ export function renderSafeMarkdown(src = "") {
         codeLines = [];
       } else {
         const codeText = codeLines.join("\n");
-        html += `<div class="note-code-block"><div class="note-code-head"><span>${
-          escapeHtml(codeLang)
-        }</span><button type="button" class="note-code-copy" data-copy-code="${
-          escapeHtml(codeText)
-        }">Copy</button></div><pre>${escapeHtml(codeText)}</pre></div>`;
+        html +=
+          `<div class="note-code-block"><div class="note-code-head"><span>${
+            escapeHtml(codeLang)
+          }</span><button type="button" class="note-code-copy" data-copy-code="${
+            escapeHtml(codeText)
+          }">Copy</button></div><pre>${escapeHtml(codeText)}</pre></div>`;
         inCode = false;
       }
       continue;
@@ -227,7 +234,7 @@ export function toggleTaskLine(markdown, lineIndex, checked) {
   return lines.join("\n");
 }
 
-export function todayIsoDate(now = new Date()) {
+function todayIsoDate(now = new Date()) {
   const y = now.getFullYear();
   const m = String(now.getMonth() + 1).padStart(2, "0");
   const d = String(now.getDate()).padStart(2, "0");
@@ -363,4 +370,12 @@ export function noteDownloadFilename(tab) {
     .replace(/^-+|-+$/g, "")
     .slice(0, 64) || "page-note";
   return `${base}.md`;
+}
+export function serializeNoteSave(save) {
+  let pending = Promise.resolve();
+  return (...args) => {
+    const run = pending.then(() => save(...args));
+    pending = run.then(() => undefined, () => undefined);
+    return run;
+  };
 }

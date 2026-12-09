@@ -33,7 +33,14 @@ const SITE_ICON_TYPES: &[&str] = &[
     "vnd.microsoft.icon",
     "svg+xml",
 ];
-const ALLOWED_SCHEMES: &[&str] = &["http", "https", "chrome", "about", "file"];
+const ALLOWED_SCHEMES: &[&str] = &[
+    "http",
+    "https",
+    "chrome",
+    "chrome-extension",
+    "about",
+    "file",
+];
 
 pub fn is_pinned_tab(tab: &Value) -> bool {
     tab.get("category").and_then(Value::as_str).map(str::trim) == Some(PINNED_CATEGORY)

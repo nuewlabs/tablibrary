@@ -53,7 +53,10 @@ export function encodeOpenTarget(target) {
 }
 
 export function decodeOpenTarget(encoded) {
-  if (!encoded || encoded === SYSTEM_TARGET_VALUE || encoded === INHERIT_TARGET_VALUE) {
+  if (
+    !encoded || encoded === SYSTEM_TARGET_VALUE ||
+    encoded === INHERIT_TARGET_VALUE
+  ) {
     return null;
   }
   try {
@@ -93,14 +96,14 @@ export function sameOpenTarget(a, b) {
   );
 }
 
-export function fallbackBrowserName(id) {
+function fallbackBrowserName(id) {
   if (id === "chrome") return "Google Chrome";
   if (id === "edge") return "Microsoft Edge";
   if (id === "safari") return "Safari";
   return id;
 }
 
-export function shortBrowserName(id, browsers = []) {
+function shortBrowserName(id, browsers = []) {
   const browser = browsers.find((b) => b.id === id);
   if (browser?.name) {
     return browser.name
@@ -122,7 +125,11 @@ export function openTargetColor(raw) {
   return PROFILE_PALETTE[hash % PROFILE_PALETTE.length];
 }
 
-export function isOpenTargetAvailable(raw, browsers = [], browsersLoaded = true) {
+export function isOpenTargetAvailable(
+  raw,
+  browsers = [],
+  browsersLoaded = true,
+) {
   const target = normalizeOpenTarget(raw);
   if (!target || !browsersLoaded) return true;
   const browser = browsers.find((b) => b.id === target.browserId);
@@ -159,7 +166,9 @@ export function formatOpenTarget(raw, browsers = []) {
   const profileName = profile?.name || target.profileId || "Default";
   if (target.workspaceId) {
     const ws = profile?.workspaces?.find((w) => w.id === target.workspaceId);
-    return `${browserName} · ${profileName} · ${ws?.name || target.workspaceId}`;
+    return `${browserName} · ${profileName} · ${
+      ws?.name || target.workspaceId
+    }`;
   }
   return `${browserName} · ${profileName}`;
 }
@@ -334,7 +343,10 @@ export function transferCategoryOpenTarget(
  * Merges categoryOpenTargets from source workspaces into a destination workspace,
  * preserving existing entries in the destination on collision.
  */
-export function mergeWorkspaceCategoryOpenTargets(sourceWorkspaces, destWorkspace) {
+export function mergeWorkspaceCategoryOpenTargets(
+  sourceWorkspaces,
+  destWorkspace,
+) {
   if (!destWorkspace) return;
   for (const src of sourceWorkspaces || []) {
     if (!src || src === destWorkspace) continue;

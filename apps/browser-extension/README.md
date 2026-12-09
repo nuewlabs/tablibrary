@@ -6,19 +6,29 @@ Chrome, Microsoft Edge, Brave, Arc, Vivaldi) supporting the local
 
 ## Features
 
+- **Current page:** The popup centers on the active tab. It shows the page's
+  notes (with **Copy**, **Add a note**, and inline **Edit note**), its logins, and
+  its secure note once Local Vault is enabled. Logins offer **Fill**, copy, and
+  edit; **+** adds a login for the page. For a saved page, **Open in
+  TabLibrary** opens its page pane on the Page tab, and **Open notes in
+  TabLibrary** opens it on the Notes tab. Regular notes use a lightweight
+  Markdown editor with **Save** and **Cancel**, work while the vault is locked,
+  and remain unencrypted. Saves preserve library history; conflicts leave the
+  draft in the popup without overwriting another edit.
 - **Open TabLibrary:** Focuses an existing local TabLibrary tab in the current
   browser profile (raising its window) or opens a new one.
-- **Save this page…:** Opens TabLibrary's page dialog pre-filled with the
+- **Save page:** Opens TabLibrary's page dialog pre-filled with the
   active tab's title and URL (`?add=1&url=...&title=...`). A page already in
   the library opens as an update instead of a new copy.
-- **Save open pages…:** Reads open tabs and tab groups across accessible
+- **Save pages (N):** Reads open tabs and tab groups across accessible
   windows in the current profile and launches TabLibrary with automatic
   extension connection (`?import=chrome&ext=<id>`). Already-saved pages are
-  updated rather than copied.
+  updated rather than copied. Browser, extension, and file pages, and
+  TabLibrary itself, start unchecked in the picker.
 - **Open category / workspace in browser:** Lets the TabLibrary dashboard open
   a saved category or workspace's HTTP(S) pages into a clean new window/tab
   group without web popup-blocker friction.
-- **Export open pages as JSON…:** Preserves offline Save-As export to `chrome-tabs.json`
+- **Export as JSON:** Under **Settings**, preserves offline Save-As export to `chrome-tabs.json`
   (Schema v1, retaining duplicate URLs, tab groups, and pinned/incognito state).
 - **Custom port & shortcuts:** Defaults to `config.js` (`8765`), supports
   changing the target port under **Settings** in the popup, and binds
@@ -51,15 +61,21 @@ extension card.
 
 ## Privacy & Permissions
 
-- **Zero `host_permissions`:** Requests only `tabs`, `tabGroups`, `downloads`,
-  `storage`, and `favicon` at install time.
-- **Opt-in Local Vault (`optional_permissions`):** Choosing **Vault → Enable
-  Local Vault** in the popup optionally requests `nativeMessaging`,
-  `activeTab`, and `scripting` to communicate with the local
-  `com.nuewlabs.tablibrary.vault` native broker and perform one-shot filling on
-  the active HTTPS tab when you click **Fill**. Never requests `<all_urls>` or
-  persistent website access, never auto-submits forms, and never accepts vault
-  messages from `externally_connectable`.
+- **Zero default `host_permissions`:** Requests only `tabs`, `tabGroups`,
+  `downloads`, `storage`, `favicon`, and `activeTab` (zero install warning) at
+  install time.
+- **Opt-in Local Vault (`optional_permissions`):** Choosing **Enable Local
+  Vault** in the popup optionally requests `nativeMessaging` and
+  `scripting` to communicate with the local `com.nuewlabs.tablibrary.vault`
+  native broker, inspect the active HTTPS tab on click (detecting login forms
+  and typed credentials to offer saving), and perform one-shot filling when you
+  click **Fill**. When Touch ID unlock is on in TabLibrary, the popup offers
+  **Unlock with Touch ID**. Never auto-submits forms and never accepts vault messages
+  from `externally_connectable`.
+- **Opt-in Auto-detect login forms (`optional_host_permissions: ["https://*/*"]`):**
+  Off by default. Turning on **Settings → Detect sign-ins**
+  registers a local-only `content-monitor.js` script on HTTPS sites so sign-in
+  submits badge the toolbar icon (`SAVE`) and offer to save credentials locally.
 - **Site icons from the local cache:** Live snapshots include one icon per
   site, read from the browser's own favicon cache (`_favicon`). No site or icon
   service is contacted. Requires Chrome 104 or later.

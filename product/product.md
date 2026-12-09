@@ -39,6 +39,11 @@ server. Positioning, licensing, and the platform trajectory are set in
 - **Portable, open JSON schema:** Every export and snapshot uses Schema v1 JSON
   (`schemaVersion: 1`, `groups`, `tabs`), ensuring full portability between the
   browser extension, seed files, CLI tools, and the web dashboard.
+- **Familiar icons, labeled tooltips:** Controls in the app and extension use
+  a common, familiar icon instead of a text label where one exists. Each
+  icon-only control's tooltip and accessible name state what it is, followed by
+  its keyboard shortcut when it has one (`Page details · ⌘I`). See
+  [Scannable Page Rows §3.6](./decisions/and.261126.scannable-page-rows.md).
 - **Non-destructive, versioned curation:** Removing or reorganizing entries in
   the library never closes live Chrome tabs, and every save snapshots the prior
   state into a 100-entry `history` table with optimistic conflict detection.
@@ -93,9 +98,9 @@ capturing, organizing, and retrieving browser sessions:
 A lightweight Manifest V3 companion extension (Chrome, Edge, Brave, Arc, Vivaldi)
 embedded in and staged by `tablibrary extension install`:
 - **Companion popup (`Alt+Shift+L`) & commands:** **Open TabLibrary**,
-  **Save this page…** (`?add=1`), **Save open pages…** (with automatic
-  `?import=chrome&ext=<id>` handshake), and offline **Export open pages as
-  JSON…** (`chrome-tabs.json`). Saving a page that is already in the library
+  **Save page** (`?add=1`), **Save pages (N)** (with automatic
+  `?import=chrome&ext=<id>` handshake), and offline **Export as JSON** under
+  **Settings** (`chrome-tabs.json`). Saving a page that is already in the library
   updates it instead of adding a copy, plus customizable port settings and `open-library` /
   `save-current-tab` commands.
 - **Two-way loopback bridge (zero `host_permissions`):** Answers

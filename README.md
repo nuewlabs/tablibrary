@@ -31,7 +31,7 @@ leaves your computer.
 
 ## Get Started
 
-Requires macOS, a [Rust toolchain](https://rustup.rs) (1.88+), and a Chromium
+Requires macOS, a [Rust toolchain](https://rustup.rs) (1.89+), and a Chromium
 browser. A signed Mac app and a Chrome Web Store extension are planned; see
 [Release Distribution & Install Paths](product/decisions/and.261127.release-distribution.md).
 
@@ -48,7 +48,7 @@ tablibrary open
 `extension install` opens the browser's extensions page and copies the
 extension folder path. Turn on **Developer mode**, click **Load unpacked**, and
 paste the path. Then click the toolbar icon (`Alt+Shift+L`) and choose
-**Save open pages…**.
+**Save pages**.
 
 To connect an AI agent, run `tablibrary mcp --print-config` and add the
 printed entry to your MCP client's config. The

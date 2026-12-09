@@ -1,7 +1,7 @@
 # Page Notes & Linked Login Credentials
 
 - **ID:** `and.261206.page-notes-and-credentials`
-- **Status:** Implemented *(Phase 1 Notes, Phase 2 Slice 1 Local Vault + Existing Manager, and Phase 2 Slice 2 Extension Trusted Vault UI + opt-in activeTab fill; macOS Touch ID Keychain envelope and OpenBao adapter remain optional follow-ups)*
+- **Status:** Implemented *(Phase 1 Notes, Phase 2 Slice 1 Local Vault + Existing Manager, and Phase 2 Slice 2 Extension Trusted Vault UI + opt-in activeTab fill, and macOS Touch ID quick unlock in the app and extension; the OpenBao adapter remains an optional follow-up)*
 - **Date:** 2026-12-06
 - **Scope:** `apps/tablibrary`, `apps/browser-extension`
 - **Decision boundary:** Running Markdown notes per page, pure-Rust built-in
@@ -159,7 +159,7 @@ Logins
   autosave does not exhaust the 100-snapshot limit. A revision conflict
   preserves the unsaved draft and offers reload/compare, never last-writer-wins.
 - **Capture-time note (`?add=1`):** Add a collapsed optional **Add a note…**
-  field in **Save this page…** so context is captured while fresh without
+  field in the **Add a page** dialog so context is captured while fresh without
   requiring extra browser permissions [S23].
 - **Discovery without polluting default search:** Add an `is:note` quick filter
   and an explicit `note:<term>` search operator while preserving default
@@ -440,6 +440,23 @@ Candidate requirements for an encrypted-record implementation:
 Reusing a maintained format requires following its complete key and integrity
 model instead of layering incompatible custom envelopes onto it.
 
+#### Vault commits
+
+- The dashboard, native host, and CLI use an exclusive OS file lock on a
+  persistent sibling lock file. They read the latest vault under that lock
+  before making changes. The lock file is never replaced or removed while
+  the library is in use.
+- A commit writes an owner-only temporary file in the vault directory, syncs
+  its contents, and atomically replaces the vault. Validation and size checks
+  precede replacement. A failure before replacement leaves the last vault
+  intact; a directory sync failure after replacement is reported in local logs.
+- Page-linked saves commit the entry and binding together. A client keeps
+  the same entry ID across retries of one save.
+- Locked page summaries are derived device-local data. A vault revision ties
+  the sidecar to the committed entries and bindings. A failed sidecar refresh
+  does not undo a committed vault change; readers ignore stale summaries and
+  the next verified unlock rebuilds them.
+
 ### 7.4 Unlock, locking, and recovery
 
 - Start locked after broker restart. Propose five minutes of inactivity as the
@@ -447,10 +464,16 @@ model instead of layering incompatible custom envelopes onto it.
   client disconnect. Do not let background status polling reset the timeout.
 - Revoke all session capabilities and drop decrypted caches when locked.
   Recheck authorization at secret release, including operations already queued.
+- App and extension unlocks are independent sessions. Each observes idle
+  expiry and macOS sleep or inactive console state while its process lives.
+  Explicit **Lock** ends the current session. Restarting or disconnecting the
+  native host drops its session. Verify screen lock, sleep and Touch ID on
+  supported release hardware.
 - The baseline candidate is master-passphrase unlock in trusted UI.
 - Optional macOS quick unlock stores a protected key envelope through Keychain
   access control requiring OS-mediated user presence [S6]. Biometrics are not
-  themselves encryption keys.
+  themselves encryption keys. The accepted design and its 30-day passphrase
+  requirement are in section 8.2.
 - Quick unlock is an alternative root-key access route. Its fallback policy
   must be visible; it must not silently bypass an enabled MFA requirement.
 - Confirm platform behavior, signing, and Keychain restoration limits in a
@@ -463,6 +486,20 @@ model instead of layering incompatible custom envelopes onto it.
   disclose that and keep it offline, outside the library and its backups.
 - No email reset, vendor escrow, or SMS. Loss of all usable keys means loss of
   access; loss of the only vault/backup means loss of data.
+
+#### Restore
+
+- Restore requires the backup passphrase and verifies every encrypted entry, binding,
+  and authenticator seed before replacing the vault. Replacement requires
+  separate explicit consent. Device-local quick unlock does not travel with
+  the backup; restore invalidates outstanding vault sessions. Pairings remain
+  local to their device and do not unlock a restored vault.
+- Passphrase verification cannot authenticate the separate recovery envelope
+  without its offline recovery key.
+- A matching SQLite backup carries the source library identity. Restore links
+  only pages present in that matching library, using stable page IDs, never
+  URL or title similarity. An entries-only restore requires explicit consent
+  and carries no page links. An unmatched restore with links is rejected.
 
 ### 7.5 Password generation
 
@@ -499,9 +536,57 @@ results or guarantees that a website permits the chosen password policy.
   Keep credential pairing disabled until onboarding is complete.
 - Require a trusted extension action on the current destination document and
   an explicit **Fill** confirmation. No automatic fill on page load or hover.
-- Match approved exact HTTPS origins, including scheme and effective port.
-  Use a URL parser for host normalization; no suffix/substring matching,
-  inherited subdomains, or automatic wildcard expansion.
+- Separate discovery from autofill trust into three tiers:
+  1. **Approved exact match (eligible for Fill):** exact HTTPS origin (scheme,
+     normalized hostname, effective port) matches `approvedOrigins`, plus an
+     optional segment-bounded virtual `matchPathPrefix` (for example `/hr`)
+     when multiple apps share one host.
+  2. **Linked sensitive notes:** sensitive notes linked to the current saved
+     TabLibrary page appear on **This page** with an explicit **Reveal** action.
+  3. **Site and linked-page discovery (no silent Fill):** entries linked to
+     the current saved page or sharing the same registrable domain (eTLD+1,
+     excluding multi-tenant shared hosting suffixes such as `.github.io`,
+     `.vercel.app`, and `.sharepoint.com`) appear under **Related on `<site>`**
+     so logins remain visible across `/login` → `/dashboard` and sibling
+     subdomain navigations. Filling on an unapproved sibling subdomain requires
+     an explicit **Trust & Fill** confirmation that appends that exact HTTPS
+     origin to `approvedOrigins`.
+- Persist unexpired `SAVE` / `UPD` and match-count toolbar badges across
+  same-site navigations via `tabs.onUpdated`, clearing pending captures when
+  navigating to a different site.
+- Device-local non-secret page-link cards (`vault-page-links.json`, `0600`,
+  containing only `entryId`, `label`, `kind`, `loginUrl`, `approvedOrigins`,
+  `matchPathPrefix`, and `preferred` — zero passwords, usernames, TOTP secrets,
+  or sensitive note text) let the page drawer's `Logins` tab and `Sensitive
+  section` display linked items while locked, keeping `tablibrary.vault`,
+  `tablibrary.db`, exports, history, and MCP secret-free.
+- **In-app Vault management boundary (hardened loopback `/api/vault/*`):**
+  The TabLibrary app is the primary management home for Logins and Sensitive
+  Notes (per-page and global Vault manager), while the browser extension stays
+  focused on the current page. Its popup shows the page's notes (copy,
+  add/edit Markdown with Save and Cancel), logins (`Fill`, `Trust & Fill`,
+  Copy, add/edit), the secure note (show, copy, edit), and capture/update offers.
+  Regular notes on saved pages are edited in the popup without unlocking the
+  vault. The paired native broker writes them through the library's
+  revision-checked, snapshot-preserving save path. A save compares the original
+  note text before writing; conflicts and save failures leave the draft in the
+  editor. Regular notes remain unencrypted. **Open in TabLibrary** is available
+  for longer editing sessions.
+  **Save page** and **Save pages (N)** open TabLibrary to confirm details. A
+  login or secure note added on an unsaved page is linked once the page is
+  saved. In-app vault
+  endpoints require `POST`, `Content-Type: application/json`, exact loopback
+  `Origin`, `Sec-Fetch-Site: same-origin`, `Cache-Control: no-store`, strict
+  CSP (`default-src 'self'; script-src 'self'; style-src 'self'`), and a
+  dedicated ephemeral 256-bit `X-Vault-Token` minted only by explicit Master
+  Passphrase (+ optional TOTP) unlock and held strictly in JS closure memory
+  (never `localStorage`, cookies, or `X-Library-Token`). List endpoints never
+  return passwords or sensitive-note bodies; secrets are returned only on
+  explicit per-entry Reveal/Copy and cleared on Lock, drawer close, or idle
+  timeout. Residual risk: in a standard browser tab, third-party extensions
+  with broad host permissions share the browser's DOM trust boundary while the
+  app vault is unlocked (the same trade-off as web vaults); explicit reveal and
+  short idle auto-lock bound that exposure.
 - Display account, tenant hint, hostname, and profile in the trusted picker.
   A matching origin is necessary but cannot distinguish every tenant/account
   hosted on that origin.
@@ -616,6 +701,37 @@ Architectural and security trade-offs for TabLibrary:
 Defer push-notification unlock out of the default local-only vault. Revisit it
 only if TabLibrary introduces an explicit, opt-in connected-IdP or enterprise
 edition with updated privacy terms and key-custody disclosures.
+
+**Accepted faster unlock (2026-12-07):** the in-app vault offers opt-in
+Touch ID / Apple Watch unlock (LocalAuthentication policy
+`DeviceOwnerAuthenticationWithBiometricsOrCompanion`). The passphrase and the
+authenticator code are not alternatives to each other: only the passphrase
+(or recovery key) unwraps the root key, and the TOTP seed is itself encrypted
+under the root key.
+
+- **Quick unlock (section 7.4):** turning it on needs an unlocked session and
+  a successful approval. It stores a random 32-byte key in the login Keychain
+  (service `com.nuewlabs.tablibrary.vault-quick-unlock`, account = vault ID)
+  and a root-key envelope sealed with that key in the vault file.
+  - Approval alone unlocks until 30 days after the last passphrase unlock.
+    Each passphrase unlock rotates the Keychain key and restarts the window;
+    quick unlocks do not extend it.
+  - The expiry is bound into the envelope's AEAD associated data, so editing
+    it breaks decryption. An expired, edited, or orphaned envelope is deleted.
+  - The Keychain key is read only after approval. The approval is enforced by
+    TabLibrary, not by a Keychain access-control flag, because the unsigned
+    CLI cannot use the data-protection Keychain.
+  - This route skips an enabled TOTP step between passphrase unlocks; the
+    settings row and unlock dialog state the 30-day passphrase requirement.
+- **Code stand-in:** during a passphrase unlock with TOTP enabled, approval can
+  replace the 6-digit code. It runs only after the passphrase verifies, so a
+  wrong passphrase never shows a prompt, and the TOTP lockout still applies.
+- Turning it off deletes the Keychain key and the envelope. The passphrase,
+  code, and offline recovery key remain available.
+- The extension popup follows the same rules through the native broker. It
+  offers **Unlock with Touch ID** while the 30-day window is valid, and a
+  passphrase unlock with an empty code asks for the approval instead. The
+  macOS prompt can close the popup; the unlock completes in the background.
 
 ### 8.3 MFA for the destination website
 
@@ -765,8 +881,9 @@ runtime dependency and requires no application test run.
 - Whether additional local TOTP verification provides enough UX value given
   its limits; whether hardware-bound key protection (OS user presence or
   FIDO2/PRF) is required instead.
-- Whether push-notification unlock belongs solely to a future opt-in
-  connected-IdP/enterprise mode, given its cloud and privacy requirements.
+- Whether push-notification unlock to a phone (Duo, Microsoft Entra ID, or a
+  companion app) belongs to a future opt-in connected mode, given its cloud and
+  privacy requirements; local Touch ID / Apple Watch approval is accepted.
 - Whether website OTP storage belongs in a later scope, and exact UX for the
   Sensitive section under the selected credential path (manager-linked Secure
   Note for Path A vs. native vault entry for Path B).
