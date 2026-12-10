@@ -146,11 +146,13 @@ paths:
   customize pin order in **Order categories**. When **All libraries** is
   selected, pinned categories lead in ascending library-name order followed by
   each library's pin order, styled with a pin glyph and subtle accent border.
-- **Ordering scope:** Category actions filter to the category's page list. The
-  library-bar ordering icon enters temporary drag-and-arrow page ordering for
-  that category, with Save/Cancel in the library bar. **Order categories**
+- **Ordering scope:** Clicking a category title filters to that category's page
+  list. The category menu does not repeat the Filter action. The library-bar
+  ordering icon enters temporary drag-and-arrow page ordering for that category,
+  with Save/Cancel in the library bar. With multiple categories filtered, page
+  sorting applies inside every visible category card. **Order categories**
   remains library-scoped and lives in the library-bar ordering menu when no
-  single category is filtered.
+  category is filtered.
 - **Typography and overflow:** Use native system sans/mono fonts,
   `tabular-nums` for counts and dates, and `min-width: 0` + ellipsis truncation
   so long titles, URLs, and profile names stay cleanly aligned.

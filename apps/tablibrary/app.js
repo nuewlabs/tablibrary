@@ -2584,9 +2584,10 @@ function renderViewControls() {
   }
   controls.hidden = false;
   const pageTarget = pageOrderTarget();
+  const pageSorting = usesPageSortControls();
   const label = pageTarget
     ? "Order pages"
-    : state.viewMode === "pages"
+    : pageSorting
     ? "Sort pages"
     : "Order categories";
   const button = $("order-menu-btn");
@@ -2597,6 +2598,10 @@ function renderViewControls() {
   } else {
     button.setAttribute("aria-haspopup", "menu");
   }
+}
+
+function usesPageSortControls() {
+  return state.viewMode === "pages" || state.categories.length > 0;
 }
 
 function isPageOrdering() {
@@ -2656,8 +2661,14 @@ function renderPageOrderActions() {
 
 function buildOrderMenuItems() {
   const isPages = state.viewMode === "pages";
-  const options = isPages ? PAGE_SORT_OPTIONS : CATEGORY_SORT_OPTIONS;
-  const activeKey = isPages ? state.pageSort : state.categorySort;
+  const usesPageSort = usesPageSortControls();
+  const options = usesPageSort
+    ? PAGE_SORT_OPTIONS.map(([value, label]) => [
+      value,
+      value === "category" && !isPages ? "Saved order" : label,
+    ])
+    : CATEGORY_SORT_OPTIONS;
+  const activeKey = usesPageSort ? state.pageSort : state.categorySort;
   const items = [
     { heading: "View" },
     {
@@ -2683,7 +2694,7 @@ function buildOrderMenuItems() {
       },
     },
     "sep",
-    { heading: isPages ? "Sort pages" : "Order categories" },
+    { heading: usesPageSort ? "Sort pages" : "Order categories" },
     ...options.map(([value, label]) => {
       const active = value === activeKey;
       return {
@@ -2691,7 +2702,7 @@ function buildOrderMenuItems() {
         glyph: active ? "✓" : "\u00a0",
         active,
         action: () => {
-          if (isPages) state.pageSort = value;
+          if (usesPageSort) state.pageSort = value;
           else state.categorySort = value;
           saveViewPrefs();
           render();
@@ -2718,7 +2729,7 @@ function buildOrderMenuItems() {
   );
   const singleWs = singleEffectiveWorkspace();
   const catCount = new Set(state.tabs.map((tab) => tab.category)).size;
-  if (singleWs && catCount >= 2) {
+  if (singleWs && !state.categories.length && catCount >= 2) {
     items.push("sep", {
       id: "customize-category-order",
       label: "Order categories…",
@@ -3109,15 +3120,6 @@ function render() {
             action: () => togglePinCategory(name, targetPinWsIds),
           });
         }
-        if (canFilterCat) {
-          catActions.push({
-            id: "filter",
-            label: "Filter",
-            tip: "Filter to category",
-            glyph: iconSvg("filter"),
-            action: () => show(name),
-          });
-        }
         if (catWsId) {
           catActions.push({
             id: "edit",
@@ -3162,9 +3164,13 @@ function render() {
         const footer = el("div", "card-footer");
         const moreBtn = el("button", "card-more-btn");
         moreBtn.type = "button";
-        moreBtn.append(
-          el("span", "", `Show all ${entries.length} pages`),
-          el("span", "", `+${entries.length - PREVIEW_ROWS} more →`),
+        const hiddenCount = entries.length - PREVIEW_ROWS;
+        moreBtn.textContent = `+${hiddenCount} more →`;
+        moreBtn.setAttribute(
+          "aria-label",
+          `Show ${hiddenCount} more ${
+            hiddenCount === 1 ? "page" : "pages"
+          } in ${name}`,
         );
         moreBtn.addEventListener("click", () => show(name));
         footer.append(moreBtn);
@@ -3177,7 +3183,23 @@ function render() {
       const rawEntries = byCategory.get(name);
       const entries = words.length
         ? rawEntries
-        : [...rawEntries].sort((a, b) => a.order - b.order);
+        : [...rawEntries].sort((a, b) => {
+          if (state.categories.length) {
+            if (state.pageSort === "title-asc") {
+              return (a.tab.title || a.tab.url).localeCompare(
+                b.tab.title || b.tab.url,
+              ) || a.order - b.order;
+            }
+            if (state.pageSort === "host-asc") {
+              return host(a.tab.url).name.localeCompare(host(b.tab.url).name) ||
+                (a.tab.title || a.tab.url).localeCompare(
+                  b.tab.title || b.tab.url,
+                ) ||
+                a.order - b.order;
+            }
+          }
+          return a.order - b.order;
+        });
       const shown = filtering ? entries : entries.slice(0, PREVIEW_ROWS);
       const hasFooter = !filtering && entries.length > PREVIEW_ROWS;
       const rowHeight = state.density === "compact" ? 41 : 65;

@@ -1565,6 +1565,17 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
       tags: [],
     },
   ];
+  pinSeed.data.tabs.push(
+    ...Array.from({ length: 5 }, (_, index) => ({
+      libraryId: `t-a-doc-${index + 1}`,
+      workspaceId: "alpha",
+      groupId: -1,
+      title: `Alpha Docs ${index + 2}`,
+      url: `https://alpha.example/docs-${index + 2}`,
+      category: "Docs",
+      tags: [],
+    })),
+  );
   const pinSeedRes = await fetch(libraryUrl, {
     method: "PUT",
     headers: {
@@ -1583,6 +1594,15 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
   await browser.goto(`${appServer.baseUrl}/ws/alpha`);
   await browser.waitFor(
     'document.querySelectorAll("#results .card").length === 3',
+  );
+  assert.equal(
+    await browser.evaluate(`(() => {
+      const card = [...document.querySelectorAll("#results .card")].find((c) =>
+        c.querySelector("h2")?.textContent === "Docs"
+      );
+      return card.querySelector(".card-more-btn")?.textContent;
+    })()`),
+    "+1 more →",
   );
   for (const catName of ["Zeta", "Daily"]) {
     await browser.evaluate(`(() => {
@@ -1615,8 +1635,8 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
   })()`);
   assert.equal(headerBackgrounds[0], headerBackgrounds[1]);
 
-  // Category actions filter to the page list; the top ordering control enables
-  // page ordering without a duplicate action in the card menu.
+  // The category title filters to the page list; the menu has no duplicate
+  // filter action, and the top ordering control enables page ordering.
   await browser.evaluate(`(() => {
     const card = [...document.querySelectorAll("#results .card")].find((c) =>
       c.querySelector("h2")?.textContent === "Zeta"
@@ -1626,13 +1646,17 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
   await browser.waitFor('!document.getElementById("ctx-menu").hidden');
   assert.equal(
     await browser.evaluate(
-      'document.querySelector("#ctx-menu [data-act=\\"order\\"]") === null',
+      'document.querySelector("#ctx-menu [data-act=\\"filter\\"]") === null && document.querySelector("#ctx-menu [data-act=\\"order\\"]") === null',
     ),
     true,
   );
-  await browser.evaluate(
-    'document.querySelector("#ctx-menu [data-act=\\"filter\\"]").click()',
-  );
+  await browser.evaluate(`(() => {
+    const card = [...document.querySelectorAll("#results .card")].find((c) =>
+      c.querySelector("h2")?.textContent === "Zeta"
+    );
+    card.querySelector(".card-menu-btn").click();
+    card.querySelector(".card-title-btn").click();
+  })()`);
   await browser.waitFor(
     'document.querySelector("#order-menu-btn").getAttribute("aria-label") === "Order pages"',
   );
@@ -1678,6 +1702,34 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
     })()`),
     ["Alpha Zeta Reference", "Alpha Zeta"],
   );
+
+  await browser.goto(`${appServer.baseUrl}/ws/alpha?cat=Zeta&cat=Daily`);
+  await browser.waitFor(
+    'document.querySelectorAll("#results .card").length === 2',
+  );
+  assert.equal(
+    await browser.evaluate(
+      'document.getElementById("order-menu-btn").getAttribute("aria-label")',
+    ),
+    "Sort pages",
+  );
+  await browser.evaluate(
+    'document.getElementById("order-menu-btn").click()',
+  );
+  await browser.waitFor('!document.getElementById("ctx-menu").hidden');
+  await browser.evaluate(`(() => {
+    const option = [...document.querySelectorAll("#ctx-menu .ctx-item")].find(
+      (item) => item.textContent.includes("Title (A–Z)")
+    );
+    option.click();
+  })()`);
+  await browser.waitFor(`(() => {
+    const card = [...document.querySelectorAll("#results .card")].find((c) =>
+      c.querySelector("h2")?.textContent === "Zeta"
+    );
+    return [...card.querySelectorAll(".title")].map((title) => title.textContent)
+      .join("|") === "Alpha Zeta|Alpha Zeta Reference";
+  })()`);
 
   assert.equal(
     await browser.evaluate(

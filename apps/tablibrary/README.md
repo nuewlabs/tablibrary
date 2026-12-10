@@ -207,10 +207,11 @@ hidden until you ask for it.
   action menu, or select a page and press **⌘K** (**Ctrl+K**). Menus do not open on hover.
   Page actions offer **`👤 ▾`** (one-time profile picker),
   **Copy**, and **Remove** above an `Opens in <profile> <browser>` footer;
-  category actions offer **`↗ ▾`** (profile dropdown with new-window grouping),
-  **Filter**, **Edit**, and **Order**. Override badges appear only where a
-  category or page sets its own profile, and each level's **Edit** dialog
-  controls its saved default. A top-right padlock toggles Local Vault
+  category titles filter to that category; category actions offer **`↗ ▾`**
+  (profile dropdown with new-window grouping), **Pin/Unpin**, and **Edit**.
+  Override badges appear only where a category or page sets its own profile,
+  and each level's **Edit** dialog controls its saved default. A top-right
+  padlock toggles Local Vault
   (`Vault unlock` / `Vault lock · ⌘⇧L` / `Ctrl+Shift+L`).
   Chrome-only, file, and `about:` URLs are copied instead of opened, because
   ordinary web pages cannot open those schemes.

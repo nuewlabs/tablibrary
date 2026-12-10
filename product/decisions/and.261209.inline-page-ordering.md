@@ -31,9 +31,12 @@ available at the search field and selected-library controls.
 
 ## 3. Accepted Design
 
-- A category action filters to that category's pages.
+- Clicking a category title filters to that category's pages. The category menu
+  does not repeat the Filter action.
 - When exactly one category is filtered and its pages come from one library,
   the library-bar ordering icon enters page ordering.
+- With multiple categories filtered, the library-bar ordering menu sorts pages
+  inside each category card without changing category order.
 - Page ordering uses the existing two-line page rows with drag handles and
   up/down buttons. It hides row action menus while active.
 - The library bar shows Save order and Cancel while ordering. Save rewrites
