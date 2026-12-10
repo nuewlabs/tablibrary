@@ -911,10 +911,10 @@ fn encrypt_aead(
         .map_err(|_| LibraryError::Other("Cipher init failed.".into()))?;
     let mut nonce_bytes = [0u8; 12];
     fill_random(&mut nonce_bytes)?;
-    let nonce = Nonce::from_slice(&nonce_bytes);
+    let nonce = Nonce::from(nonce_bytes);
     let ciphertext = cipher
         .encrypt(
-            nonce,
+            &nonce,
             Payload {
                 msg: plaintext,
                 aad,
@@ -937,16 +937,13 @@ fn decrypt_aead(
     let nonce_bytes = BASE64URL_NOPAD
         .decode(blob.nonce.as_bytes())
         .map_err(|_| LibraryError::Validation("Corrupt vault nonce.".into()))?;
-    if nonce_bytes.len() != 12 {
-        return Err(LibraryError::Validation(
-            "Invalid vault nonce length.".into(),
-        ));
-    }
+    let nonce = Nonce::try_from(nonce_bytes.as_slice())
+        .map_err(|_| LibraryError::Validation("Invalid vault nonce length.".into()))?;
     let ct = BASE64URL_NOPAD
         .decode(blob.ciphertext.as_bytes())
         .map_err(|_| LibraryError::Validation("Corrupt vault ciphertext.".into()))?;
     let pt = cipher
-        .decrypt(Nonce::from_slice(&nonce_bytes), Payload { msg: &ct, aad })
+        .decrypt(&nonce, Payload { msg: &ct, aad })
         .map_err(|_| {
             LibraryError::Validation(
                 "Vault decryption failed (wrong key or corrupted data).".into(),
