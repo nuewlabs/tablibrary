@@ -788,19 +788,19 @@ pub fn totp_code_at(
     let msg = counter.to_be_bytes();
     let digest: Vec<u8> = match algorithm {
         TotpAlgorithm::Sha1 => {
-            let mut mac = <Hmac<Sha1> as Mac>::new_from_slice(secret)
+            let mut mac = <Hmac<Sha1> as hmac::KeyInit>::new_from_slice(secret)
                 .map_err(|_| LibraryError::Other("TOTP HMAC init failed.".into()))?;
             mac.update(&msg);
             mac.finalize().into_bytes().to_vec()
         }
         TotpAlgorithm::Sha256 => {
-            let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(secret)
+            let mut mac = <Hmac<Sha256> as hmac::KeyInit>::new_from_slice(secret)
                 .map_err(|_| LibraryError::Other("TOTP HMAC init failed.".into()))?;
             mac.update(&msg);
             mac.finalize().into_bytes().to_vec()
         }
         TotpAlgorithm::Sha512 => {
-            let mut mac = <Hmac<Sha512> as Mac>::new_from_slice(secret)
+            let mut mac = <Hmac<Sha512> as hmac::KeyInit>::new_from_slice(secret)
                 .map_err(|_| LibraryError::Other("TOTP HMAC init failed.".into()))?;
             mac.update(&msg);
             mac.finalize().into_bytes().to_vec()
