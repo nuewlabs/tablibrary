@@ -16,7 +16,9 @@ paths:
   the left, the unified search/library/command box in the center, and the
   single vault lock toggle on the right. Directly above the results sits a
   compact library selection bar showing the selected library chip(s) with the
-  library context menu (`⋮`) immediately to the right.
+  library context menu (`⋮`) immediately to the right. A selected library's
+  chip and browser-profile control open library editing without duplicating an
+  Edit action in the results toolbar.
 - **Search popup owns search, library switching, and commands:** The search
   popup includes mode tabs with shortcut tooltips for **Search & Filters**
   (`⌘/` / `Ctrl+/` — quick filters with counts for Open, Logins, Notes, Secure
@@ -143,7 +145,12 @@ paths:
 - **Pinned prominence:** Users pin any category to the top of its library and
   customize pin order in **Order categories**. When **All libraries** is
   selected, pinned categories lead in ascending library-name order followed by
-  each library's pin order, styled with a pin glyph and soft accent header wash.
+  each library's pin order, styled with a pin glyph and subtle accent border.
+- **Ordering scope:** Category actions filter to the category's page list. The
+  library-bar ordering icon enters temporary drag-and-arrow page ordering for
+  that category, with Save/Cancel in the library bar. **Order categories**
+  remains library-scoped and lives in the library-bar ordering menu when no
+  single category is filtered.
 - **Typography and overflow:** Use native system sans/mono fonts,
   `tabular-nums` for counts and dates, and `min-width: 0` + ellipsis truncation
   so long titles, URLs, and profile names stay cleanly aligned.

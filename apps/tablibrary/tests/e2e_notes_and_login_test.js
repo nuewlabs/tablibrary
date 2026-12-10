@@ -1555,6 +1555,15 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
       category: "Docs",
       tags: [],
     },
+    {
+      libraryId: "t-a4",
+      workspaceId: "alpha",
+      groupId: -1,
+      title: "Alpha Zeta Reference",
+      url: "https://alpha.example/zeta-reference",
+      category: "Zeta",
+      tags: [],
+    },
   ];
   const pinSeedRes = await fetch(libraryUrl, {
     method: "PUT",
@@ -1589,18 +1598,122 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
     await browser.waitFor(
       `[...document.querySelectorAll("#results .card.is-pinned h2")].some((h) => h.textContent === ${
         JSON.stringify(catName)
-      })`,
+      }) && !document.getElementById("page-order-save").disabled`,
     );
   }
-  // Open Order categories, move "Daily" above "Zeta" inside the Pinned group, and save.
+  const headerBackgrounds = await browser.evaluate(`(() => {
+    const pinned = [...document.querySelectorAll("#results .card.is-pinned")].find((c) =>
+      c.querySelector("h2")?.textContent === "Zeta"
+    );
+    const unpinned = [...document.querySelectorAll("#results .card:not(.is-pinned)")].find((c) =>
+      c.querySelector("h2")?.textContent === "Docs"
+    );
+    return [
+      getComputedStyle(pinned.querySelector(".card-head")).backgroundColor,
+      getComputedStyle(unpinned.querySelector(".card-head")).backgroundColor,
+    ];
+  })()`);
+  assert.equal(headerBackgrounds[0], headerBackgrounds[1]);
+
+  // Category actions filter to the page list; the top ordering control enables
+  // page ordering without a duplicate action in the card menu.
   await browser.evaluate(`(() => {
-    const card = document.querySelector("#results .card.is-pinned");
+    const card = [...document.querySelectorAll("#results .card")].find((c) =>
+      c.querySelector("h2")?.textContent === "Zeta"
+    );
     card.querySelector(".card-menu-btn").click();
   })()`);
   await browser.waitFor('!document.getElementById("ctx-menu").hidden');
-  await browser.evaluate(
-    'document.querySelector("#ctx-menu [data-act=\\"order\\"]").click()',
+  assert.equal(
+    await browser.evaluate(
+      'document.querySelector("#ctx-menu [data-act=\\"order\\"]") === null',
+    ),
+    true,
   );
+  await browser.evaluate(
+    'document.querySelector("#ctx-menu [data-act=\\"filter\\"]").click()',
+  );
+  await browser.waitFor(
+    'document.querySelector("#order-menu-btn").getAttribute("aria-label") === "Order pages"',
+  );
+  await browser.evaluate(
+    'document.getElementById("order-menu-btn").click()',
+  );
+  await browser.waitFor(
+    'document.getElementById("results").classList.contains("is-page-ordering")',
+  );
+  assert.equal(
+    await browser.evaluate(
+      'document.querySelectorAll("#results .card").length',
+    ),
+    1,
+  );
+  assert.deepEqual(
+    await browser.evaluate(
+      '[...document.querySelectorAll("#results .title")].map((n) => n.textContent)',
+    ),
+    ["Alpha Zeta", "Alpha Zeta Reference"],
+  );
+  await browser.evaluate(`(() => {
+    document.querySelector(
+      '#results button[aria-label="Move Alpha Zeta Reference up"]'
+    ).click();
+  })()`);
+  assert.deepEqual(
+    await browser.evaluate(
+      '[...document.querySelectorAll("#results .title")].map((n) => n.textContent)',
+    ),
+    ["Alpha Zeta Reference", "Alpha Zeta"],
+  );
+  await browser.evaluate('document.getElementById("page-order-save").click()');
+  await browser.waitFor(
+    '!document.getElementById("results").classList.contains("is-page-ordering")',
+  );
+  assert.deepEqual(
+    await browser.evaluate(`(() => {
+      const card = [...document.querySelectorAll("#results .card")].find((c) =>
+        c.querySelector("h2")?.textContent === "Zeta"
+      );
+      return [...card.querySelectorAll(".title")].map((title) => title.textContent);
+    })()`),
+    ["Alpha Zeta Reference", "Alpha Zeta"],
+  );
+
+  assert.equal(
+    await browser.evaluate(
+      'document.querySelector("#status-actions [aria-label=\\"Clear search filters\\"]") === null && !document.getElementById("clear-search").hidden',
+    ),
+    true,
+  );
+
+  // The search field's clear control exits the category filter.
+  await browser.evaluate('document.getElementById("clear-search").click()');
+  await browser.waitFor(
+    'document.getElementById("order-menu-btn").getAttribute("aria-label") === "Order categories"',
+  );
+  await browser.evaluate(
+    'document.getElementById("status-menu-btn").click()',
+  );
+  await browser.waitFor('!document.getElementById("ctx-menu").hidden');
+  assert.equal(
+    await browser.evaluate(
+      '[...document.querySelectorAll("#ctx-menu .ctx-label")].some((n) => n.textContent.startsWith("Edit “Alpha”"))',
+    ),
+    false,
+  );
+  await browser.evaluate('document.getElementById("status-menu-btn").click()');
+
+  // Open Order categories from the library bar, move "Daily" above "Zeta",
+  // inside the Pinned group, and save.
+  await browser.evaluate(
+    'document.getElementById("order-menu-btn").click()',
+  );
+  await browser.waitFor('!document.getElementById("ctx-menu").hidden');
+  await browser.evaluate(`(() => {
+    document.querySelector(
+      '#ctx-menu [data-act="customize-category-order"]'
+    ).click();
+  })()`);
   await browser.waitFor(
     'document.getElementById("reorder-categories-dialog").open',
   );

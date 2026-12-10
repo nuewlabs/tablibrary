@@ -684,6 +684,20 @@ main {
   background: var(--hover);
   color: var(--ink);
 }
+.page-order-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.page-order-actions[hidden] {
+  display: none;
+}
+.page-order-actions .button {
+  height: 30px;
+  padding-inline: 10px;
+  font-size: 12px;
+}
 .status {
   margin: 0;
   color: var(--muted);
@@ -932,11 +946,6 @@ main:has(#results > .empty-state:only-child) .status-bar {
 }
 .card.is-pinned {
   border-color: color-mix(in srgb, var(--accent) 26%, var(--line));
-}
-.card.is-pinned > .card-head {
-  background: color-mix(in srgb, var(--accent) 6%, transparent);
-  border-bottom: 1px solid color-mix(in srgb, var(--accent) 14%, var(--line));
-  padding-bottom: 10px;
 }
 .cat-pin-badge {
   display: inline-flex;
@@ -1798,6 +1807,53 @@ main:has(#results > .empty-state:only-child) .status-bar {
 }
 .row.nested + .row.nested::before {
   left: 78px;
+}
+.page-order-grip {
+  width: 18px;
+  color: var(--faint);
+  font-size: 14px;
+  letter-spacing: -2px;
+  cursor: grab;
+  user-select: none;
+  flex: none;
+}
+.page-order-controls {
+  display: inline-flex;
+  gap: 2px;
+  flex: none;
+}
+.page-order-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+}
+.page-order-btn:hover:not(:disabled),
+.page-order-btn:focus-visible {
+  background: var(--soft);
+  color: var(--ink);
+  outline: 0;
+}
+.page-order-btn:disabled {
+  opacity: .35;
+}
+#results.is-page-ordering .row {
+  cursor: grab;
+}
+#results.is-page-ordering .row-actions {
+  display: none;
+}
+#results.is-page-ordering .row.is-page-dragging {
+  opacity: .45;
+}
+#results.is-page-ordering .row.is-page-drag-over {
+  background: var(--soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 .domain-group {
   position: relative;

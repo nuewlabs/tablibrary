@@ -126,6 +126,10 @@ const state = {
   reorderingWorkspaceId: null,
   reorderingPinned: [],
   reorderingCategories: [],
+  reorderingPageWorkspaceId: null,
+  reorderingPageCategory: "",
+  reorderingPageIds: [],
+  pageOrderPreviousViewMode: null,
   viewMode: "categories",
   categorySort: "custom",
   pageSort: "category",
@@ -2574,13 +2578,80 @@ const PAGE_SORT_OPTIONS = [
 
 function renderViewControls() {
   const controls = $("view-controls");
-  if (!state.tabs.length) {
+  if (!state.tabs.length || isPageOrdering()) {
     controls.hidden = true;
     return;
   }
   controls.hidden = false;
-  $("order-menu-btn").dataset.tip = "Ordering";
-  $("order-menu-btn").setAttribute("aria-label", "Ordering");
+  const pageTarget = pageOrderTarget();
+  const label = pageTarget
+    ? "Order pages"
+    : state.viewMode === "pages"
+    ? "Sort pages"
+    : "Order categories";
+  const button = $("order-menu-btn");
+  button.dataset.tip = label;
+  button.setAttribute("aria-label", label);
+  if (pageTarget) {
+    button.removeAttribute("aria-haspopup");
+  } else {
+    button.setAttribute("aria-haspopup", "menu");
+  }
+}
+
+function isPageOrdering() {
+  return Boolean(
+    state.reorderingPageWorkspaceId && state.reorderingPageCategory,
+  );
+}
+
+function pageOrderTarget() {
+  if (
+    state.categories.length !== 1 ||
+    state.query ||
+    state.filterTokens.length ||
+    state.pinnedOnly ||
+    state.dupesOnly
+  ) {
+    return null;
+  }
+  const category = state.categories[0];
+  const tabs = state.tabs.filter((tab) => tab.category === category);
+  if (tabs.length < 2) return null;
+  const workspaceIds = new Set(tabs.map((tab) => tab.workspaceId));
+  if (workspaceIds.size !== 1) return null;
+  return { workspaceId: tabs[0].workspaceId, category };
+}
+
+function resetPageOrderState() {
+  if (state.pageOrderPreviousViewMode) {
+    state.viewMode = state.pageOrderPreviousViewMode;
+  }
+  state.reorderingPageWorkspaceId = null;
+  state.reorderingPageCategory = "";
+  state.reorderingPageIds = [];
+  state.pageOrderPreviousViewMode = null;
+  dragPageState = null;
+}
+
+function pageOrderSavedIds() {
+  return state.allTabs
+    .filter((tab) =>
+      tab.workspaceId === state.reorderingPageWorkspaceId &&
+      tab.category === state.reorderingPageCategory
+    )
+    .map((tab) => tab.libraryId);
+}
+
+function renderPageOrderActions() {
+  const active = isPageOrdering();
+  $("page-order-actions").hidden = !active;
+  if (!active) return;
+  const saved = pageOrderSavedIds();
+  const changed = saved.length !== state.reorderingPageIds.length ||
+    saved.some((id, index) => id !== state.reorderingPageIds[index]);
+  $("page-order-cancel").disabled = state.busy;
+  $("page-order-save").disabled = state.busy || !changed;
 }
 
 function buildOrderMenuItems() {
@@ -2649,7 +2720,8 @@ function buildOrderMenuItems() {
   const catCount = new Set(state.tabs.map((tab) => tab.category)).size;
   if (singleWs && catCount >= 2) {
     items.push("sep", {
-      label: "Customize category order…",
+      id: "customize-category-order",
+      label: "Order categories…",
       glyph: iconSvg("order"),
       disabled: state.busy,
       action: () => openReorderCategoriesDialog(singleWs.id),
@@ -2660,6 +2732,11 @@ function buildOrderMenuItems() {
 
 $("order-menu-btn").addEventListener("click", (event) => {
   event.stopPropagation();
+  const target = pageOrderTarget();
+  if (target) {
+    beginPageOrder(target.workspaceId, target.category);
+    return;
+  }
   openContextMenu($("order-menu-btn"), buildOrderMenuItems(), {
     align: "left",
   });
@@ -2695,6 +2772,23 @@ if (typeof ResizeObserver !== "undefined" && $("main")) {
 }
 
 function render() {
+  if (
+    isPageOrdering() &&
+    (
+      state.categories.length !== 1 ||
+      state.categories[0] !== state.reorderingPageCategory ||
+      state.query ||
+      state.filterTokens.length ||
+      state.pinnedOnly ||
+      state.dupesOnly ||
+      !state.tabs.some((tab) =>
+        tab.workspaceId === state.reorderingPageWorkspaceId &&
+        tab.category === state.reorderingPageCategory
+      )
+    )
+  ) {
+    resetPageOrderState();
+  }
   // Categories disappear once their last page is moved or removed.
   const remainingCats = state.categories.filter((cat) =>
     state.tabs.some((tab) => tab.category === cat)
@@ -2756,16 +2850,23 @@ function render() {
   const resultsEl = $("results");
   resultsEl.classList.toggle("is-flat-list", useFlatPages);
   resultsEl.classList.toggle("is-compact", state.density === "compact");
+  resultsEl.classList.toggle("is-page-ordering", isPageOrdering());
   renderViewControls();
+  renderPageOrderActions();
 
   const showWorkspacePill =
     new Set(visible.map((entry) => entry.tab.workspaceId)).size > 1;
   const nodes = [];
   state.rows = [];
   const add = (list, tab, rowOpts) => {
-    list.append(
-      row(tab, words, state.rows.length, { dupes, noteTerms, ...rowOpts }),
+    const rowEl = row(
+      tab,
+      words,
+      state.rows.length,
+      { dupes, noteTerms, ...rowOpts },
     );
+    if (isPageOrdering()) decoratePageOrderRow(rowEl, tab);
+    list.append(rowEl);
     state.rows.push(tab);
   };
   const show = (name) => {
@@ -2800,9 +2901,6 @@ function render() {
   };
 
   const singleWs = singleEffectiveWorkspace();
-  const canReorder = Boolean(
-    singleWs && new Set(state.tabs.map((tab) => tab.category)).size >= 2,
-  );
   const byCategory = Map.groupBy(visible, (entry) => entry.tab.category);
   const categoryCounts = new Map(
     [...byCategory.entries()].map(([name, list]) => [name, list.length]),
@@ -2824,7 +2922,17 @@ function render() {
     const flatEntries = [...visible];
     if (!words.length) {
       const catRank = new Map(categoryOrder.map((name, idx) => [name, idx]));
+      const pageRank = isPageOrdering()
+        ? new Map(
+          state.reorderingPageIds.map((id, index) => [id, index]),
+        )
+        : null;
       flatEntries.sort((a, b) => {
+        if (pageRank) {
+          return (pageRank.get(a.tab.libraryId) ?? Number.MAX_SAFE_INTEGER) -
+              (pageRank.get(b.tab.libraryId) ?? Number.MAX_SAFE_INTEGER) ||
+            a.order - b.order;
+        }
         if (state.pageSort === "title-asc") {
           return (a.tab.title || a.tab.url).localeCompare(
             b.tab.title || b.tab.url,
@@ -3017,15 +3125,6 @@ function render() {
             tip: "Edit category",
             glyph: iconSvg("edit"),
             action: () => openEditCategoryDialog(name, catWsId),
-          });
-        }
-        if (canReorder && singleWs) {
-          catActions.push({
-            id: "order",
-            label: "Order",
-            tip: "Order categories…",
-            glyph: iconSvg("order"),
-            action: () => openReorderCategoriesDialog(singleWs.id),
           });
         }
         const items = [{ actions: catActions }];
@@ -3839,6 +3938,7 @@ function openContextMenu(
     const btn = el("button", className);
     btn.type = "button";
     btn.setAttribute("role", "menuitem");
+    if (item.id) btn.dataset.act = item.id;
     btn.disabled = Boolean(item.disabled);
     if (item.active) btn.setAttribute("aria-checked", "true");
     if (item.dot !== undefined) {
@@ -3946,27 +4046,16 @@ function buildStatusMenuItems() {
       });
     }
   }
-  const singleWs = singleEffectiveWorkspace();
-  if (singleWs && !cat) {
-    if (items.length) items.push("sep");
-    items.push({
-      label: `Edit “${singleWs.name}”`,
-      glyph: iconSvg("edit"),
-      action: () => openWorkspaceDialog(singleWs),
-    });
-  }
-  if (hasSearchFilters()) {
-    if (items.length) items.push("sep");
-    items.push({
-      label: "Clear search filters",
-      glyph: iconSvg("clear"),
-      action: () => clearSearchFilters(),
-    });
-  }
   return items;
 }
 
 function renderStatusActions() {
+  if (isPageOrdering()) {
+    $("status-actions").replaceChildren();
+    $("status-actions").hidden = true;
+    $("status-menu-btn").hidden = true;
+    return;
+  }
   const openable = state.visibleTabs.filter((tab) => host(tab.url).openable);
   const items = buildStatusMenuItems();
   const nodes = [];
@@ -9209,6 +9298,146 @@ handleForm(
     state.reorderingWorkspaceId = null;
   },
 );
+
+let dragPageState = null;
+
+function decoratePageOrderRow(rowEl, tab) {
+  const index = state.reorderingPageIds.indexOf(tab.libraryId);
+  if (index < 0) return;
+  rowEl.draggable = true;
+  rowEl.dataset.pageOrderId = tab.libraryId;
+
+  rowEl.addEventListener("dragstart", (event) => {
+    dragPageState = index;
+    rowEl.classList.add("is-page-dragging");
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", tab.libraryId);
+    }
+  });
+  rowEl.addEventListener("dragend", () => {
+    dragPageState = null;
+    for (const node of $("results").querySelectorAll(".row")) {
+      node.classList.remove("is-page-dragging", "is-page-drag-over");
+    }
+  });
+  rowEl.addEventListener("dragover", (event) => {
+    if (dragPageState === null || dragPageState === index) return;
+    event.preventDefault();
+    rowEl.classList.add("is-page-drag-over");
+  });
+  rowEl.addEventListener("dragleave", () => {
+    rowEl.classList.remove("is-page-drag-over");
+  });
+  rowEl.addEventListener("drop", (event) => {
+    event.preventDefault();
+    rowEl.classList.remove("is-page-drag-over");
+    if (dragPageState === null || dragPageState === index) return;
+    movePageOrderId(dragPageState, index);
+  });
+
+  const grip = el("span", "page-order-grip", "⋮⋮");
+  grip.setAttribute("aria-hidden", "true");
+  rowEl.prepend(grip);
+
+  const move = (direction) => {
+    const target = index + direction;
+    if (target < 0 || target >= state.reorderingPageIds.length) return;
+    movePageOrderId(index, target);
+  };
+  const controls = el("span", "page-order-controls");
+  const up = el("button", "page-order-btn", "↑");
+  up.type = "button";
+  up.dataset.tip = `Move “${tab.title || tab.url}” up`;
+  up.setAttribute("aria-label", `Move ${tab.title || tab.url} up`);
+  up.disabled = index === 0;
+  up.addEventListener("click", () => move(-1));
+  const down = el("button", "page-order-btn", "↓");
+  down.type = "button";
+  down.dataset.tip = `Move “${tab.title || tab.url}” down`;
+  down.setAttribute("aria-label", `Move ${tab.title || tab.url} down`);
+  down.disabled = index === state.reorderingPageIds.length - 1;
+  down.addEventListener("click", () => move(1));
+  controls.append(up, down);
+  rowEl.append(controls);
+}
+
+function movePageOrderId(from, to) {
+  const [moved] = state.reorderingPageIds.splice(from, 1);
+  state.reorderingPageIds.splice(to, 0, moved);
+  dragPageState = null;
+  render();
+}
+
+function beginPageOrder(workspaceId, categoryName) {
+  const ws = workspaceById(workspaceId);
+  const tabs = state.allTabs.filter((tab) =>
+    tab.workspaceId === workspaceId && tab.category === categoryName
+  );
+  if (!ws) return;
+  if (tabs.length < 2) {
+    toast("Add at least two pages to order them");
+    return;
+  }
+  $("q").value = state.query = "";
+  state.filterTokens = [];
+  state.categories = [categoryName];
+  state.pinnedOnly = false;
+  state.dupesOnly = false;
+  state.pageOrderPreviousViewMode = state.viewMode;
+  state.viewMode = "pages";
+  state.reorderingPageWorkspaceId = workspaceId;
+  state.reorderingPageCategory = categoryName;
+  state.reorderingPageIds = tabs.map((tab) => tab.libraryId);
+  state.selected = 0;
+  syncQueryParam();
+  syncUrl({ pushHistory: true });
+  render();
+  $("main").scrollTop = 0;
+}
+
+$("page-order-cancel").addEventListener("click", () => {
+  resetPageOrderState();
+  render();
+});
+
+$("page-order-save").addEventListener("click", async () => {
+  const workspaceId = state.reorderingPageWorkspaceId;
+  const category = state.reorderingPageCategory;
+  if (!workspaceId || !category) return;
+  const next = structuredClone(state.data);
+  const desired = new Map(
+    state.reorderingPageIds.map((libraryId, index) => [libraryId, index]),
+  );
+  const selected = next.tabs.filter((tab) =>
+    tab.workspaceId === workspaceId && tab.category === category
+  );
+  if (
+    selected.length !== state.reorderingPageIds.length ||
+    selected.some((tab) => !desired.has(tab.libraryId))
+  ) {
+    toast("The category changed somewhere else. Reload and try again.");
+    return;
+  }
+  const ordered = selected.sort((a, b) =>
+    desired.get(a.libraryId) - desired.get(b.libraryId)
+  );
+  let nextIndex = 0;
+  next.tabs = next.tabs.map((tab) =>
+    tab.workspaceId === workspaceId && tab.category === category
+      ? ordered[nextIndex++]
+      : tab
+  );
+  try {
+    await save(next, "Page order updated");
+    resetPageOrderState();
+    render();
+  } catch (error) {
+    console.error(error);
+    toast(error.message || "Could not save page order");
+    renderPageOrderActions();
+  }
+});
 
 // Import: Chrome bridge snapshots and exported JSON files share one picker.
 function findSavedPage(workspaceId, url) {
