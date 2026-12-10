@@ -9,7 +9,7 @@ publish = false
 
 [dependencies]
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
-argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
+argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
 axum = "0.8"
 clap = { version = "4", features = ["derive"] }
 data-encoding = "2"
