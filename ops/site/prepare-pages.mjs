@@ -33,6 +33,22 @@ permalink: /privacy/
     join(ROOT, "ops/store/assets/06-open-graph-card.jpg"),
     join(assetsDir, "og-card.jpg"),
   );
+  for (
+    const asset of [
+      "02-search-github-docs.jpg",
+      "05-running-markdown-notes.jpg",
+      "08-ai-review-diff.jpg",
+      "09-extension-popup.jpg",
+      "10-local-vault.jpg",
+      "bulk-tab-offload.mp4",
+      "ai-review.mp4",
+    ]
+  ) {
+    await Deno.copyFile(
+      join(ROOT, "ops/store/assets", asset),
+      join(assetsDir, asset),
+    );
+  }
   await Deno.copyFile(
     join(ROOT, "apps/tablibrary/icon.svg"),
     join(assetsDir, "icon.svg"),

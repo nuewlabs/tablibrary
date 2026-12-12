@@ -56,6 +56,29 @@ Deno.test("site social preview uses the prepared Open Graph image", async () => 
   assert.deepEqual(published, source);
 });
 
+Deno.test("site stages Sprint 004 screenshots and demo videos", async () => {
+  const media = [
+    "02-search-github-docs.jpg",
+    "05-running-markdown-notes.jpg",
+    "08-ai-review-diff.jpg",
+    "09-extension-popup.jpg",
+    "10-local-vault.jpg",
+    "bulk-tab-offload.mp4",
+    "ai-review.mp4",
+  ];
+  for (const asset of media) {
+    const source = await Deno.readFile(join(ROOT, "ops/store/assets", asset));
+    const published = await Deno.readFile(join(SITE, "assets", asset));
+    assert.deepEqual(
+      published,
+      source,
+      `${asset} must match its source asset.`,
+    );
+  }
+  const landing = await Deno.readTextFile(join(SITE, "index.html"));
+  for (const asset of media) assert(landing.includes(asset), asset);
+});
+
 Deno.test("site pages contain no remote runtime assets", async () => {
   for (const path of await siteFiles()) {
     if (!/\.(html|md|css)$/.test(path)) continue;
