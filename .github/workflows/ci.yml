@@ -57,7 +57,7 @@ jobs:
             -o "$RUNNER_TEMP/tablibrary-chrome.zip"
           unzip -q "$RUNNER_TEMP/tablibrary-chrome.zip" -d "$RUNNER_TEMP"
           echo "TABLIBRARY_CHROMIUM=$RUNNER_TEMP/chrome-$platform/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing" >> "$GITHUB_ENV"
-      - run: deno lint apps/tablibrary apps/browser-extension ops/github
+      - run: deno lint apps/tablibrary apps/browser-extension ops/github ops/store ops/site
       - run: git ls-files -z '*.js' '*.mjs' | xargs -0 deno fmt --check
       - run: cargo fmt --manifest-path "$MANIFEST" --check
       - run: cargo clippy --locked --manifest-path "$MANIFEST" --all-targets -- -D warnings
@@ -65,6 +65,9 @@ jobs:
       - run: cargo test --locked --manifest-path "$MANIFEST"
       - run: deno test --allow-read --allow-write --allow-net=127.0.0.1 --allow-run=/bin/bash --allow-env apps/tablibrary/tests
       - run: deno test --allow-read --allow-write --allow-run=/bin/bash --allow-env apps/browser-extension/tests
+      - run: deno test --allow-read ops/store/demo_library_test.js
+      - run: deno run --allow-read --allow-write ops/site/prepare-pages.mjs
+      - run: deno test --allow-read ops/site/site_test.js
       - run: deno test ops/github/tests
 
   test-windows:

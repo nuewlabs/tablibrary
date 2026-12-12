@@ -16,7 +16,9 @@ use tablibrary::paths::{
     default_repo_db_candidate, find_dev_assets_dir, find_repo_seed_candidates,
 };
 use tablibrary::server::{ServerConfig, probe_health, start_server, wait_for_shutdown_signal};
-use tablibrary::service::service_command;
+#[cfg(target_os = "macos")]
+use tablibrary::service::executable_is_in_app_bundle;
+use tablibrary::service::{launch_app, service_command};
 use tablibrary::storage::migrate_db;
 use tablibrary::storage::{Library, VaultRestoreLibrary};
 use tablibrary::vault::{CredentialStore, KdfParams};
@@ -100,6 +102,8 @@ enum Commands {
         #[arg(long)]
         port: Option<u16>,
     },
+    /// Start the macOS app service and open the dashboard
+    Launch,
     /// Open TabLibrary in your browser
     Open {
         #[arg(long)]
@@ -317,9 +321,13 @@ fn open_library(
     Ok(library)
 }
 
-fn run() -> Result<(), LibraryError> {
-    let cli = Cli::parse();
-    let command = cli.command.unwrap_or(Commands::Serve {
+fn default_command() -> Result<Commands, LibraryError> {
+    #[cfg(target_os = "macos")]
+    if executable_is_in_app_bundle(&std::env::current_exe()?) {
+        return Ok(Commands::Launch);
+    }
+
+    Ok(Commands::Serve {
         db: None,
         port: None,
         seed: None,
@@ -327,7 +335,15 @@ fn run() -> Result<(), LibraryError> {
         location: LocationArgs::default(),
         background_log: None,
         assets_dir: None,
-    });
+    })
+}
+
+fn run() -> Result<(), LibraryError> {
+    let cli = Cli::parse();
+    let command = match cli.command {
+        Some(command) => command,
+        None => default_command()?,
+    };
 
     match command {
         Commands::Serve {
@@ -376,6 +392,11 @@ fn run() -> Result<(), LibraryError> {
             let config = paths.load_config();
             let chosen_port = port.unwrap_or(config.port.unwrap_or(DEFAULT_LIVE_PORT));
             service_command(action.as_str(), &paths, chosen_port)
+        }
+        Commands::Launch => {
+            let paths = AppPaths::resolve(None, None)?;
+            let chosen_port = paths.load_config().port.unwrap_or(DEFAULT_LIVE_PORT);
+            launch_app(&paths, chosen_port)
         }
         Commands::Open {
             workspace,

@@ -1,0 +1,101 @@
+<!-- SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <style>
+    * {
+      box-sizing: border-box;
+    }
+    html,
+    body {
+      width: 1280px;
+      height: 640px;
+      margin: 0;
+      overflow: hidden;
+    }
+    body {
+      background:
+        radial-gradient(ellipse at 76% 10%, #44386a 0, transparent 42%),
+        linear-gradient(125deg, #11131a, #191925 72%, #222033);
+      color: #f3f4f8;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    .card {
+      height: 100%;
+      display: grid;
+      grid-template-columns: 0.86fr 1.14fr;
+      align-items: center;
+      gap: 48px;
+      padding: 54px 58px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      color: #c6bbec;
+      font-size: 19px;
+      font-weight: 700;
+    }
+    .mark {
+      width: 38px;
+      height: 38px;
+      display: grid;
+      place-items: center;
+      border-radius: 11px;
+      background: linear-gradient(145deg, #9d83ff, #6549ce);
+      color: white;
+      font-size: 15px;
+    }
+    h1 {
+      margin: 30px 0 18px;
+      font-size: 56px;
+      line-height: 1.04;
+      letter-spacing: -0.055em;
+    }
+    p {
+      max-width: 470px;
+      margin: 0;
+      color: #b6b5c5;
+      font-size: 20px;
+      line-height: 1.5;
+    }
+    .proof {
+      display: flex;
+      gap: 12px;
+      margin-top: 30px;
+      color: #82dfb0;
+      font-size: 13px;
+      font-weight: 650;
+    }
+    .proof span {
+      padding: 7px 10px;
+      border: 1px solid #343247;
+      border-radius: 99px;
+      background: #1b1a28;
+    }
+    img {
+      width: 100%;
+      border: 1px solid #3c3b4d;
+      border-radius: 13px;
+      box-shadow: 0 24px 70px #0008;
+    }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <section>
+        <div
+          class="brand"><span class="mark">tl</span>TabLibrary by NuewLabs</div>
+        <h1>Your browsing memory.<br>On your terms.</h1>
+        <p>Save pages across browsers. Find them in a keystroke. Organize with your AI assistant and review every change.</p>
+        <div class="proof">
+          <span>Local SQLite</span>
+          <span>No telemetry</span>
+        </div>
+      </section>
+      <img src="./assets/01-dashboard-platform-engineering.jpg" alt="">
+    </main>
+  </body>
+</html>

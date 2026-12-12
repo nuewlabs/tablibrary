@@ -1,0 +1,14 @@
+title: TabLibrary by NuewLabs
+description: Private browsing memory for you and your AI agents.
+url: https://nuewlabs.github.io
+baseurl: /tablibrary
+markdown: kramdown
+permalink: pretty
+exclude:
+  - README.md
+defaults:
+  - scope:
+      path: ""
+      type: pages
+    values:
+      layout: default

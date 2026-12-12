@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "summary": "Group the launch references and keep the Rust API guidance easy to find.",
+  "updates": [
+    {
+      "id": "demo-platform-02",
+      "category": "Rust",
+      "tags": ["rust", "api", "design"]
+    },
+    {
+      "id": "demo-launch-03",
+      "category": "Website",
+      "tags": ["docs", "launch"]
+    }
+  ],
+  "removals": [
+    {
+      "id": "demo-platform-12",
+      "reason": "Same Rust error handling guide as demo-platform-11; tracking parameters differ."
+    }
+  ]
+}

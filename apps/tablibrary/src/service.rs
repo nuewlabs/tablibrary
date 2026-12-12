@@ -11,6 +11,23 @@ use crate::storage::{create_private_file, ensure_private_dir};
 use std::fs;
 use std::path::Path;
 
+pub fn executable_is_in_app_bundle(executable: &Path) -> bool {
+    let Some(macos_dir) = executable.parent() else {
+        return false;
+    };
+    let Some(contents_dir) = macos_dir.parent() else {
+        return false;
+    };
+    let Some(bundle_dir) = contents_dir.parent() else {
+        return false;
+    };
+    macos_dir.file_name().is_some_and(|name| name == "MacOS")
+        && contents_dir
+            .file_name()
+            .is_some_and(|name| name == "Contents")
+        && bundle_dir.extension().is_some_and(|ext| ext == "app")
+}
+
 fn xml_escape(input: &str) -> String {
     input
         .replace('&', "&amp;")
@@ -56,7 +73,13 @@ pub fn render_launchd_plist(
 {env_section}  <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
-  <true/>
+  <dict>
+    <key>PathState</key>
+    <dict>
+      <key>{bin}</key>
+      <true/>
+    </dict>
+  </dict>
   <key>ExitTimeOut</key>
   <integer>20</integer>
   <key>StandardOutPath</key>
@@ -164,6 +187,118 @@ pub fn render_task_scheduler_xml(
     )
 }
 
+pub fn launch_app(paths: &AppPaths, port: u16) -> Result<(), LibraryError> {
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (paths, port);
+        return Err(LibraryError::Other(
+            "The TabLibrary app launcher is available on macOS only.".into(),
+        ));
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let result = launch_app_macos(paths, port);
+        if let Err(err) = &result {
+            let message = format!("{err}\n\nLog: {}", paths.log_path.display());
+            if let Err(alert_err) = show_launch_alert(&message) {
+                return Err(LibraryError::Other(format!(
+                    "{err}; could not show the launch alert: {alert_err}"
+                )));
+            }
+        }
+        result
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn launch_app_macos(paths: &AppPaths, port: u16) -> Result<(), LibraryError> {
+    let executable = std::env::current_exe()?;
+    if is_translocated_app_path(&executable) {
+        return Err(LibraryError::Other(
+            "Move TabLibrary to Applications, then open it again.".into(),
+        ));
+    }
+
+    if !paths.service_definition_path.exists()
+        || launch_agent_program_is_stale(&paths.service_definition_path)?
+    {
+        service_command("install", paths, port)?;
+    }
+
+    let health = crate::server::probe_health(port);
+    if health
+        .as_ref()
+        .and_then(|value| value.get("version"))
+        .and_then(serde_json::Value::as_str)
+        != Some(env!("CARGO_PKG_VERSION"))
+    {
+        service_command(
+            if health.is_some() { "restart" } else { "start" },
+            paths,
+            port,
+        )?;
+    }
+
+    let ready = wait_until(LAUNCH_READY_TIMEOUT, || {
+        crate::server::probe_health(port)
+            .and_then(|health| health.get("version")?.as_str().map(str::to_owned))
+            .as_deref()
+            == Some(env!("CARGO_PKG_VERSION"))
+    });
+    if ready {
+        return Ok(crate::browsers::open_dashboard(port, None, None)?);
+    }
+
+    Err(LibraryError::Other(format!(
+        "TabLibrary did not become ready with version {} within 5 seconds.",
+        env!("CARGO_PKG_VERSION")
+    )))
+}
+
+#[cfg(target_os = "macos")]
+fn is_translocated_app_path(path: &Path) -> bool {
+    path.components()
+        .any(|component| component.as_os_str() == "AppTranslocation")
+}
+
+#[cfg(target_os = "macos")]
+fn launch_agent_program_is_stale(plist_path: &Path) -> Result<bool, LibraryError> {
+    let output = std::process::Command::new("plutil")
+        .args(["-extract", "ProgramArguments.0", "raw", "-o", "-"])
+        .arg(plist_path)
+        .output()?;
+    if !output.status.success() {
+        return Err(LibraryError::Other(format!(
+            "Could not read the LaunchAgent program path: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )));
+    }
+    let program = String::from_utf8_lossy(&output.stdout);
+    Ok(!Path::new(program.trim()).is_file())
+}
+
+#[cfg(target_os = "macos")]
+fn show_launch_alert(message: &str) -> Result<(), LibraryError> {
+    let escaped = message
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n");
+    let script = format!(
+        "display alert \"TabLibrary\" message \"{escaped}\" as critical buttons {{\"OK\"}}"
+    );
+    let status = std::process::Command::new("osascript")
+        .arg("-e")
+        .arg(script)
+        .status()?;
+    if !status.success() {
+        return Err(LibraryError::Other(
+            "osascript returned a failure while showing the launch alert.".into(),
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(target_os = "macos")]
 fn launchd_domain() -> Result<String, LibraryError> {
     let output = std::process::Command::new("id").arg("-u").output()?;
@@ -195,6 +330,10 @@ const STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 /// How long a started service may take to answer its health check.
 #[cfg(windows)]
 const START_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// How long the app launcher waits for the current version to answer.
+#[cfg(target_os = "macos")]
+const LAUNCH_READY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// How long launchd may take to relaunch a cleanly exited service; its
 /// throttling alone can delay a relaunch by up to 10 seconds.
@@ -351,6 +490,7 @@ fn platform_service_command(action: &str, paths: &AppPaths, port: u16) -> Result
                     println!("Extension: {}", paths.extension_dir.display());
                 }
             }
+
             "uninstall" => {
                 let _ = run_launchctl(&["bootout", &service_target]);
                 if paths.service_definition_path.exists() {
@@ -623,4 +763,54 @@ fn platform_service_command(action: &str, paths: &AppPaths, port: u16) -> Result
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(target_os = "macos")]
+    use super::is_translocated_app_path;
+    use super::{executable_is_in_app_bundle, render_launchd_plist};
+    use std::path::Path;
+
+    #[test]
+    fn launch_agent_stops_restarting_after_its_binary_is_removed() {
+        let binary = Path::new("/Applications/TabLibrary.app/Contents/MacOS/tablibrary");
+        let plist = render_launchd_plist(binary, 8765, Path::new("/tmp/tablibrary.log"), None);
+
+        assert!(
+            plist.contains("<key>KeepAlive</key>\n  <dict>\n    <key>PathState</key>\n    <dict>")
+        );
+        assert!(plist.contains(
+            "<key>/Applications/TabLibrary.app/Contents/MacOS/tablibrary</key>\n      <true/>"
+        ));
+    }
+
+    #[test]
+    fn launch_agent_escapes_binary_path_in_path_state_key() {
+        let binary = Path::new("/Applications/Tab & Library/tablibrary");
+        let plist = render_launchd_plist(binary, 8765, Path::new("/tmp/tablibrary.log"), None);
+
+        assert!(plist.contains("<key>/Applications/Tab &amp; Library/tablibrary</key>"));
+    }
+
+    #[test]
+    fn identifies_executables_inside_an_app_bundle() {
+        assert!(executable_is_in_app_bundle(Path::new(
+            "/Applications/TabLibrary.app/Contents/MacOS/tablibrary"
+        )));
+        assert!(!executable_is_in_app_bundle(Path::new(
+            "/usr/local/bin/tablibrary"
+        )));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn translocation_detection_requires_a_path_component() {
+        assert!(is_translocated_app_path(Path::new(
+            "/private/var/folders/AppTranslocation/UUID/d/TabLibrary.app"
+        )));
+        assert!(!is_translocated_app_path(Path::new(
+            "/Users/AppTranslocation-backup/TabLibrary.app"
+        )));
+    }
 }

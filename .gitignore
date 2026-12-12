@@ -59,3 +59,10 @@ Thumbs.db
 
 # Release artifacts
 dist/
+
+# GitHub Pages build inputs generated from canonical sources
+site/privacy/index.md
+site/assets/dashboard.jpg
+site/assets/icon.svg
+site/_site/
+_site/
