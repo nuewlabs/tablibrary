@@ -35,6 +35,9 @@ Requires macOS or Windows 10/11, a [Rust toolchain](https://rustup.rs)
 (1.89+), and a Chromium browser. A signed Mac app and a Chrome Web Store
 extension are planned; see
 [Release Distribution & Install Paths](product/decisions/and.261127.release-distribution.md).
+Maintainers can build and verify universal macOS release artifacts with the
+[release runbook](ops/runbook/release.md). Public prebuilt downloads are not
+available yet.
 
 ```sh
 git clone https://github.com/nuewlabs/tablibrary.git
@@ -88,6 +91,9 @@ before it exits.
   workspaces, REST API, and storage.
 - [Browser extension](apps/browser-extension/README.md): popup, permissions,
   and privacy.
+- [macOS release](ops/runbook/release.md): binary packaging, signing,
+  notarization, and publication gates.
+- [macOS support](ops/runbook/support.md): service, logs, updates, and removal.
 
 ## Contributing
 

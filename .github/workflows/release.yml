@@ -1,0 +1,148 @@
+# SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+name: macOS release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - "ops/release/**"
+      - ".github/workflows/release.yml"
+  workflow_dispatch:
+    inputs:
+      sign:
+        description: "Build signed and notarized artifacts (requires macos-release environment)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  rehearsal:
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.sign)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: v2.x
+      - run: deno test --allow-read --allow-write --allow-run=/bin/bash,/usr/bin/unzip --allow-env ops/release/release_test.js
+      - run: bash ops/release/dist-macos.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: macos-unsigned-rehearsal
+          path: dist/
+          if-no-files-found: error
+
+  signed:
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.sign)
+    environment: macos-release
+    runs-on: macos-15
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: v2.x
+      - run: cargo test --locked --manifest-path apps/tablibrary/Cargo.toml
+      - run: deno test --allow-read --allow-write --allow-run=/bin/bash,/usr/bin/unzip --allow-env ops/release/release_test.js
+      - name: Import signing and notarization credentials
+        env:
+          P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          NOTARY_KEY_BASE64: ${{ secrets.MACOS_NOTARY_KEY_P8_BASE64 }}
+          NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          : "${P12_BASE64:?Missing signing certificate}"
+          : "${P12_PASSWORD:?Missing certificate password}"
+          : "${NOTARY_KEY_BASE64:?Missing notarization key}"
+          : "${NOTARY_KEY_ID:?Missing notarization key ID}"
+          : "${NOTARY_ISSUER_ID:?Missing notarization issuer ID}"
+          umask 077
+          printf '%s' "$P12_BASE64" | base64 --decode > "$RUNNER_TEMP/tablibrary-cert.p12"
+          printf '%s' "$NOTARY_KEY_BASE64" | base64 --decode > "$RUNNER_TEMP/tablibrary-notary.p8"
+          keychain="$RUNNER_TEMP/tablibrary-signing.keychain-db"
+          password="$(openssl rand -hex 32)"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/tablibrary-cert.p12" -P "$P12_PASSWORD" \
+            -k "$keychain" -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain"
+          security list-keychains -d user -s "$keychain" "$HOME/Library/Keychains/login.keychain-db"
+          xcrun notarytool store-credentials tablibrary-release \
+            --key "$RUNNER_TEMP/tablibrary-notary.p8" --key-id "$NOTARY_KEY_ID" \
+            --issuer "$NOTARY_ISSUER_ID" --keychain "$keychain"
+          echo "SIGNING_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+      - name: Build signed and notarized release
+        env:
+          SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+          NOTARY_PROFILE: tablibrary-release
+          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
+        run: bash ops/release/dist-macos.sh --sign --notarize
+      - uses: actions/attest-build-provenance@43d14bc2b83dec42d39ecae14e916627a18bb661 # v3
+        with:
+          subject-path: |
+            dist/*.dmg
+            dist/*.tar.gz
+            dist/*.zip
+      - run: bash ops/release/prepare-homebrew.sh dist "$RUNNER_TEMP/tablibrary-tap"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: macos-signed
+          path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: homebrew-tap-proposal
+          path: ${{ runner.temp }}/tablibrary-tap/
+          if-no-files-found: error
+      - name: Remove signing credentials
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/tablibrary-cert.p12" "$RUNNER_TEMP/tablibrary-notary.p8"
+          if [[ -f "$RUNNER_TEMP/tablibrary-signing.keychain-db" ]]; then
+            security delete-keychain "$RUNNER_TEMP/tablibrary-signing.keychain-db"
+          fi
+
+  draft-release:
+    if: github.event_name == 'push'
+    needs: signed
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: macos-signed
+          path: dist/
+      - name: Create a draft for owner review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" --verify-tag --draft --generate-notes \
+            dist/*.dmg dist/*.tar.gz dist/*.zip \
+            dist/SHA256SUMS dist/LICENSE dist/THIRD-PARTY-NOTICES.md

@@ -15,6 +15,63 @@ Organizing dozens or hundreds of saved browser tabs by hand gets tiring fast. Ta
 
 ---
 
+## Install on macOS
+
+The signed app, prebuilt CLI, Homebrew tap, and Chrome Web Store listing are
+being prepared for the first public release. The steps below apply after those
+downloads are published; a source build remains the available install path.
+
+### App
+
+Download the signed `TabLibrary-<version>.dmg` from
+[GitHub Releases](https://github.com/nuewlabs/tablibrary/releases), drag
+TabLibrary to Applications, then open it. The app starts the local service and
+opens the dashboard. Install the companion extension from its store listing
+when available. No Rust toolchain or Terminal is needed for this path.
+
+### Prebuilt CLI
+
+After the tap is public, Homebrew installs the compiled binary:
+
+```sh
+brew install nuewlabs/tap/tablibrary
+tablibrary service install
+tablibrary open
+```
+
+For a direct install, download the universal CLI archive and `SHA256SUMS` from
+the same signed release. In that download directory, replace the version below
+with the published release version:
+
+```sh
+VERSION=0.3.0
+grep "  ./tablibrary-${VERSION}-macos-universal.tar.gz$" SHA256SUMS \
+  | shasum -a 256 -c -
+mkdir "tablibrary-${VERSION}"
+tar -xzf "tablibrary-${VERSION}-macos-universal.tar.gz" \
+  -C "tablibrary-${VERSION}"
+mkdir -p "$HOME/.local/bin"
+install -m 755 "tablibrary-${VERSION}/tablibrary" "$HOME/.local/bin/tablibrary"
+"$HOME/.local/bin/tablibrary" service install
+"$HOME/.local/bin/tablibrary" open
+```
+
+Stop if checksum verification fails. Keep the archive's license and
+third-party notices. Add `~/.local/bin` to your shell's `PATH` if you want to
+type `tablibrary` without its full path.
+
+If GitHub CLI is installed, verify build provenance before extracting:
+
+```sh
+gh attestation verify "tablibrary-${VERSION}-macos-universal.tar.gz" \
+  --repo nuewlabs/tablibrary
+```
+
+Both install paths use `~/Library/Application Support/TabLibrary/`. Removing
+the service or app keeps your library and encrypted vault.
+
+---
+
 ## Method 1: Organize with the Copy/Paste Wizard
 
 Use this if you want to paste a prompt into ChatGPT, Claude, Gemini, Copilot, or a local Ollama chat window—no API keys or setup required.
@@ -67,8 +124,11 @@ If you use **Antigravity**, **Claude Desktop**, **Gemini CLI**, **Claude Code**,
 
 1. Run this command in your terminal to print your exact config snippet:
    ```sh
-   ./apps/tablibrary/target/release/tablibrary mcp --print-config
+   /Applications/TabLibrary.app/Contents/MacOS/tablibrary mcp --print-config
    ```
+   For Homebrew, use `tablibrary mcp --print-config`. For a direct CLI install,
+   use `"$HOME/.local/bin/tablibrary" mcp --print-config`. A source checkout can
+   use `./apps/tablibrary/target/release/tablibrary mcp --print-config`.
 2. Paste that JSON into your AI app's MCP configuration:
    - **Antigravity (global):** `~/.gemini/config/mcp_config.json`
      *(Verify it is connected under **Additional Options (`...`) → MCP Servers**.)*
@@ -79,7 +139,7 @@ If you use **Antigravity**, **Claude Desktop**, **Gemini CLI**, **Claude Code**,
    {
      "mcpServers": {
        "tablibrary": {
-         "command": "/Users/you/.cargo/bin/tablibrary",
+         "command": "/Applications/TabLibrary.app/Contents/MacOS/tablibrary",
          "args": ["mcp"]
        }
      }

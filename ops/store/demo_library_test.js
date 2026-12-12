@@ -3,19 +3,14 @@
 
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
-import {
-  normalizeLibrary,
-  readJsonLibrary,
-} from "../../apps/tablibrary/server.js";
 
 const demoPath = fileURLToPath(new URL("./demo-library.json", import.meta.url));
 const planPath = fileURLToPath(
   new URL("./demo-organization-plan.json", import.meta.url),
 );
 
-Deno.test("demo library loads with three workspaces and enough synthetic pages", async () => {
-  const raw = await readJsonLibrary(demoPath);
-  const data = normalizeLibrary(raw);
+Deno.test("demo library has three workspaces and enough synthetic pages", async () => {
+  const data = JSON.parse(await Deno.readTextFile(demoPath));
 
   assert.equal(data.workspaces.length, 3);
   assert.equal(data.tabs.length, 37);

@@ -68,6 +68,8 @@ cargo test --locked --manifest-path apps/tablibrary/Cargo.toml
 deno test --allow-read --allow-write --allow-net=127.0.0.1 --allow-run=/bin/bash --allow-env apps/tablibrary/tests
 deno test --allow-read --allow-write --allow-run=/bin/bash --allow-env apps/browser-extension/tests
 deno test ops/github/tests
+deno lint ops/release
+deno test --allow-read --allow-write --allow-run=/bin/bash,/usr/bin/unzip --allow-env ops/release/release_test.js
 (cd apps/tablibrary && cargo deny --locked check advisories licenses bans sources)
 ops/checks/name-check.sh
 ops/checks/license-headers.sh
@@ -78,6 +80,10 @@ On Windows, run the Deno suites with `--allow-run` instead of
 Chrome or Edge automatically, and the mock login server uses `openssl` from
 `PATH` or Git for Windows. The staged-extension test is skipped on Windows
 because browsers find native hosts only through the real per-user registry.
+
+Packaging changes also require the unsigned macOS rehearsal in the
+[release runbook](ops/runbook/release.md). Rehearsal artifacts are not public
+downloads.
 
 A new dependency must use a license on the allow list in
 `apps/tablibrary/deny.toml`; adding a license to that list needs a decision

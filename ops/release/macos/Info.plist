@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>com.nuewlabs.tablibrary</string>
+  <key>CFBundleName</key>
+  <string>TabLibrary</string>
+  <key>CFBundleDisplayName</key>
+  <string>TabLibrary</string>
+  <key>CFBundleExecutable</key>
+  <string>tablibrary</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>__VERSION__</string>
+  <key>CFBundleVersion</key>
+  <string>__VERSION__</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>13.0</string>
+  <key>LSUIElement</key>
+  <true/>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>TabLibrary uses browser automation to discover your browser profiles and import the pages you choose.</string>
+</dict>
+</plist>

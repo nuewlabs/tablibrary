@@ -233,11 +233,24 @@ The app version comes from `apps/tablibrary/Cargo.toml`. The extension keeps
 its own `manifest.json` version, because the stores release it on their own
 schedule.
 
+The output directory must be empty; `--output` selects another directory.
+Rehearsals use ad-hoc signatures and are not public distribution artifacts.
+The CLI is notarized inside a ZIP submission and distributed in a tar archive;
+bare executables cannot carry stapled notarization tickets.
+
 ### 4.7 Release pipeline
 
 - `.github/workflows/release.yml` runs on a `v*` tag on a macOS runner. It
-  calls `ops/release/dist-macos.sh --sign --notarize` and publishes the artifacts to a
-  GitHub Release.
+  calls `ops/release/dist-macos.sh --sign --notarize`, verifies the artifacts,
+  adds build-provenance attestations, and creates a draft GitHub Release for
+  owner review. The tag must match the Cargo version.
+- The `macos-release` environment holds signing secrets and requires owner
+  approval. Pull requests and unsigned manual rehearsals do not use secrets.
+- A signed manual rehearsal does not create a GitHub Release. Repository
+  visibility and release publication remain separate owner actions.
+- The workflow generates a Homebrew formula and cask proposal from verified
+  artifact checksums. Publishing the tap requires a public release and owner
+  review.
 - Signing identity: the NuewLabs organization account in the Apple Developer
   Program, so macOS shows the organization's legal name as the developer.
 - Secrets: the Developer ID Application certificate (`.p12` and password) and
@@ -289,9 +302,11 @@ needs it.
 
 ### 4.11 Release documentation
 
-- **Root `README.md`:** a **Download for Mac** link to the latest DMG, an
-  **Add to Chrome** link, the five everyone-path steps with screenshots, and a
-  **For developers** section with the source install.
+- **Root `README.md`:** current release availability, source-install guidance,
+  and release/support runbooks. Download and store CTAs require working public
+  artifacts and an approved store listing.
+- **`USER_GUIDE.md`:** app, Homebrew, direct signed CLI archive, checksum and
+  provenance verification, and the MCP paths for each installation method.
 - **`PRIVACY.md`:** states that the app and extension collect and send nothing.
   Both store listings link to it.
 - **`LICENSE`:** required before the repository goes public.
