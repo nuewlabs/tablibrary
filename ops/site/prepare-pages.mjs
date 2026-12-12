@@ -11,7 +11,17 @@ export async function preparePages() {
   const privacy = await Deno.readTextFile(join(ROOT, "PRIVACY.md"));
   const privacyDir = join(SITE, "privacy");
   await Deno.mkdir(privacyDir, { recursive: true });
-  await Deno.writeTextFile(join(privacyDir, "index.md"), privacy);
+  const privacyFrontMatter = `---
+layout: default
+title: Privacy Policy
+description: What TabLibrary stores locally and what the app and extension share.
+permalink: /privacy/
+---
+`;
+  await Deno.writeTextFile(
+    join(privacyDir, "index.md"),
+    `${privacyFrontMatter}${privacy}`,
+  );
 
   const assetsDir = join(SITE, "assets");
   await Deno.mkdir(assetsDir, { recursive: true });

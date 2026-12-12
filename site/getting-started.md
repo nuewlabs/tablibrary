@@ -8,26 +8,24 @@ permalink: /getting-started/
 # Get started
 
 TabLibrary is a local service, a browser dashboard, and a Chromium extension.
-Start with the macOS app or install the prebuilt CLI. You do not need to install
-Rust or build TabLibrary from source.
+The signed macOS app, prebuilt CLI, and store listing are being prepared for the
+first public release. The no-build steps below apply once those artifacts are
+published.
 
-## macOS app (recommended)
+## macOS app
 
-1. Download the latest signed `TabLibrary-<version>.dmg` from
-   [GitHub Releases](https://github.com/nuewlabs/tablibrary/releases/latest).
-2. Drag **TabLibrary** into **Applications**.
-3. Open TabLibrary from Applications. It starts the local service and opens the
-   dashboard in your browser.
-4. Choose **Add the browser extension** and install TabLibrary from the Chrome
-   Web Store.
-5. Return to the dashboard and import your open tabs.
+When the first signed release is available, download `TabLibrary-<version>.dmg`
+from [GitHub Releases](https://github.com/nuewlabs/tablibrary/releases/latest).
+Then drag **TabLibrary** into **Applications**, open it, install the browser
+extension when its store listing is available, and import your open tabs.
 
 The app and service run locally. The library is stored in
 `~/Library/Application Support/TabLibrary/`.
 
-## macOS CLI (prebuilt, no Rust required)
+## macOS CLI (prebuilt)
 
-Install the CLI through the NuewLabs Homebrew tap:
+The prebuilt CLI archive and Homebrew formula will be published with the first
+macOS release. After publication, install through the NuewLabs tap:
 
 ```sh
 brew install nuewlabs/tap/tablibrary
@@ -46,8 +44,8 @@ The CLI can install or stage the extension for Developer mode:
 tablibrary extension install --browser chrome
 ```
 
-Store installation is the recommended path for people who do not want to use
-Developer mode.
+The Chrome Web Store listing is not available yet. Until it is published,
+developers can stage the unpacked extension from a public source checkout.
 
 ## Connect an AI assistant
 
@@ -66,7 +64,8 @@ the copy-and-paste workflow.
 
 ## Build from source
 
-Developers can build from a checkout with Rust 1.89 or later:
+After the source repository is public, developers can build from a checkout with
+Rust 1.89 or later:
 
 ```sh
 git clone https://github.com/nuewlabs/tablibrary.git

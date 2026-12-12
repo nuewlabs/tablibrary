@@ -15,6 +15,9 @@
       content="{{ page.description | default: site.description | escape }}">
     <meta property="og:image"
       content="{{ '/assets/og-card.jpg' | absolute_url }}">
+    <meta property="og:image:alt"
+      content="TabLibrary browsing library dashboard">
+    <meta property="og:url" content="{{ page.url | absolute_url }}">
     <meta name="twitter:card" content="summary_large_image">
     <link rel="icon" type="image/svg+xml"
       href="{{ '/assets/icon.svg' | relative_url }}">
@@ -22,6 +25,7 @@
     <title>{{ page.title | default: site.title | escape }}</title>
   </head>
   <body>
+    <a class="skip-link" href="#main-content">Skip to content</a>
     <header class="site-header">
       <a class="brand" href="{{ '/' | relative_url }}"
         aria-label="TabLibrary home">
@@ -35,9 +39,9 @@
         <a href="{{ '/privacy/' | relative_url }}">Privacy</a>
       </nav>
       <a class="header-cta"
-        href="https://github.com/nuewlabs/tablibrary/releases/latest">Download</a>
+        href="{{ '/getting-started/' | relative_url }}">Install options</a>
     </header>
-    <main>
+    <main id="main-content">
       {{ content }}
     </main>
     <footer class="site-footer">
