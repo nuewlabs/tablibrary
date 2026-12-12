@@ -397,12 +397,31 @@ try {
     },
   ];
 
-  for (const capture of captures) {
+  for (
+    const capture of [
+      ...captures,
+      { ...captures[0], name: "11-dashboard-wide", width: 1440, height: 900 },
+      { ...captures[0], name: "12-dashboard-dark", scheme: "dark" },
+      {
+        ...captures[0],
+        name: "13-dashboard-wide-dark",
+        width: 1440,
+        height: 900,
+        scheme: "dark",
+      },
+    ]
+  ) {
     await browser.send("Emulation.setDeviceMetricsOverride", {
-      width: 1280,
-      height: 800,
+      width: capture.width ?? 1280,
+      height: capture.height ?? 800,
       deviceScaleFactor: 2,
       mobile: false,
+    });
+    await browser.send("Emulation.setEmulatedMedia", {
+      features: [{
+        name: "prefers-color-scheme",
+        value: capture.scheme ?? "light",
+      }],
     });
     await browser.send("Page.navigate", { url: capture.url });
     await waitFor(async () => {
@@ -414,8 +433,11 @@ try {
       return result.result?.value === true;
     }, `dashboard ${capture.name}`);
     await new Promise((resolve) => setTimeout(resolve, 900));
-    await writeCapture(browser, capture.name, outputDir);
+    await writeCapture(browser, capture.name, outputDir, capture);
   }
+  await browser.send("Emulation.setEmulatedMedia", {
+    features: [{ name: "prefers-color-scheme", value: "light" }],
+  });
 
   const cardCaptures = [
     {
