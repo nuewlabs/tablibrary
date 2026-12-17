@@ -2,17 +2,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 
 :root {
-  color-scheme: light dark;
-  --bg: #f3f4f8;
-  --panel: #fff;
-  --ink: #1a1f36;
-  --muted: #5f6680;
-  --faint: #9aa1b5;
-  --line: #e7e9f1;
-  --accent: #5b4fe0;
-  --accent-ink: #fff;
-  --soft: #f0eefe;
-  --hover: #f6f7fb;
   --mark: #fff1a6;
   --shadow: 0 1px 2px #1a1f360a, 0 4px 16px #1a1f360a;
   --tile-s: 70%;
@@ -38,16 +27,6 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #111319;
-    --panel: #1a1d26;
-    --ink: #e8eaf2;
-    --muted: #a0a7bc;
-    --faint: #646b80;
-    --line: #272b37;
-    --accent: #a59dff;
-    --accent-ink: #14121f;
-    --soft: #262344;
-    --hover: #20232e;
     --mark: #5a4b10;
     --shadow: 0 1px 2px #0006, 0 6px 20px #0004;
     --tile-s: 28%;
@@ -3497,7 +3476,7 @@ dialog .diff-row {
   width: 28px;
   height: 34px;
   padding: 0;
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: 8px;
   background: transparent;
   color: var(--muted);

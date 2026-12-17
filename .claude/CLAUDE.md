@@ -16,10 +16,12 @@ pages, Markdown notes, linked logins, and encrypted secure notes.
 ## Repository Map
 
 - `apps/tablibrary/` — Standalone Rust server (`src/`), embedded vanilla
-  HTML/CSS/JS dashboard (`index.html`, `styles.css`, `app.js`), and Deno/Chromium
-  tests (`tests/`).
+  HTML/CSS/JS dashboard (`index.html`, `styles.css`, the `app.js` entry point,
+  and one ES module per feature in `ui/`), and Deno/Chromium tests (`tests/`).
 - `apps/browser-extension/` — Manifest V3 extension (`extension/`) and Deno
-  tests (`tests/`).
+  tests (`tests/`). The popup's `popup.js` entry wires one module per feature
+  in `extension/popup/`; decisions live in DOM-free `popup/model.js`, tested
+  directly. The server stages every file listed in `src/extension.rs`.
 - `product/product.md` — Living product overview and principles.
 - `product/decisions/` — Architecture and UX decision records (`and.*.md`).
 - `.claude/rules/` — Scoped rules auto-loaded by path.
@@ -38,13 +40,31 @@ pages, Markdown notes, linked logins, and encrypted secure notes.
 - **Zero frontend build tooling:** Dashboard and extension UI use vanilla HTML,
   CSS, and ES modules with no bundler or npm dependencies.
 - **Embedded static assets:** The Rust binary embeds dashboard assets at compile
-  time. Rebuild the release binary before running Chromium dashboard E2E tests.
+  time; each dashboard module is listed in `STATIC_ASSETS`
+  (`src/server/mod.rs`), and a test fails when an imported module is not
+  served. Rebuild the release binary before running Chromium dashboard E2E
+  tests.
+- **Dashboard modules:** Each `ui/` module owns one feature's state and
+  declarations and wires its controls in an exported `init…()` function;
+  `app.js` calls those in a fixed order, then runs startup.
 - **Safe writes:** Library writes validate inputs, enforce optimistic
   concurrency (`version` / conflict checks), and preserve history snapshots.
+- **Typed library document:** `src/document.rs` defines the document
+  (`LibraryDocument`, `Workspace`, `TabGroup`, `Page`). Untrusted JSON enters
+  only through `LibraryDocument::parse`, every save re-runs `validate()`, and
+  each type's `extra` map carries fields the server does not model so
+  documents round-trip without loss. Code reads and edits typed fields, never
+  JSON paths.
+- **Versioned schema:** `PRAGMA user_version` records the SQLite schema;
+  `storage/migrations.rs` applies each numbered migration once, and a database
+  with a newer schema is refused rather than written.
 - **Vault boundaries:** Regular Markdown notes are unencrypted and editable
   while the vault is locked. Logins and secure notes stay encrypted in
   `tablibrary.vault` and require explicit unlock (Touch ID, Windows Hello, or
   passphrase).
+- **Vault entry updates merge:** An upsert applies only the fields it sends
+  over the stored entry; an omitted field keeps its value and `null` clears
+  it. Editors send just the fields they show, never placeholders.
 
 ## Scoped Rules
 

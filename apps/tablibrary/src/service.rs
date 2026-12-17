@@ -1,12 +1,15 @@
 // SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
+//! Installs and controls the background service: a launchd agent on macOS
+//! and a Task Scheduler task on Windows.
+
 use crate::model::LibraryError;
 use crate::paths::{AppPaths, HOME_ENV, LAUNCHD_LABEL};
-use crate::storage::{Library, create_private_file, ensure_private_dir};
+use crate::storage::{create_private_file, ensure_private_dir};
+#[cfg(any(target_os = "macos", windows))]
 use std::fs;
 use std::path::Path;
-use url::Url;
 
 fn xml_escape(input: &str) -> String {
     input
@@ -21,11 +24,11 @@ pub fn render_launchd_plist(
     bin_path: &Path,
     port: u16,
     log_path: &Path,
-    home_override: Option<&Path>,
+    data_dir: Option<&Path>,
 ) -> String {
     let bin = xml_escape(&bin_path.display().to_string());
     let log = xml_escape(&log_path.display().to_string());
-    let env_section = match home_override {
+    let env_section = match data_dir {
         Some(home) => {
             let escaped = xml_escape(&home.display().to_string());
             format!(
@@ -95,7 +98,7 @@ pub fn render_task_scheduler_xml(
     bin_path: &Path,
     port: u16,
     log_path: &Path,
-    home_override: Option<&Path>,
+    data_dir: Option<&Path>,
     user_id: &str,
 ) -> String {
     let command = xml_escape(&bin_path.display().to_string());
@@ -103,9 +106,9 @@ pub fn render_task_scheduler_xml(
         "serve --port {port} --background-log {}",
         quote_windows_arg(&log_path.display().to_string())
     );
-    if let Some(home) = home_override {
-        args.push_str(" --home ");
-        args.push_str(&quote_windows_arg(&home.display().to_string()));
+    if let Some(dir) = data_dir {
+        args.push_str(" --data-dir ");
+        args.push_str(&quote_windows_arg(&dir.display().to_string()));
     }
     let args = xml_escape(&args);
     let user = xml_escape(user_id);
@@ -161,95 +164,6 @@ pub fn render_task_scheduler_xml(
     )
 }
 
-pub fn build_open_url(port: u16, workspace: Option<&str>, query: Option<&str>) -> String {
-    let mut url = Url::parse(&format!("http://localhost:{port}/")).expect("valid base url");
-    if let Some(ws) = workspace.map(str::trim).filter(|s| !s.is_empty())
-        && let Ok(mut segments) = url.path_segments_mut()
-    {
-        segments.clear();
-        segments.push("ws");
-        segments.push(ws);
-    }
-    if let Some(q) = query.map(str::trim).filter(|s| !s.is_empty()) {
-        url.query_pairs_mut().append_pair("q", q);
-    }
-    url.to_string()
-}
-
-pub fn open_browser(
-    port: u16,
-    workspace: Option<&str>,
-    query: Option<&str>,
-) -> Result<(), LibraryError> {
-    let url = build_open_url(port, workspace, query);
-    #[cfg(windows)]
-    {
-        crate::win::shell_open(&url)
-            .map_err(|err| LibraryError::Other(format!("Failed to open {url}: {err}")))
-    }
-    #[cfg(not(windows))]
-    {
-        let cmd = if cfg!(target_os = "macos") {
-            "open"
-        } else if cfg!(target_os = "linux") {
-            "xdg-open"
-        } else {
-            return Err(LibraryError::Other(format!(
-                "Automatic browser opening is not supported on this OS. Open {url} manually."
-            )));
-        };
-        let status = std::process::Command::new(cmd).arg(&url).status()?;
-        if !status.success() {
-            return Err(LibraryError::Other(format!(
-                "Failed to open {url} via {cmd}."
-            )));
-        }
-        Ok(())
-    }
-}
-
-pub fn migrate_db(from: &Path, to: &Path, force: bool) -> Result<(), LibraryError> {
-    if !from.is_file() {
-        return Err(LibraryError::Other(format!(
-            "Source database not found: {}",
-            from.display()
-        )));
-    }
-    if matches!(
-        (fs::canonicalize(from), fs::canonicalize(to)),
-        (Ok(a), Ok(b)) if a == b
-    ) {
-        return Err(LibraryError::Other(
-            "Source and destination database paths are identical.".into(),
-        ));
-    }
-    if to.exists() && !force {
-        return Err(LibraryError::Other(format!(
-            "Destination database already exists at {}. Pass --force to replace it (a backup will be saved first).",
-            to.display()
-        )));
-    }
-    let source_lib = Library::open(from, None, None)?;
-    if to.exists()
-        && let Some(parent) = to.parent()
-    {
-        let backups_dir = parent.join("backups");
-        let existing = Library::open(to, None, Some(&backups_dir))?;
-        let backup_path = existing.create_rotated_backup(
-            &backups_dir,
-            crate::paths::DEFAULT_BACKUP_RETENTION,
-            None,
-        )?;
-        println!(
-            "Backed up existing destination DB to {}",
-            backup_path.display()
-        );
-    }
-    source_lib.backup_to(to)?;
-    let _verified = Library::open(to, None, None)?;
-    Ok(())
-}
-
 #[cfg(target_os = "macos")]
 fn launchd_domain() -> Result<String, LibraryError> {
     let output = std::process::Command::new("id").arg("-u").output()?;
@@ -278,6 +192,21 @@ pub fn service_command(action: &str, paths: &AppPaths, port: u16) -> Result<(), 
 #[cfg(any(target_os = "macos", windows))]
 const STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
+/// How long a started service may take to answer its health check.
+#[cfg(windows)]
+const START_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// How long launchd may take to relaunch a cleanly exited service; its
+/// throttling alone can delay a relaunch by up to 10 seconds.
+#[cfg(target_os = "macos")]
+const RELAUNCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// How often to re-check a process or health endpoint while waiting. Neither
+/// platform signals another process's exit or an HTTP server becoming ready,
+/// so waits poll against a deadline.
+#[cfg(any(target_os = "macos", windows))]
+const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(200);
+
 #[cfg(any(target_os = "macos", windows))]
 fn wait_until(timeout: std::time::Duration, mut done: impl FnMut() -> bool) -> bool {
     let deadline = std::time::Instant::now() + timeout;
@@ -288,7 +217,7 @@ fn wait_until(timeout: std::time::Duration, mut done: impl FnMut() -> bool) -> b
         if std::time::Instant::now() >= deadline {
             return false;
         }
-        std::thread::sleep(std::time::Duration::from_millis(200));
+        std::thread::sleep(POLL_INTERVAL);
     }
 }
 
@@ -378,18 +307,14 @@ fn platform_service_command(action: &str, paths: &AppPaths, port: u16) -> Result
 #[cfg(target_os = "macos")]
 fn platform_service_command(action: &str, paths: &AppPaths, port: u16) -> Result<(), LibraryError> {
     use crate::extension::stage_extension;
-    use crate::paths::{HOME_ENV, LAUNCHD_LABEL};
+    use crate::paths::LAUNCHD_LABEL;
     use crate::server::probe_health;
     use std::env;
-    use std::path::PathBuf;
 
     {
         let domain = launchd_domain()?;
         let service_target = format!("{domain}/{LAUNCHD_LABEL}");
         let plist_str = paths.service_definition_path.display().to_string();
-        let home_override = env::var_os(HOME_ENV)
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from);
 
         match action {
             "install" => {
@@ -401,8 +326,12 @@ fn platform_service_command(action: &str, paths: &AppPaths, port: u16) -> Result
                     ensure_private_dir(log_parent)?;
                 }
                 let exe = env::current_exe()?;
-                let plist =
-                    render_launchd_plist(&exe, port, &paths.log_path, home_override.as_deref());
+                let plist = render_launchd_plist(
+                    &exe,
+                    port,
+                    &paths.log_path,
+                    paths.data_dir_override.as_deref(),
+                );
                 fs::write(&paths.service_definition_path, plist)?;
                 let _ = run_launchctl(&["bootout", &service_target]);
                 let out = run_launchctl(&["bootstrap", &domain, &plist_str])?;
@@ -463,10 +392,9 @@ fn platform_service_command(action: &str, paths: &AppPaths, port: u16) -> Result
                 println!("Stopped {LAUNCHD_LABEL}");
             }
             "restart" => {
-                // A clean exit lets launchd's KeepAlive relaunch the service;
-                // throttling can delay that by up to 10 seconds.
+                // A clean exit lets launchd's KeepAlive relaunch the service.
                 let relaunched = request_graceful_stop(paths, port)
-                    && wait_for_health(port, true, std::time::Duration::from_secs(15));
+                    && wait_for_health(port, true, RELAUNCH_TIMEOUT);
                 if !relaunched {
                     let out = run_launchctl(&["kickstart", "-k", &service_target])?;
                     if !out.status.success() {
@@ -550,8 +478,6 @@ fn platform_service_command(action: &str, paths: &AppPaths, port: u16) -> Result
     use crate::extension::stage_extension;
     use crate::paths::WINDOWS_TASK_NAME;
     use crate::server::probe_health;
-    use std::path::PathBuf;
-    use std::time::Duration;
 
     let task = WINDOWS_TASK_NAME;
     let installed = || {
@@ -567,7 +493,7 @@ fn platform_service_command(action: &str, paths: &AppPaths, port: u16) -> Result
                 schtasks_error(&out)
             )));
         }
-        if !wait_for_health(port, true, Duration::from_secs(10)) {
+        if !wait_for_health(port, true, START_TIMEOUT) {
             eprintln!(
                 "Warning: {task} did not answer on http://127.0.0.1:{port} yet. Check `tablibrary service logs`."
             );
@@ -581,7 +507,7 @@ fn platform_service_command(action: &str, paths: &AppPaths, port: u16) -> Result
             return Ok(());
         }
         let _ = run_schtasks(&["/End", "/TN", task])?;
-        if wait_for_health(port, false, Duration::from_secs(10)) {
+        if wait_for_health(port, false, START_TIMEOUT) {
             Ok(())
         } else {
             Err(LibraryError::Other(format!(
@@ -597,14 +523,11 @@ fn platform_service_command(action: &str, paths: &AppPaths, port: u16) -> Result
                 ensure_private_dir(log_parent)?;
             }
             let exe = std::env::current_exe()?;
-            let home_override = std::env::var_os(HOME_ENV)
-                .filter(|v| !v.is_empty())
-                .map(PathBuf::from);
             let xml = render_task_scheduler_xml(
                 &exe,
                 port,
                 &paths.log_path,
-                home_override.as_deref(),
+                paths.data_dir_override.as_deref(),
                 &current_windows_user()?,
             );
             write_utf16_file(&paths.service_definition_path, &xml)?;

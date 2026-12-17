@@ -3,9 +3,11 @@ paths:
   - "apps/tablibrary/*.html"
   - "apps/tablibrary/*.css"
   - "apps/tablibrary/*.js"
+  - "apps/tablibrary/ui/*.js"
   - "apps/browser-extension/extension/*.html"
   - "apps/browser-extension/extension/*.css"
   - "apps/browser-extension/extension/*.js"
+  - "apps/browser-extension/extension/popup/*.js"
 ---
 
 # UI Change Review Checklist

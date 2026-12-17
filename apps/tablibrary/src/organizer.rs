@@ -1,7 +1,11 @@
 // SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use crate::model::{LibraryError, MAX_TAG_CHARS, MAX_TAGS, PINNED_CATEGORY, is_pinned_tab};
+//! URL canonicalization, duplicate detection, and organizer plans, mirrored by
+//! the dashboard's `organizer.js`. Both must pass `tests/fixtures/parity.json`.
+
+use crate::document::{LibraryDocument, NO_GROUP, Page};
+use crate::model::{LibraryError, MAX_TAG_CHARS, MAX_TAGS, PINNED_CATEGORY};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -172,34 +176,23 @@ pub fn canonical_url_key(raw_url: &str) -> String {
     format!("https://{host_port}{path}{search}{hash}")
 }
 
-fn keeper_score(tab: &Value) -> i64 {
+/// Which copy of a duplicated page to keep: pinned, then organized and
+/// tagged, then titled and secure pages win.
+fn keeper_score(page: &Page) -> i64 {
     let mut score = 0i64;
-    if is_pinned_tab(tab) {
+    if page.is_pinned() {
         score += 1000;
     }
-    let cat = tab
-        .get("category")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim();
+    let cat = page.category.trim();
     if !cat.is_empty() && cat != "Needs Review" && cat != "Inbox" {
         score += 100;
     } else if !cat.is_empty() && cat != "Needs Review" {
         score += 50;
     }
-    let tag_count = tab
-        .get("tags")
-        .and_then(Value::as_array)
-        .map(|a| a.len().min(10) as i64)
-        .unwrap_or(0);
-    score += tag_count * 5;
+    score += page.tags.len().min(10) as i64 * 5;
 
-    let url = tab.get("url").and_then(Value::as_str).unwrap_or("").trim();
-    let title = tab
-        .get("title")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim();
+    let url = page.url().trim();
+    let title = page.title().trim();
     if !title.is_empty() && title != url {
         score += 10;
     }
@@ -209,26 +202,28 @@ fn keeper_score(tab: &Value) -> i64 {
     score
 }
 
-pub fn detect_exact_duplicates(tabs: &[Value]) -> (Vec<ExactDuplicate>, Vec<Value>) {
-    let mut by_key: HashMap<String, Vec<(usize, &Value)>> = HashMap::new();
+/// Pages that share a canonical URL with a better copy, and the pages left
+/// once those are set aside.
+pub fn detect_exact_duplicates<'a>(pages: &[&'a Page]) -> (Vec<ExactDuplicate>, Vec<&'a Page>) {
+    let mut by_key: HashMap<String, Vec<(usize, &Page)>> = HashMap::new();
     let mut key_order: Vec<String> = Vec::new();
-    for (idx, tab) in tabs.iter().enumerate() {
-        let raw_url = tab.get("url").and_then(Value::as_str).unwrap_or("");
-        let key = canonical_url_key(raw_url);
+    for (idx, &page) in pages.iter().enumerate() {
+        let key = canonical_url_key(page.url());
         if key.is_empty() {
             continue;
         }
         if !by_key.contains_key(&key) {
             key_order.push(key.clone());
         }
-        by_key.entry(key).or_default().push((idx, tab));
+        by_key.entry(key).or_default().push((idx, page));
     }
 
     let mut exact_dups = Vec::new();
     let mut dup_ids = HashSet::new();
-
     for key in key_order {
-        let entries = &mut by_key.get_mut(&key).expect("present");
+        let Some(entries) = by_key.get_mut(&key) else {
+            continue;
+        };
         if entries.len() < 2 {
             continue;
         }
@@ -238,57 +233,35 @@ pub fn detect_exact_duplicates(tabs: &[Value]) -> (Vec<ExactDuplicate>, Vec<Valu
                 .then_with(|| idx_a.cmp(idx_b))
         });
         let keeper = entries[0].1;
-        let keeper_id = keeper
-            .get("libraryId")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let keeper_url = keeper
-            .get("url")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim();
-
+        let keeper_url = keeper.url().trim();
         for &(_, dup) in entries.iter().skip(1) {
-            let Some(dup_id) = dup.get("libraryId").and_then(Value::as_str) else {
-                continue;
-            };
-            dup_ids.insert(dup_id.to_string());
-            let dup_url = dup.get("url").and_then(Value::as_str).unwrap_or("").trim();
-            let reason = if dup_url == keeper_url {
-                "Exact duplicate URL".to_string()
+            dup_ids.insert(dup.library_id.as_str());
+            let reason = if dup.url().trim() == keeper_url {
+                "Exact duplicate URL"
             } else {
-                "Same canonical URL (tracking params, protocol, or trailing slash)".to_string()
+                "Same canonical URL (tracking params, protocol, or trailing slash)"
             };
             exact_dups.push(ExactDuplicate {
-                library_id: dup_id.to_string(),
-                duplicate_of_library_id: keeper_id.clone(),
+                library_id: dup.library_id.clone(),
+                duplicate_of_library_id: keeper.library_id.clone(),
                 source: "exact",
-                reason,
+                reason: reason.to_string(),
             });
         }
     }
 
-    let unique_tabs = tabs
+    let unique = pages
         .iter()
-        .filter(|t| {
-            t.get("libraryId")
-                .and_then(Value::as_str)
-                .is_none_or(|id| !dup_ids.contains(id))
-        })
-        .cloned()
+        .copied()
+        .filter(|page| !dup_ids.contains(page.library_id.as_str()))
         .collect();
-
-    (exact_dups, unique_tabs)
+    (exact_dups, unique)
 }
 
-pub fn detect_domain_clusters(tabs: &[Value], min_count: usize) -> Vec<(String, usize)> {
+pub fn detect_domain_clusters(pages: &[&Page], min_count: usize) -> Vec<(String, usize)> {
     let mut counts: HashMap<String, usize> = HashMap::new();
-    for tab in tabs {
-        let Some(raw_url) = tab.get("url").and_then(Value::as_str) else {
-            continue;
-        };
-        let Ok(parsed) = Url::parse(raw_url.trim()) else {
+    for page in pages {
+        let Ok(parsed) = Url::parse(page.url().trim()) else {
             continue;
         };
         if parsed.scheme() != "http" && parsed.scheme() != "https" {
@@ -312,58 +285,43 @@ pub fn detect_domain_clusters(tabs: &[Value], min_count: usize) -> Vec<(String, 
     clusters
 }
 
+/// The page fields an MCP client sees: no notes, at most 16 tags, and the
+/// URL reduced to host and path.
 pub fn sanitize_page_for_mcp(
-    tab: &Value,
+    page: &Page,
     strip_query: bool,
     group_names: Option<&HashMap<i64, String>>,
 ) -> Value {
-    let library_id = tab.get("libraryId").and_then(Value::as_str).unwrap_or("");
-    let raw_url = tab.get("url").and_then(Value::as_str).unwrap_or("");
-    let raw_title = tab
-        .get("title")
-        .and_then(Value::as_str)
-        .map(str::trim)
+    let raw_url = page.url();
+    let fallback = if raw_url.is_empty() {
+        "Untitled"
+    } else {
+        raw_url
+    };
+    let raw_title = Some(page.title().trim())
         .filter(|s| !s.is_empty())
-        .unwrap_or(if raw_url.is_empty() {
-            "Untitled"
-        } else {
-            raw_url
-        });
+        .unwrap_or(fallback);
     let (host, path) = extract_host_and_path(raw_url, strip_query);
-    let category = tab
-        .get("category")
-        .and_then(Value::as_str)
-        .map(str::trim)
+    let category = Some(page.category.trim())
         .filter(|s| !s.is_empty())
         .unwrap_or("Needs Review");
-    let tags: Vec<Value> = tab
-        .get("tags")
-        .and_then(Value::as_array)
-        .map(|arr| arr.iter().take(16).cloned().collect())
-        .unwrap_or_default();
-    let group_title = tab
-        .get("groupId")
-        .and_then(Value::as_i64)
-        .filter(|&gid| gid != -1)
-        .and_then(|gid| group_names.and_then(|map| map.get(&gid)))
-        .map(|s| truncate_chars(s, 80));
+    let tags: Vec<&String> = page.tags.iter().take(16).collect();
 
     let mut out = json!({
-        "libraryId": library_id,
+        "libraryId": page.library_id,
         "title": truncate_chars(raw_title, 200),
         "host": host,
         "path": path,
         "category": category,
         "tags": tags
     });
-    if let Some(title) = group_title
-        && let Some(obj) = out.as_object_mut()
+    if page.group_id != NO_GROUP
+        && let Some(title) = group_names.and_then(|map| map.get(&page.group_id))
     {
-        obj.insert("group".into(), Value::String(title));
+        out["group"] = Value::String(truncate_chars(title, 80));
     }
     out
 }
-
 pub fn truncate_chars(text: &str, max_chars: usize) -> String {
     let count = text.chars().count();
     if count <= max_chars {
@@ -379,7 +337,7 @@ pub fn truncate_chars(text: &str, max_chars: usize) -> String {
 /// Validates an MCP Patch Plan (`summary?`, `updates?`, `removals?`) against a single
 /// workspace's pages and produces a canonical validated diff object ready for staging or applying.
 pub fn validate_mcp_plan(
-    workspace_tabs: &[Value],
+    workspace_tabs: &[&Page],
     plan_input: &Value,
     include_exact_duplicates: bool,
 ) -> Result<Value, LibraryError> {
@@ -387,12 +345,10 @@ pub fn validate_mcp_plan(
         .as_object()
         .ok_or_else(|| LibraryError::Validation("Plan must be a JSON object.".into()))?;
 
-    let mut tabs_by_id: HashMap<String, &Value> = HashMap::new();
-    for tab in workspace_tabs {
-        if let Some(id) = tab.get("libraryId").and_then(Value::as_str) {
-            tabs_by_id.insert(id.to_string(), tab);
-        }
-    }
+    let tabs_by_id: HashMap<&str, &Page> = workspace_tabs
+        .iter()
+        .map(|&page| (page.library_id.as_str(), page))
+        .collect();
 
     let raw_removals = match obj.get("removals") {
         None | Some(Value::Null) => &[] as &[Value],
@@ -443,7 +399,7 @@ pub fn validate_mcp_plan(
                 "Removal libraryId '{lib_id}' does not belong to this workspace."
             )));
         }
-        if tabs_by_id.get(lib_id).is_some_and(|t| is_pinned_tab(t)) {
+        if tabs_by_id.get(lib_id).is_some_and(|page| page.is_pinned()) {
             continue;
         }
         if removed_ids.contains(lib_id) {
@@ -531,11 +487,7 @@ pub fn validate_mcp_plan(
             )));
         }
 
-        let old_category = tab
-            .get("category")
-            .and_then(Value::as_str)
-            .unwrap_or("Needs Review")
-            .to_string();
+        let old_category = tab.category.clone();
         let old_is_pinned = old_category == PINNED_CATEGORY;
         let new_category = match item_obj.get("category") {
             _ if old_is_pinned => old_category.clone(),
@@ -560,15 +512,7 @@ pub fn validate_mcp_plan(
             }
         };
 
-        let old_tags: Vec<String> = tab
-            .get("tags")
-            .and_then(Value::as_array)
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|v| v.as_str().map(str::to_string))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let old_tags = tab.tags.clone();
 
         let new_tags: Vec<String> = match item_obj.get("tags") {
             None | Some(Value::Null) => old_tags.clone(),
@@ -653,74 +597,65 @@ pub fn validate_mcp_plan(
     }))
 }
 
+/// Applies a plan from [`validate_mcp_plan`] to the pages of one workspace.
+/// Pinned pages are never removed and keep their category. Returns the new
+/// document and the number of pages updated and removed.
 pub fn apply_validated_plan(
-    doc: &Value,
+    doc: &LibraryDocument,
     workspace_id: &str,
     validated_plan: &Value,
-) -> Result<(Value, usize, usize), LibraryError> {
-    let mut next = doc.clone();
-    let remove_ids: HashSet<String> = validated_plan
-        .get("removals")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|r| {
-                    r.get("libraryId")
-                        .and_then(Value::as_str)
-                        .map(str::to_string)
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-
-    let mut update_map: HashMap<String, (String, Value)> = HashMap::new();
-    if let Some(arr) = validated_plan.get("updates").and_then(Value::as_array) {
-        for upd in arr {
-            let Some(lib_id) = upd.get("libraryId").and_then(Value::as_str) else {
-                continue;
-            };
-            let Some(new_cat) = upd.get("newCategory").and_then(Value::as_str) else {
-                continue;
-            };
-            let tags = upd.get("newTags").cloned().unwrap_or_else(|| json!([]));
-            update_map.insert(lib_id.to_string(), (new_cat.to_string(), tags));
-        }
+) -> Result<(LibraryDocument, usize, usize), LibraryError> {
+    let plan_items = |key: &str| -> Vec<&Value> {
+        validated_plan
+            .get(key)
+            .and_then(Value::as_array)
+            .map(|items| items.iter().collect())
+            .unwrap_or_default()
+    };
+    let remove_ids: HashSet<&str> = plan_items("removals")
+        .into_iter()
+        .filter_map(|r| r.get("libraryId").and_then(Value::as_str))
+        .collect();
+    let mut update_map: HashMap<&str, (&str, Vec<String>)> = HashMap::new();
+    for upd in plan_items("updates") {
+        let (Some(lib_id), Some(new_cat)) = (
+            upd.get("libraryId").and_then(Value::as_str),
+            upd.get("newCategory").and_then(Value::as_str),
+        ) else {
+            continue;
+        };
+        let tags = upd
+            .get("newTags")
+            .and_then(Value::as_array)
+            .map(|tags| {
+                tags.iter()
+                    .filter_map(|tag| tag.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        update_map.insert(lib_id, (new_cat, tags));
     }
 
-    let tabs = next
-        .get_mut("tabs")
-        .and_then(Value::as_array_mut)
-        .ok_or_else(|| LibraryError::Validation("Library is missing tabs array.".into()))?;
-
+    let mut next = doc.clone();
     let mut updated_count = 0usize;
     let mut removed_count = 0usize;
-    let mut kept = Vec::with_capacity(tabs.len());
-
-    for mut tab in std::mem::take(tabs) {
-        let same_ws = tab.get("workspaceId").and_then(Value::as_str) == Some(workspace_id);
-        let lib_id = tab
-            .get("libraryId")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        if same_ws && remove_ids.contains(&lib_id) && !is_pinned_tab(&tab) {
-            removed_count += 1;
-            continue;
+    next.tabs.retain_mut(|page| {
+        if page.workspace_id != workspace_id {
+            return true;
         }
-        let pinned = is_pinned_tab(&tab);
-        if same_ws
-            && let Some((new_cat, new_tags)) = update_map.get(&lib_id)
-            && let Some(obj) = tab.as_object_mut()
-        {
+        let pinned = page.is_pinned();
+        if remove_ids.contains(page.library_id.as_str()) && !pinned {
+            removed_count += 1;
+            return false;
+        }
+        if let Some((new_cat, new_tags)) = update_map.get(page.library_id.as_str()) {
             if !pinned {
-                obj.insert("category".into(), Value::String(new_cat.clone()));
+                page.category = (*new_cat).to_string();
             }
-            obj.insert("tags".into(), new_tags.clone());
+            page.tags = new_tags.clone();
             updated_count += 1;
         }
-        kept.push(tab);
-    }
-
-    *tabs = kept;
+        true
+    });
     Ok((next, updated_count, removed_count))
 }

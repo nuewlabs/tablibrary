@@ -1,0 +1,51 @@
+/* SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors */
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+/* The shared TabLibrary palette, loaded first by the dashboard and the
+   extension popup so both surfaces use the same colors. Surface-specific
+   tokens stay in styles.css and popup.css. */
+:root {
+  color-scheme: light dark;
+  --bg: #f3f4f8;
+  --panel: #fff;
+  --panel-subtle: #f8f9fc;
+  --ink: #1a1f36;
+  --muted: #5f6680;
+  --faint: #9aa1b5;
+  --line: #e7e9f1;
+  --accent: #5b4fe0;
+  --accent-ink: #fff;
+  --soft: #f0eefe;
+  --hover: #f6f7fb;
+  --ok-bg: #eaf7f1;
+  --ok-border: #b6e3ce;
+  --ok-ink: #0f6848;
+  --warn-bg: #fef6e7;
+  --warn-border: #f0d095;
+  --warn-ink: #8f5700;
+  --danger: #c7372d;
+  --danger-bg: #fdeeed;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111319;
+    --panel: #1a1d26;
+    --panel-subtle: #151923;
+    --ink: #e8eaf2;
+    --muted: #a0a7bc;
+    --faint: #646b80;
+    --line: #272b37;
+    --accent: #a59dff;
+    --accent-ink: #14121f;
+    --soft: #262344;
+    --hover: #20232e;
+    --ok-bg: #122820;
+    --ok-border: #215140;
+    --ok-ink: #6ee2b0;
+    --warn-bg: #2b2111;
+    --warn-border: #5d4319;
+    --warn-ink: #f6c46d;
+    --danger: #f07b72;
+    --danger-bg: #321818;
+  }
+}

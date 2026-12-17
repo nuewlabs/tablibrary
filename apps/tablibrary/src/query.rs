@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use crate::model::is_pinned_tab;
-use serde_json::Value;
+//! Search parsing and ranking, mirrored by the dashboard's `query.js`.
+//! Both must pass `tests/fixtures/parity.json`.
+
+use crate::document::Page;
 use std::collections::HashMap;
 use url::Url;
 
@@ -331,18 +333,15 @@ pub fn host_name_of(raw_url: &str) -> String {
     parsed.scheme().to_ascii_lowercase()
 }
 
-pub fn build_url_counts(tabs: &[Value]) -> HashMap<String, usize> {
+pub fn build_url_counts<'a>(pages: impl IntoIterator<Item = &'a Page>) -> HashMap<String, usize> {
     let mut counts = HashMap::new();
-    for tab in tabs {
-        if let Some(url) = tab.get("url").and_then(Value::as_str)
-            && !url.is_empty()
-        {
-            *counts.entry(url.to_string()).or_insert(0) += 1;
+    for page in pages {
+        if !page.url().is_empty() {
+            *counts.entry(page.url().to_string()).or_insert(0) += 1;
         }
     }
     counts
 }
-
 fn site_matches(tab_host: &str, needle: &str) -> bool {
     if tab_host.is_empty() || needle.is_empty() {
         return false;
@@ -363,35 +362,15 @@ fn category_matches(tab_cat_lower: &str, needle: &str) -> bool {
         .any(|tok| tok == needle)
 }
 
-fn state_matches(tab: &Value, flag: IsFlag, dupes: &HashMap<String, usize>) -> bool {
+fn state_matches(page: &Page, flag: IsFlag, dupes: &HashMap<String, usize>) -> bool {
     match flag {
-        IsFlag::Pinned => is_pinned_tab(tab),
-        IsFlag::Review => {
-            tab.get("category")
-                .and_then(Value::as_str)
-                .unwrap_or(REVIEW_CATEGORY)
-                == REVIEW_CATEGORY
-        }
-        IsFlag::Dupe => tab
-            .get("url")
-            .and_then(Value::as_str)
-            .and_then(|u| dupes.get(u))
-            .is_some_and(|&count| count > 1),
-        IsFlag::Stale => tab
-            .get("tags")
-            .and_then(Value::as_array)
-            .is_some_and(|arr| {
-                arr.iter()
-                    .filter_map(Value::as_str)
-                    .any(|t| t.eq_ignore_ascii_case("stale"))
-            }),
-        IsFlag::Note => tab
-            .get("notesMarkdown")
-            .and_then(Value::as_str)
-            .is_some_and(|s| !s.trim().is_empty()),
+        IsFlag::Pinned => page.is_pinned(),
+        IsFlag::Review => page.category == REVIEW_CATEGORY,
+        IsFlag::Dupe => dupes.get(page.url()).is_some_and(|&count| count > 1),
+        IsFlag::Stale => page.tags.iter().any(|t| t.eq_ignore_ascii_case("stale")),
+        IsFlag::Note => page.has_notes(),
     }
 }
-
 fn matches_group_clauses<T, F>(pos: &[Vec<T>], neg: &[Vec<T>], pred: F) -> bool
 where
     F: Fn(&T) -> bool,
@@ -401,34 +380,18 @@ where
 }
 
 pub fn matches_filters_with_workspaces(
-    tab: &Value,
+    page: &Page,
     parsed: &ParsedQuery,
     dupes: &HashMap<String, usize>,
     workspace_names: Option<&HashMap<String, String>>,
 ) -> bool {
-    let tab_tags_lower: Vec<String> = tab
-        .get("tags")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_lowercase)
-                .collect()
-        })
-        .unwrap_or_default();
-    let tab_host = host_name_of(tab.get("url").and_then(Value::as_str).unwrap_or(""));
-    let tab_cat_lower = tab
-        .get("category")
-        .and_then(Value::as_str)
-        .map(str::trim)
+    let tab_tags_lower: Vec<String> = page.tags.iter().map(|t| t.to_lowercase()).collect();
+    let tab_host = host_name_of(page.url());
+    let tab_cat_lower = Some(page.category.trim())
         .filter(|s| !s.is_empty())
         .unwrap_or(REVIEW_CATEGORY)
         .to_lowercase();
-    let tab_ws_id = tab
-        .get("workspaceId")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim();
+    let tab_ws_id = page.workspace_id.trim();
     let tab_ws_id_lower = tab_ws_id.to_lowercase();
     let tab_ws_name_lower = workspace_names
         .and_then(|map| map.get(tab_ws_id))
@@ -440,12 +403,7 @@ pub fn matches_filters_with_workspaces(
             || (!tab_ws_name_lower.is_empty() && category_matches(&tab_ws_name_lower, needle))
     };
 
-    let tab_note_lower = tab
-        .get("notesMarkdown")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_lowercase();
-
+    let tab_note_lower = page.notes_markdown.as_deref().unwrap_or("").to_lowercase();
     if !matches_group_clauses(&parsed.libraries, &parsed.neg_libraries, ws_match)
         || !matches_group_clauses(&parsed.tags, &parsed.neg_tags, |needle| {
             tab_tags_lower.iter().any(|t| t == needle)
@@ -457,7 +415,7 @@ pub fn matches_filters_with_workspaces(
             category_matches(&tab_cat_lower, needle)
         })
         || !matches_group_clauses(&parsed.states, &parsed.neg_states, |&flag| {
-            state_matches(tab, flag, dupes)
+            state_matches(page, flag, dupes)
         })
         || !matches_group_clauses(&parsed.notes, &parsed.neg_notes, |needle| {
             !needle.is_empty() && tab_note_lower.contains(needle.as_str())
@@ -469,9 +427,9 @@ pub fn matches_filters_with_workspaces(
     if !parsed.neg_words.is_empty() {
         let hay = format!(
             "{} {} {} {}",
-            tab.get("title").and_then(Value::as_str).unwrap_or(""),
-            tab.get("url").and_then(Value::as_str).unwrap_or(""),
-            tab.get("category").and_then(Value::as_str).unwrap_or(""),
+            page.title(),
+            page.url(),
+            page.category,
             tab_tags_lower.join(" ")
         )
         .to_lowercase();
@@ -482,8 +440,8 @@ pub fn matches_filters_with_workspaces(
     true
 }
 
-pub fn matches_filters(tab: &Value, parsed: &ParsedQuery, dupes: &HashMap<String, usize>) -> bool {
-    matches_filters_with_workspaces(tab, parsed, dupes, None)
+pub fn matches_filters(page: &Page, parsed: &ParsedQuery, dupes: &HashMap<String, usize>) -> bool {
+    matches_filters_with_workspaces(page, parsed, dupes, None)
 }
 
 fn contains_word_boundary(haystack: &str, needle: &str) -> bool {
@@ -511,42 +469,22 @@ fn contains_word_boundary(haystack: &str, needle: &str) -> bool {
 
 /// Evaluates structured filters and word ranking for a tab. Returns `0` when filtered out or unmatched.
 pub fn score_tab_with_workspaces(
-    tab: &Value,
+    page: &Page,
     parsed: &ParsedQuery,
     dupes: &HashMap<String, usize>,
     workspace_names: Option<&HashMap<String, String>>,
 ) -> i64 {
-    if !matches_filters_with_workspaces(tab, parsed, dupes, workspace_names) {
+    if !matches_filters_with_workspaces(page, parsed, dupes, workspace_names) {
         return 0;
     }
     if parsed.words.is_empty() {
         return 1;
     }
-    let title = tab
-        .get("title")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_lowercase();
-    let url = tab.get("url").and_then(Value::as_str).unwrap_or("");
-    let url_lower = url.to_lowercase();
-    let host = host_name_of(url);
-    let category = tab
-        .get("category")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_lowercase();
-    let tags = tab
-        .get("tags")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .collect::<Vec<_>>()
-                .join(" ")
-                .to_lowercase()
-        })
-        .unwrap_or_default();
-
+    let title = page.title().to_lowercase();
+    let url_lower = page.url().to_lowercase();
+    let host = host_name_of(page.url());
+    let category = page.category.to_lowercase();
+    let tags = page.tags.join(" ").to_lowercase();
     let mut total = 0i64;
     for word in &parsed.words {
         let mut best = 0i64;
@@ -576,26 +514,28 @@ pub fn score_tab_with_workspaces(
     total
 }
 
-pub fn score_tab(tab: &Value, parsed: &ParsedQuery, dupes: &HashMap<String, usize>) -> i64 {
-    score_tab_with_workspaces(tab, parsed, dupes, None)
+pub fn score_tab(page: &Page, parsed: &ParsedQuery, dupes: &HashMap<String, usize>) -> i64 {
+    score_tab_with_workspaces(page, parsed, dupes, None)
 }
 
-pub fn filter_and_rank_tabs(
-    tabs: &[Value],
+/// Pages matching `parsed`, best match first when it has words and in
+/// library order otherwise.
+pub fn filter_and_rank_tabs<'a>(
+    pages: &'a [Page],
     parsed: &ParsedQuery,
     workspace_names: Option<&HashMap<String, String>>,
-) -> Vec<Value> {
-    let dupes = build_url_counts(tabs);
-    let mut hits: Vec<(i64, usize, Value)> = tabs
+) -> Vec<&'a Page> {
+    let dupes = build_url_counts(pages);
+    let mut hits: Vec<(i64, usize, &Page)> = pages
         .iter()
         .enumerate()
-        .filter_map(|(idx, tab)| {
-            let score = score_tab_with_workspaces(tab, parsed, &dupes, workspace_names);
-            (score > 0).then(|| (score, idx, tab.clone()))
+        .filter_map(|(idx, page)| {
+            let score = score_tab_with_workspaces(page, parsed, &dupes, workspace_names);
+            (score > 0).then_some((score, idx, page))
         })
         .collect();
     if !parsed.words.is_empty() {
         hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
     }
-    hits.into_iter().map(|(_, _, tab)| tab).collect()
+    hits.into_iter().map(|(_, _, page)| page).collect()
 }

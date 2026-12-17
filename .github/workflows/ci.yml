@@ -28,6 +28,7 @@ jobs:
     # Formatting, lint, and the staged-extension E2E run here; Windows runs
     # its own platform-specific build and tests below.
     runs-on: macos-15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
@@ -38,7 +39,7 @@ jobs:
         with:
           workspaces: apps/tablibrary
       - run: rustup toolchain install 1.89.0 --profile minimal
-      - run: cargo +1.89.0 build --locked --release --manifest-path "$MANIFEST"
+      - run: cargo +1.89.0 check --locked --all-targets --manifest-path "$MANIFEST"
       - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           deno-version: v2.x
@@ -71,6 +72,7 @@ jobs:
     # Builds, lints, and tests the cfg(windows) code paths. Formatting and
     # lint stay in Test: Windows checkouts use CRLF line endings.
     runs-on: windows-2025
+    timeout-minutes: 20
     defaults:
       run:
         shell: bash
@@ -84,7 +86,7 @@ jobs:
         with:
           workspaces: apps/tablibrary
       - run: rustup toolchain install 1.89.0 --profile minimal
-      - run: cargo +1.89.0 build --locked --release --manifest-path "$MANIFEST"
+      - run: cargo +1.89.0 check --locked --all-targets --manifest-path "$MANIFEST"
       - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           deno-version: v2.x
@@ -116,6 +118,7 @@ jobs:
   repository:
     name: Repository checks
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0

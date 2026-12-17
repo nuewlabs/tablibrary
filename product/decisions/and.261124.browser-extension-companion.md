@@ -65,17 +65,22 @@ apps/browser-extension/
 ├── extension/              # Chromium MV3 bundle (Chrome, Edge, Brave, Arc, Vivaldi)
 │   ├── manifest.json       # MV3 manifest + deterministic public "key"
 │   ├── config.js           # Default port (stamped by `tab-library extension`)
-│   ├── background.js       # Service worker: snapshot, open-set, JSON export
+│   ├── background.js       # Service worker entry: starts the background service
+│   ├── background-service.js # Snapshot, open-set, JSON export, commands
+│   ├── vault-bridge.js     # Native vault host bridge and login capture
+│   ├── autofill.js         # Origin policy and page-injected fill/detect
 │   ├── popup.html / .css / .js
 │   └── icons/              # 16, 32, 48, 128 PNG icons matching Tab Library
 ├── tests/                  # Deno unit tests for background & protocol
 └── README.md
 ```
 
-Keeping pure protocol helpers and popup/background logic modular leaves a clean
-path for future `firefox/` (Gecko MV3 `manifest.json`) and `safari/` (macOS
-Safari Web Extension wrapper) targets sharing the same Schema v1 JSON and
-message contract.
+`startBackground({ chrome, fetch })` and `createVaultBridge({ chrome })` take
+the browser APIs as arguments, so tests run each against its own in-memory
+fake. Keeping pure protocol helpers and popup/background logic modular leaves
+a clean path for future `firefox/` (Gecko MV3 `manifest.json`) and `safari/`
+(macOS Safari Web Extension wrapper) targets sharing the same Schema v1 JSON
+and message contract.
 
 ### 3.2 Custom Port Support
 - `manifest.json` keeps `"externally_connectable": { "matches": ["http://localhost/*", "http://127.0.0.1/*"] }`.
@@ -83,7 +88,7 @@ message contract.
   extension install|update` stamps automatically from `--port` or `config.json`.
 - A lightweight **Port** disclosure inside the popup footer lets users override
   the port in `chrome.storage.local` (requires `"storage"` permission).
-- `background.js` validates `onMessageExternal` senders strictly against
+- `background-service.js` validates `onMessageExternal` senders strictly against
   `http://localhost:<port>` and `http://127.0.0.1:<port>` (`/` or `/index.html`)
   using the effective configured port.
 
@@ -119,7 +124,7 @@ Clicking the toolbar icon opens a compact light/dark-adaptive popup:
 6. **Keyboard shortcuts (`manifest.json` `"commands"`):**
    - `_execute_action` (suggested `Alt+Shift+L`): opens the companion popup.
    - `open-library` and `save-current-tab` (unbound by default, customizable at
-     `chrome://extensions/shortcuts`): handled in `background.js` via
+     `chrome://extensions/shortcuts`): handled in `background-service.js` via
      `chrome.commands.onCommand` to jump directly to Tab Library or pre-fill
      the Add Page dialog for the active tab.
 
@@ -128,7 +133,7 @@ Clicking the toolbar icon opens a compact light/dark-adaptive popup:
   views, and workspace actions (for HTTP(S) pages).
 - Sends `{ type: "TAB_LIBRARY_OPEN_SET", title, urls, newWindow, group }` via
   `chrome.runtime.sendMessage(extId, ...)`.
-- `background.js` opens the validated `http:`/`https:` URLs cleanly via
+- `background-service.js` opens the validated `http:`/`https:` URLs cleanly via
   `chrome.tabs.create` / `chrome.windows.create` and—when `group: true` and
   `chrome.tabs.group` is supported—groups them into a named tab group without
   browser popup-blocker interference.
@@ -137,7 +142,7 @@ Clicking the toolbar icon opens a compact light/dark-adaptive popup:
 - Generate and embed an RSA-2048 SPKI public `"key"` in `manifest.json` so
   unpacked installations produce the **exact same 32-character extension ID**
   across every browser profile and machine.
-- `app.js` uses this deterministic ID as its default fallback when `localStorage`
+- The dashboard (`ui/opening.js`) uses this deterministic ID as its default fallback when `localStorage`
   has no saved extension ID yet, while still honoring `?ext=` and manual edits.
 - *(Note: `"key"` must be omitted if ever publishing to the Chrome Web Store,
   which assigns its own key upon upload.)*

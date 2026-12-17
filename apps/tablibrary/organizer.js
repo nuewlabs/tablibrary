@@ -1,6 +1,10 @@
 // SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
+// URL canonicalization, duplicate detection, and organizer plans, mirrored by
+// `src/organizer.rs` for MCP and the broker. Both must pass
+// `tests/fixtures/parity.json`.
+
 import { isPinnedTab, PINNED_CATEGORY } from "./query.js";
 
 export const BATCH_THRESHOLD = 180;
@@ -129,6 +133,20 @@ export function presetById(id) {
 }
 
 /**
+ * Locale-independent order matching Rust's `str` ordering, so canonical keys
+ * are identical on every machine and in `src/organizer.rs`.
+ */
+function compareCodePoints(a, b) {
+  const left = Array.from(a, (ch) => ch.codePointAt(0));
+  const right = Array.from(b, (ch) => ch.codePointAt(0));
+  const shared = Math.min(left.length, right.length);
+  for (let i = 0; i < shared; i++) {
+    if (left[i] !== right[i]) return left[i] - right[i];
+  }
+  return left.length - right.length;
+}
+
+/**
  * Produces a canonical comparison key for exact/tracking-variant URL matching
  * without altering the stored raw URL.
  */
@@ -158,7 +176,7 @@ export function canonicalUrlKey(rawUrl) {
     keptParams.push([key, value]);
   }
   keptParams.sort((a, b) =>
-    a[0].localeCompare(b[0]) || a[1].localeCompare(b[1])
+    compareCodePoints(a[0], b[0]) || compareCodePoints(a[1], b[1])
   );
   const search = keptParams.length
     ? `?${new URLSearchParams(keptParams).toString()}`

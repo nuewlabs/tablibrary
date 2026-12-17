@@ -1,16 +1,14 @@
 // SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use crate::model::{
-    LibraryError, PINNED_CATEGORY, find_workspace, is_pinned_tab, new_page_record,
-    normalize_tags_array, workspace_tabs,
-};
+use crate::document::{LibraryDocument, Page};
+use crate::model::{LibraryError, is_triage_category};
 use crate::organizer::{
     CATEGORIZATION_GUIDELINES, apply_validated_plan, detect_domain_clusters,
     detect_exact_duplicates, sanitize_page_for_mcp, validate_mcp_plan,
 };
-use crate::query::{IsFlag, build_url_counts, parse_query, score_tab_with_workspaces};
-use crate::storage::{Library, now_iso_utc};
+use crate::pages::{NewPage, PageSearch, add_page, search_pages, workspace_names};
+use crate::storage::Library;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
@@ -245,13 +243,13 @@ impl McpServer {
                     "type": "object",
                     "properties": {
                         "workspaceId": { "type": "string" },
-                        "title": { "type": "string" },
+                        "title": { "type": "string", "description": "Default: the URL." },
                         "url": { "type": "string" },
                         "category": { "type": "string", "description": "Default: Inbox. Use \"Pinned\" to pin the page." },
                         "tags": { "type": "array", "items": { "type": "string" } },
                         "pinned": { "type": "boolean", "description": "Legacy alias: when true and no category is given, the page is placed in the \"Pinned\" category." }
                     },
-                    "required": ["workspaceId", "title", "url"],
+                    "required": ["workspaceId", "url"],
                     "additionalProperties": false
                 }
             }));
@@ -316,84 +314,60 @@ impl McpServer {
 
     fn tool_list_workspaces(&mut self) -> Result<Value, LibraryError> {
         let state = self.library.read()?;
-        let workspaces = state.data["workspaces"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-        let tabs = state.data["tabs"].as_array().cloned().unwrap_or_default();
-
-        let mut list = Vec::with_capacity(workspaces.len());
-        for ws in workspaces {
-            let ws_id = ws.get("id").and_then(Value::as_str).unwrap_or("");
-            let ws_tabs: Vec<&Value> = tabs
-                .iter()
-                .filter(|t| t.get("workspaceId").and_then(Value::as_str) == Some(ws_id))
-                .collect();
-            let review_count = ws_tabs
-                .iter()
-                .filter(|t| {
-                    matches!(
-                        t.get("category").and_then(Value::as_str),
-                        Some("Needs Review" | "Inbox")
-                    )
+        let doc = &state.data;
+        let list: Vec<Value> = doc
+            .workspaces
+            .iter()
+            .map(|ws| {
+                let pages: Vec<&Page> = doc.workspace_pages(&ws.id).collect();
+                json!({
+                    "id": ws.id,
+                    "name": ws.name,
+                    "archived": ws.archived,
+                    "pageCount": pages.len(),
+                    "triageCount": pages.iter().filter(|p| is_triage_category(&p.category)).count(),
+                    "pinnedCount": pages.iter().filter(|p| p.is_pinned()).count()
                 })
-                .count();
-            let pinned_count = ws_tabs.iter().filter(|t| is_pinned_tab(t)).count();
-            list.push(json!({
-                "id": ws_id,
-                "name": ws.get("name").cloned().unwrap_or(Value::Null),
-                "archived": ws.get("archived").and_then(Value::as_bool).unwrap_or(false),
-                "pageCount": ws_tabs.len(),
-                "triageCount": review_count,
-                "pinnedCount": pinned_count
-            }));
-        }
+            })
+            .collect();
         Ok(json!({ "workspaces": list }))
     }
 
     fn tool_get_workspace_summary(&mut self, args: &Value) -> Result<Value, LibraryError> {
-        let ws_id = args
+        let handle = args
             .get("workspaceId")
             .and_then(Value::as_str)
             .ok_or_else(|| LibraryError::Validation("workspaceId is required.".into()))?;
         let state = self.library.read()?;
-        let ws = find_workspace(&state.data, ws_id)?;
-        let ws_name = ws.get("name").and_then(Value::as_str).unwrap_or(ws_id);
-        let ws_tabs = workspace_tabs(&state.data, ws_id);
+        let ws = state.data.workspace(handle)?;
+        let ws_tabs: Vec<&Page> = state.data.workspace_pages(&ws.id).collect();
 
         let (exact_dups, unique_tabs) = detect_exact_duplicates(&ws_tabs);
-        let mut cat_counts: HashMap<String, usize> = HashMap::new();
-        let mut tag_counts: HashMap<String, usize> = HashMap::new();
-        let mut triage_count = 0usize;
-
-        for tab in &ws_tabs {
-            let cat = tab
-                .get("category")
-                .and_then(Value::as_str)
-                .unwrap_or("Needs Review");
-            if cat == "Needs Review" || cat == "Inbox" {
-                triage_count += 1;
-            }
-            *cat_counts.entry(cat.to_string()).or_default() += 1;
-            if let Some(tags) = tab.get("tags").and_then(Value::as_array) {
-                for tag in tags.iter().filter_map(Value::as_str) {
-                    *tag_counts.entry(tag.to_string()).or_default() += 1;
-                }
+        let mut cat_counts: HashMap<&str, usize> = HashMap::new();
+        let mut tag_counts: HashMap<&str, usize> = HashMap::new();
+        for page in &ws_tabs {
+            *cat_counts.entry(page.category.as_str()).or_default() += 1;
+            for tag in &page.tags {
+                *tag_counts.entry(tag.as_str()).or_default() += 1;
             }
         }
+        let triage_count = ws_tabs
+            .iter()
+            .filter(|page| is_triage_category(&page.category))
+            .count();
 
-        let mut categories: Vec<(String, usize)> = cat_counts.into_iter().collect();
-        categories.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let mut categories: Vec<(&str, usize)> = cat_counts.into_iter().collect();
+        categories.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
 
-        let mut top_tags: Vec<(String, usize)> = tag_counts.into_iter().collect();
-        top_tags.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let mut top_tags: Vec<(&str, usize)> = tag_counts.into_iter().collect();
+        top_tags.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
         top_tags.truncate(40);
 
         let domain_clusters = detect_domain_clusters(&unique_tabs, 3);
 
         Ok(json!({
-            "workspaceId": ws_id,
-            "workspaceName": ws_name,
+            "workspaceId": ws.id,
+            "workspaceName": ws.name,
             "pageCount": ws_tabs.len(),
             "exactDuplicateCount": exact_dups.len(),
             "uniquePageCount": unique_tabs.len(),
@@ -404,9 +378,8 @@ impl McpServer {
             "guidelines": CATEGORIZATION_GUIDELINES
         }))
     }
-
     fn tool_get_workspace_pages(&mut self, args: &Value) -> Result<Value, LibraryError> {
-        let ws_id = args
+        let handle = args
             .get("workspaceId")
             .and_then(Value::as_str)
             .ok_or_else(|| LibraryError::Validation("workspaceId is required.".into()))?;
@@ -431,9 +404,8 @@ impl McpServer {
             .clamp(1, 250) as usize;
 
         let state = self.library.read()?;
-        let ws = find_workspace(&state.data, ws_id)?;
-        let ws_name = ws.get("name").and_then(Value::as_str).unwrap_or(ws_id);
-        let ws_tabs = workspace_tabs(&state.data, ws_id);
+        let ws = state.data.workspace(handle)?;
+        let ws_tabs: Vec<&Page> = state.data.workspace_pages(&ws.id).collect();
 
         let (exact_dups, scoped_pool) = if exclude_exact {
             detect_exact_duplicates(&ws_tabs)
@@ -441,19 +413,11 @@ impl McpServer {
             (Vec::new(), ws_tabs)
         };
 
-        let filtered: Vec<Value> = scoped_pool
+        let filtered: Vec<&Page> = scoped_pool
             .into_iter()
-            .filter(|tab| {
-                let cat = tab
-                    .get("category")
-                    .and_then(Value::as_str)
-                    .unwrap_or("Needs Review");
-                if let Some(target_cat) = category_filter
-                    && cat != target_cat
-                {
-                    return false;
-                }
-                !(only_triage && cat != "Needs Review" && cat != "Inbox")
+            .filter(|page| {
+                category_filter.is_none_or(|target| page.category == target)
+                    && (!only_triage || is_triage_category(&page.category))
             })
             .collect();
 
@@ -463,7 +427,7 @@ impl McpServer {
             .into_iter()
             .skip(offset)
             .take(limit)
-            .map(|tab| sanitize_page_for_mcp(&tab, strip_query, Some(&group_names)))
+            .map(|page| sanitize_page_for_mcp(page, strip_query, Some(&group_names)))
             .collect();
         let next_offset = if offset + slice.len() < total {
             Some(offset + slice.len())
@@ -472,8 +436,8 @@ impl McpServer {
         };
 
         Ok(json!({
-            "workspaceId": ws_id,
-            "workspaceName": ws_name,
+            "workspaceId": ws.id,
+            "workspaceName": ws.name,
             "totalMatching": total,
             "offset": offset,
             "limit": limit,
@@ -485,17 +449,6 @@ impl McpServer {
     }
 
     fn tool_search_pages(&mut self, args: &Value) -> Result<Value, LibraryError> {
-        let query = args
-            .get("query")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim();
-        let workspace_filter = args.get("workspaceId").and_then(Value::as_str);
-        let tag_filter = args
-            .get("tag")
-            .and_then(Value::as_str)
-            .map(|s| s.trim().trim_start_matches('#').to_ascii_lowercase())
-            .filter(|s| !s.is_empty());
         let strip_query = args
             .get("stripQuery")
             .and_then(Value::as_bool)
@@ -505,79 +458,31 @@ impl McpServer {
             .and_then(Value::as_u64)
             .unwrap_or(30)
             .clamp(1, 100) as usize;
+        let search = PageSearch {
+            query: args.get("query").and_then(Value::as_str).unwrap_or(""),
+            workspace_id: args.get("workspaceId").and_then(Value::as_str),
+            tag: args.get("tag").and_then(Value::as_str),
+            // Notes stay private from agents: never searched or filterable.
+            include_notes: false,
+            ..PageSearch::default()
+        };
 
         let state = self.library.read()?;
-        let ws_names: HashMap<String, String> = state.data["workspaces"]
-            .as_array()
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|w| {
-                        Some((
-                            w.get("id")?.as_str()?.to_string(),
-                            w.get("name")?.as_str()?.to_string(),
-                        ))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-
-        let mut parsed = parse_query(query);
-        // Notes are excluded from MCP by default; prevent agent queries from probing note contents.
-        parsed.notes.clear();
-        parsed.neg_notes.clear();
-        for group in &mut parsed.states {
-            group.retain(|&flag| flag != IsFlag::Note);
-        }
-        parsed.states.retain(|g| !g.is_empty());
-        for group in &mut parsed.neg_states {
-            group.retain(|&flag| flag != IsFlag::Note);
-        }
-        parsed.neg_states.retain(|g| !g.is_empty());
-        if let Some(target_tag) = tag_filter {
-            parsed.tags.push(vec![target_tag]);
-            parsed.has_structured = true;
-        }
+        let ws_names = workspace_names(&state.data);
         let group_names = group_names_map(&state.data);
-        let scoped_tabs: Vec<Value> = state.data["tabs"]
-            .as_array()
-            .map(|arr| {
-                arr.iter()
-                    .filter(|tab| {
-                        let ws_id = tab.get("workspaceId").and_then(Value::as_str).unwrap_or("");
-                        workspace_filter.is_none_or(|target_ws| ws_id == target_ws)
-                    })
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default();
-        let dupes = build_url_counts(&scoped_tabs);
-        let mut hits: Vec<(i64, usize, Value)> = Vec::new();
-
-        for (idx, tab) in scoped_tabs.iter().enumerate() {
-            let ws_id = tab.get("workspaceId").and_then(Value::as_str).unwrap_or("");
-            let score = score_tab_with_workspaces(tab, &parsed, &dupes, Some(&ws_names));
-            if score <= 0 {
-                continue;
-            }
-            let mut item = sanitize_page_for_mcp(tab, strip_query, Some(&group_names));
-            if let Some(obj) = item.as_object_mut() {
-                obj.insert("workspaceId".into(), json!(ws_id));
-                obj.insert(
-                    "workspaceName".into(),
-                    json!(ws_names.get(ws_id).map(String::as_str).unwrap_or(ws_id)),
-                );
-            }
-            hits.push((score, idx, item));
-        }
-
-        if !parsed.words.is_empty() {
-            hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-        }
+        let hits = search_pages(&state.data, &search);
         let total = hits.len();
         let matches: Vec<Value> = hits
             .into_iter()
             .take(limit)
-            .map(|(_, _, item)| item)
+            .map(|page| {
+                let ws_id = page.workspace_id.as_str();
+                let mut item = sanitize_page_for_mcp(page, strip_query, Some(&group_names));
+                item["workspaceId"] = json!(ws_id);
+                item["workspaceName"] =
+                    json!(ws_names.get(ws_id).map(String::as_str).unwrap_or(ws_id));
+                item
+            })
             .collect();
         Ok(json!({
             "totalMatches": total,
@@ -587,7 +492,7 @@ impl McpServer {
     }
 
     fn tool_stage_organization_plan(&mut self, args: &Value) -> Result<Value, LibraryError> {
-        let ws_id = args
+        let handle = args
             .get("workspaceId")
             .and_then(Value::as_str)
             .ok_or_else(|| LibraryError::Validation("workspaceId is required.".into()))?;
@@ -597,9 +502,9 @@ impl McpServer {
             .unwrap_or(true);
 
         let state = self.library.read()?;
-        let ws = find_workspace(&state.data, ws_id)?;
-        let ws_name = ws.get("name").and_then(Value::as_str).unwrap_or(ws_id);
-        let ws_tabs = workspace_tabs(&state.data, ws_id);
+        let ws = state.data.workspace(handle)?;
+        let (ws_id, ws_name) = (ws.id.as_str(), ws.name.as_str());
+        let ws_tabs: Vec<&Page> = state.data.workspace_pages(ws_id).collect();
 
         let validated = validate_mcp_plan(&ws_tabs, args, include_exact)?;
         let summary = validated
@@ -641,7 +546,7 @@ impl McpServer {
     }
 
     fn tool_apply_organization_plan(&mut self, args: &Value) -> Result<Value, LibraryError> {
-        let ws_id = args
+        let handle = args
             .get("workspaceId")
             .and_then(Value::as_str)
             .ok_or_else(|| LibraryError::Validation("workspaceId is required.".into()))?;
@@ -651,13 +556,9 @@ impl McpServer {
             .unwrap_or(true);
 
         let state = self.library.read()?;
-        let ws = find_workspace(&state.data, ws_id)?;
-        let ws_name = ws
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or(ws_id)
-            .to_string();
-        let ws_tabs = workspace_tabs(&state.data, ws_id);
+        let ws = state.data.workspace(handle)?;
+        let (ws_id, ws_name) = (ws.id.as_str(), ws.name.as_str());
+        let ws_tabs: Vec<&Page> = state.data.workspace_pages(ws_id).collect();
 
         let validated = validate_mcp_plan(&ws_tabs, args, include_exact)?;
         let (next_doc, updated_count, removed_count) =
@@ -692,78 +593,28 @@ impl McpServer {
             .get("workspaceId")
             .and_then(Value::as_str)
             .ok_or_else(|| LibraryError::Validation("workspaceId is required.".into()))?;
-        let title = args
-            .get("title")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| LibraryError::Validation("title is required.".into()))?;
-        let raw_url = args
-            .get("url")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .ok_or_else(|| LibraryError::Validation("url is required.".into()))?;
-        let parsed = Url::parse(raw_url)
-            .map_err(|_| LibraryError::Validation("url must be a valid URL.".into()))?;
-        if parsed.scheme() != "http" && parsed.scheme() != "https" {
+        let obj = args.as_object().ok_or_else(|| {
+            LibraryError::Validation("add_page arguments must be an object.".into())
+        })?;
+        if obj.contains_key("notesMarkdown") {
             return Err(LibraryError::Validation(
-                "url must start with http:// or https://.".into(),
+                "Notes cannot be written through MCP.".into(),
             ));
         }
-        let category = args
-            .get("category")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or("Inbox");
-        let tags: Vec<String> = match args.get("tags") {
-            None | Some(Value::Null) => Vec::new(),
-            Some(Value::Array(arr)) => normalize_tags_array(arr)?,
-            Some(_) => {
-                return Err(LibraryError::Validation(
-                    "tags must be an array of strings.".into(),
-                ));
-            }
-        };
-        let pinned = args.get("pinned").and_then(Value::as_bool).unwrap_or(false);
-        let explicit_category = args
-            .get("category")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        let category = match explicit_category {
-            Some(c) if c.eq_ignore_ascii_case(PINNED_CATEGORY) => PINNED_CATEGORY,
-            Some(c) => c,
-            None if pinned => PINNED_CATEGORY,
-            None => category,
-        };
-
-        let state = self.library.read()?;
-        let _ = find_workspace(&state.data, ws_id)?;
-        let mut next_doc = state.data.clone();
-        let tabs = next_doc
-            .get_mut("tabs")
-            .and_then(Value::as_array_mut)
-            .ok_or_else(|| LibraryError::Validation("Library is missing tabs array.".into()))?;
-        let (library_id, new_page) = new_page_record(
+        let request = NewPage::from_json(obj)?;
+        ensure_web_url(&request.url)?;
+        let added = add_page(
+            &mut self.library,
             ws_id,
-            tabs.len(),
-            raw_url,
-            title,
-            category,
-            tags,
-            &now_iso_utc(),
-        );
-        tabs.push(new_page);
-
-        let saved =
-            self.library
-                .save_with_label(&next_doc, &state.version, Some("Before MCP add page"))?;
+            &request,
+            &[],
+            "Before MCP add page",
+        )?;
         Ok(json!({
             "added": true,
-            "libraryId": library_id,
+            "libraryId": added.library_id,
             "workspaceId": ws_id,
-            "snapshotId": saved.snapshot_id
+            "snapshotId": added.snapshot_id
         }))
     }
 
@@ -860,23 +711,30 @@ impl McpServer {
     }
 }
 
-fn group_names_map(doc: &Value) -> HashMap<i64, String> {
-    doc.get("groups")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|g| {
-                    let id = g.get("id")?.as_i64()?;
-                    let title = g.get("title")?.as_str()?.trim();
-                    if title.is_empty() {
-                        None
-                    } else {
-                        Some((id, title.to_string()))
-                    }
-                })
-                .collect()
+fn group_names_map(doc: &LibraryDocument) -> HashMap<i64, String> {
+    doc.groups
+        .iter()
+        .filter_map(|group| {
+            let title = group.title()?.trim();
+            (!title.is_empty()).then(|| (group.id, title.to_string()))
         })
-        .unwrap_or_default()
+        .collect()
+}
+
+/// Agents may only add web pages, not browser, extension, or file pages.
+fn ensure_web_url(raw_url: &str) -> Result<(), LibraryError> {
+    let raw_url = raw_url.trim();
+    if raw_url.is_empty() {
+        return Err(LibraryError::Validation("url is required.".into()));
+    }
+    let parsed = Url::parse(raw_url)
+        .map_err(|_| LibraryError::Validation("url must be a valid URL.".into()))?;
+    if parsed.scheme() != "http" && parsed.scheme() != "https" {
+        return Err(LibraryError::Validation(
+            "url must start with http:// or https://.".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn rpc_error(id: Value, code: i64, message: &str) -> String {

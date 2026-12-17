@@ -9,8 +9,7 @@ import {
   fillCredentialsInDocument,
 } from "../../browser-extension/extension/autofill.js";
 import {
-  disconnectVaultPort,
-  handleVaultMessage,
+  createVaultBridge,
 } from "../../browser-extension/extension/vault-bridge.js";
 import { startMockLoginServers } from "./mock_login_server.js";
 import {
@@ -161,7 +160,7 @@ Deno.test("E2E: real tablibrary vault-host binary + vault-bridge.js + exact HTTP
   let lastInjectedArgs = null;
   const spawnedPorts = [];
 
-  const prevChrome = globalThis.chrome;
+  let vault = null;
   try {
     // 1. Initialize encrypted tablibrary.vault via real release CLI binary.
     const initRes = await runTablibrary(["vault", "init"], {
@@ -172,7 +171,7 @@ Deno.test("E2E: real tablibrary vault-host binary + vault-bridge.js + exact HTTP
     assert.match(initRes.stdout, /tablibrary\.vault/);
 
     // 2. Wire vault-bridge.js to the REAL `tablibrary vault-host` stdio process.
-    globalThis.chrome = {
+    const chrome = {
       runtime: {
         id: "knamkfagnbeolkffeiphkomdbkncoebe",
         connectNative() {
@@ -217,34 +216,35 @@ Deno.test("E2E: real tablibrary vault-host binary + vault-bridge.js + exact HTTP
         },
       },
     };
+    vault = createVaultBridge({ chrome });
 
-    const st0 = await handleVaultMessage({ type: "VAULT_STATUS" });
+    const st0 = await vault.handleVaultMessage({ type: "VAULT_STATUS" });
     assert.equal(st0.hostConnected, true);
     assert.equal(st0.broker.initialized, true);
     assert.equal(st0.broker.locked, true);
 
-    const paired = await handleVaultMessage({
+    const paired = await vault.handleVaultMessage({
       type: "VAULT_PAIR",
       label: "E2E Profile",
       browserProfile: "Profile 1",
     });
     assert.equal(paired.ok, true);
 
-    const unlocked = await handleVaultMessage({
+    const unlocked = await vault.handleVaultMessage({
       type: "VAULT_UNLOCK",
       passphrase: "e2e-master-passphrase-2026",
     });
     assert.equal(unlocked.ok, true);
 
     // 3. Generate a 144-bit OS CSPRNG password from the real Rust broker.
-    const genRes = await handleVaultMessage({ type: "VAULT_GENERATE" });
+    const genRes = await vault.handleVaultMessage({ type: "VAULT_GENERATE" });
     assert.equal(genRes.ok, true);
     assert.equal(genRes.generated.value.length, 24);
     assert.equal(genRes.generated.entropyBits, 144);
     const generatedPassword = genRes.generated.value;
 
     // 4. Save an encrypted login for the mock HTTPS server's exact origin.
-    const saved = await handleVaultMessage({
+    const saved = await vault.handleVaultMessage({
       type: "VAULT_UPSERT_ENTRY",
       entry: {
         id: "",
@@ -268,7 +268,7 @@ Deno.test("E2E: real tablibrary vault-host binary + vault-bridge.js + exact HTTP
     assert.ok(!vaultDisk.includes("e2e-ops@acme.example"));
 
     // 5. Bind to a page, verify VAULT_LIST_ALL (passwordless) + VAULT_LIST_FOR_ORIGIN.
-    const bound = await handleVaultMessage({
+    const bound = await vault.handleVaultMessage({
       type: "VAULT_BIND_PAGE",
       pageId: "e2e-page-1",
       entryId: saved.entry.id,
@@ -276,12 +276,12 @@ Deno.test("E2E: real tablibrary vault-host binary + vault-bridge.js + exact HTTP
     });
     assert.equal(bound.ok, true);
 
-    const allRes = await handleVaultMessage({ type: "VAULT_LIST_ALL" });
+    const allRes = await vault.handleVaultMessage({ type: "VAULT_LIST_ALL" });
     assert.equal(allRes.entries.length, 1);
     assert.deepEqual(allRes.entries[0].linkedPageIds, ["e2e-page-1"]);
     assert.ok(!JSON.stringify(allRes).includes(generatedPassword));
 
-    const listed = await handleVaultMessage({
+    const listed = await vault.handleVaultMessage({
       type: "VAULT_LIST_FOR_ORIGIN",
       originUrl: `${mockServers.httpsOrigin}/login`,
     });
@@ -289,7 +289,7 @@ Deno.test("E2E: real tablibrary vault-host binary + vault-bridge.js + exact HTTP
     assert.ok(!JSON.stringify(listed).includes(generatedPassword));
 
     // 6. Active-tab fill succeeds on exact HTTPS origin and passes real secret.
-    const fillOk = await handleVaultMessage({
+    const fillOk = await vault.handleVaultMessage({
       type: "VAULT_FILL_ACTIVE_TAB",
       entryId: saved.entry.id,
       expectedOrigin: mockServers.httpsOrigin,
@@ -304,7 +304,7 @@ Deno.test("E2E: real tablibrary vault-host binary + vault-bridge.js + exact HTTP
     assert.equal(lastInjectedArgs.args[2], generatedPassword);
 
     // 6b. Real-broker password-change detection & in-place update without duplicating entry.
-    const sameCap = await handleVaultMessage(
+    const sameCap = await vault.handleVaultMessage(
       {
         type: "VAULT_CAPTURE_CANDIDATE",
         originUrl: mockServers.httpsOrigin,
@@ -317,7 +317,7 @@ Deno.test("E2E: real tablibrary vault-host binary + vault-bridge.js + exact HTTP
     assert.equal(sameCap.unchanged, true);
 
     const rotatedPassword = "Rotated-Real-Broker-Pass-2026!";
-    const changedCap = await handleVaultMessage(
+    const changedCap = await vault.handleVaultMessage(
       {
         type: "VAULT_CAPTURE_CANDIDATE",
         originUrl: mockServers.httpsOrigin,
@@ -330,7 +330,7 @@ Deno.test("E2E: real tablibrary vault-host binary + vault-bridge.js + exact HTTP
     assert.equal(changedCap.ok, true);
     assert.equal(changedCap.isUpdate, true);
 
-    const updated = await handleVaultMessage({
+    const updated = await vault.handleVaultMessage({
       type: "VAULT_UPSERT_ENTRY",
       entry: {
         id: saved.entry.id,
@@ -346,10 +346,12 @@ Deno.test("E2E: real tablibrary vault-host binary + vault-bridge.js + exact HTTP
     });
     assert.equal(updated.ok, true);
     assert.equal(updated.entry.id, saved.entry.id);
-    const afterUpdateAll = await handleVaultMessage({ type: "VAULT_LIST_ALL" });
+    const afterUpdateAll = await vault.handleVaultMessage({
+      type: "VAULT_LIST_ALL",
+    });
     assert.equal(afterUpdateAll.entries.length, 1);
     assert.deepEqual(afterUpdateAll.entries[0].linkedPageIds, ["e2e-page-1"]);
-    const afterUpdateSecret = await handleVaultMessage({
+    const afterUpdateSecret = await vault.handleVaultMessage({
       type: "VAULT_GET_ENTRY_SECRET",
       entryId: saved.entry.id,
     });
@@ -359,7 +361,7 @@ Deno.test("E2E: real tablibrary vault-host binary + vault-bridge.js + exact HTTP
     activeUrl = `${mockServers.httpOrigin}/login`;
     await assert.rejects(
       () =>
-        handleVaultMessage({
+        vault.handleVaultMessage({
           type: "VAULT_FILL_ACTIVE_TAB",
           entryId: saved.entry.id,
           expectedOrigin: mockServers.httpsOrigin,
@@ -369,11 +371,11 @@ Deno.test("E2E: real tablibrary vault-host binary + vault-bridge.js + exact HTTP
 
     // 8. Lock immediately revokes session in real Rust broker.
     activeUrl = `${mockServers.httpsOrigin}/login`;
-    const locked = await handleVaultMessage({ type: "VAULT_LOCK" });
+    const locked = await vault.handleVaultMessage({ type: "VAULT_LOCK" });
     assert.equal(locked.locked, true);
     await assert.rejects(
       () =>
-        handleVaultMessage({
+        vault.handleVaultMessage({
           type: "VAULT_FILL_ACTIVE_TAB",
           entryId: saved.entry.id,
           expectedOrigin: mockServers.httpsOrigin,
@@ -381,9 +383,8 @@ Deno.test("E2E: real tablibrary vault-host binary + vault-bridge.js + exact HTTP
       /locked/i,
     );
   } finally {
-    disconnectVaultPort();
+    vault?.disconnectVaultPort();
     for (const p of spawnedPorts) await p.waitExit();
-    globalThis.chrome = prevChrome;
     await mockServers.close();
     await Deno.remove(homeDir, { recursive: true }).catch(() => {});
   }

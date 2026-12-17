@@ -1,22 +1,23 @@
 // SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
 use tablibrary::broker::{
     install_native_host_manifest, is_any_native_host_installed, run_native_messaging_loop,
 };
+use tablibrary::browsers::open_dashboard;
 use tablibrary::extension::{BrowserTarget, extension_command};
 use tablibrary::mcp::{McpServer, render_mcp_config_snippet, run_stdio_loop};
 use tablibrary::model::{DEFAULT_CATEGORY, LibraryError, load_seed_library, read_json_library};
 use tablibrary::paths::{
-    AppPaths, DEFAULT_BACKUP_RETENTION, DEFAULT_DEV_PORT, DEFAULT_LIVE_PORT,
-    default_repo_db_candidate, find_repo_seed_candidates,
+    AppConfig, AppPaths, DEFAULT_BACKUP_RETENTION, DEFAULT_DEV_PORT, DEFAULT_LIVE_PORT,
+    default_repo_db_candidate, find_dev_assets_dir, find_repo_seed_candidates,
 };
 use tablibrary::server::{ServerConfig, probe_health, start_server, wait_for_shutdown_signal};
-use tablibrary::service::{migrate_db, open_browser, service_command};
+use tablibrary::service::service_command;
+use tablibrary::storage::migrate_db;
 use tablibrary::storage::{Library, VaultRestoreLibrary};
 use tablibrary::vault::{CredentialStore, KdfParams};
 use zeroize::Zeroizing;
@@ -32,6 +33,44 @@ struct Cli {
     command: Option<Commands>,
 }
 
+/// Where a command finds the library.
+#[derive(Args, Clone, Debug, Default)]
+struct LocationArgs {
+    /// Keep TabLibrary's data in this folder (default: TABLIBRARY_HOME, then
+    /// the OS data folder)
+    #[arg(long, alias = "home", value_name = "DIR")]
+    data_dir: Option<PathBuf>,
+    /// Development defaults: data in ./.dev, port 8766, and dashboard files
+    /// served from this checkout. Explicit options still win.
+    #[arg(long)]
+    dev: bool,
+}
+
+impl LocationArgs {
+    fn paths(&self, db: Option<PathBuf>) -> Result<AppPaths, LibraryError> {
+        let data_dir = match (&self.data_dir, self.dev) {
+            (Some(dir), _) => Some(dir.clone()),
+            (None, true) => Some(std::env::current_dir()?.join(".dev")),
+            (None, false) => None,
+        };
+        Ok(AppPaths::resolve(data_dir, db)?)
+    }
+
+    fn port(&self, explicit: Option<u16>, config: &AppConfig) -> u16 {
+        explicit
+            .or(self.dev.then_some(DEFAULT_DEV_PORT))
+            .or(config.port)
+            .unwrap_or(DEFAULT_LIVE_PORT)
+    }
+
+    fn assets_dir(&self, explicit: Option<PathBuf>) -> Result<Option<PathBuf>, LibraryError> {
+        if explicit.is_some() || !self.dev {
+            return Ok(explicit);
+        }
+        Ok(find_dev_assets_dir(&std::env::current_dir()?))
+    }
+}
+
 #[derive(Subcommand)]
 enum Commands {
     /// Run the local HTTP server (default if no subcommand is given)
@@ -44,15 +83,15 @@ enum Commands {
         seed: Option<PathBuf>,
         #[arg(long)]
         import: Option<PathBuf>,
-        #[arg(long)]
-        dev: bool,
+        #[command(flatten)]
+        location: LocationArgs,
         /// Rotate and append output to this file, detaching from the console
         /// on Windows (used by the background service)
         #[arg(long, hide = true)]
         background_log: Option<PathBuf>,
-        /// Data directory override, equivalent to TABLIBRARY_HOME
-        #[arg(long, hide = true)]
-        home: Option<PathBuf>,
+        /// Serve dashboard files from this folder instead of the built-in copy
+        #[arg(long, value_name = "DIR")]
+        assets_dir: Option<PathBuf>,
     },
     /// Manage the background service (macOS launchd or Windows Task Scheduler)
     Service {
@@ -76,8 +115,8 @@ enum Commands {
         db: Option<PathBuf>,
         #[arg(long)]
         retain: Option<usize>,
-        #[arg(long)]
-        dev: bool,
+        #[command(flatten)]
+        location: LocationArgs,
     },
     /// List saved library history entries
     History {
@@ -85,32 +124,32 @@ enum Commands {
         db: Option<PathBuf>,
         #[arg(long, default_value_t = 20)]
         limit: usize,
-        #[arg(long)]
-        dev: bool,
+        #[command(flatten)]
+        location: LocationArgs,
     },
     /// Restore a saved history entry by ID
     Restore {
         id: i64,
         #[arg(long)]
         db: Option<PathBuf>,
-        #[arg(long)]
-        dev: bool,
+        #[command(flatten)]
+        location: LocationArgs,
     },
     /// Seed a new database from a JSON export (no-op if already initialized)
     Seed {
         path: PathBuf,
         #[arg(long)]
         db: Option<PathBuf>,
-        #[arg(long)]
-        dev: bool,
+        #[command(flatten)]
+        location: LocationArgs,
     },
     /// Replace the library with a JSON export (previous contents kept in history)
     Import {
         path: PathBuf,
         #[arg(long)]
         db: Option<PathBuf>,
-        #[arg(long)]
-        dev: bool,
+        #[command(flatten)]
+        location: LocationArgs,
     },
     /// Stage, update, or open browser installation for the companion extension
     Extension {
@@ -136,8 +175,8 @@ enum Commands {
         db: Option<PathBuf>,
         #[arg(long)]
         port: Option<u16>,
-        #[arg(long)]
-        dev: bool,
+        #[command(flatten)]
+        location: LocationArgs,
         #[arg(long)]
         allow_writes: bool,
         #[arg(long)]
@@ -147,13 +186,13 @@ enum Commands {
     Vault {
         #[command(subcommand)]
         action: VaultAction,
-        #[arg(long)]
-        dev: bool,
+        #[command(flatten)]
+        location: LocationArgs,
     },
     /// Run the native messaging stdio broker for the browser extension (invoked by browser)
     VaultHost {
-        #[arg(long)]
-        dev: bool,
+        #[command(flatten)]
+        location: LocationArgs,
     },
 }
 
@@ -285,9 +324,9 @@ fn run() -> Result<(), LibraryError> {
         port: None,
         seed: None,
         import: None,
-        dev: false,
+        location: LocationArgs::default(),
         background_log: None,
-        home: None,
+        assets_dir: None,
     });
 
     match command {
@@ -296,26 +335,15 @@ fn run() -> Result<(), LibraryError> {
             port,
             seed,
             import,
-            dev,
+            location,
             background_log,
-            home,
+            assets_dir,
         } => {
-            if let Some(home) = home.filter(|h| !h.as_os_str().is_empty()) {
-                // SAFETY: no other threads exist yet.
-                unsafe { std::env::set_var(tablibrary::paths::HOME_ENV, home) };
-            }
             if let Some(log) = background_log {
                 tablibrary::logfile::start_background_log(&log)?;
             }
-            let paths = AppPaths::resolve(dev, db)?;
-            let config = paths.load_config();
-            let chosen_port = port.unwrap_or_else(|| {
-                if dev {
-                    DEFAULT_DEV_PORT
-                } else {
-                    config.port.unwrap_or(DEFAULT_LIVE_PORT)
-                }
-            });
+            let paths = location.paths(db)?;
+            let chosen_port = location.port(port, &paths.load_config());
             if chosen_port != 0 && probe_health(chosen_port).is_some() {
                 return Err(LibraryError::Other(format!(
                     "TabLibrary is already running on http://127.0.0.1:{chosen_port}."
@@ -324,19 +352,18 @@ fn run() -> Result<(), LibraryError> {
             let library = open_library(&paths, seed.as_ref(), import.as_ref())?;
             let db_display = library.path().display().to_string();
             let handle = start_server(
-                Arc::new(Mutex::new(library)),
+                library,
                 ServerConfig {
                     port: chosen_port,
-                    dev_assets_dir: paths.dev_assets_dir.clone(),
+                    assets_dir: location.assets_dir(assets_dir)?,
                     runtime_path: Some(paths.runtime_path.clone()),
                     config_path: Some(paths.config_path.clone()),
+                    ..ServerConfig::default()
                 },
             )?;
             let actual_port = handle.port();
-            println!(
-                "TabLibrary{}: http://localhost:{actual_port}",
-                if dev { " (dev)" } else { "" }
-            );
+            println!("TabLibrary: http://localhost:{actual_port}");
+            println!("Data: {}", paths.data_dir.display());
             println!("Database: {db_display}");
 
             wait_for_shutdown_signal();
@@ -345,7 +372,7 @@ fn run() -> Result<(), LibraryError> {
             Ok(())
         }
         Commands::Service { action, port } => {
-            let paths = AppPaths::resolve(false, None)?;
+            let paths = AppPaths::resolve(None, None)?;
             let config = paths.load_config();
             let chosen_port = port.unwrap_or(config.port.unwrap_or(DEFAULT_LIVE_PORT));
             service_command(action.as_str(), &paths, chosen_port)
@@ -355,13 +382,21 @@ fn run() -> Result<(), LibraryError> {
             query,
             port,
         } => {
-            let paths = AppPaths::resolve(false, None)?;
+            let paths = AppPaths::resolve(None, None)?;
             let config = paths.load_config();
             let chosen_port = port.unwrap_or(config.port.unwrap_or(DEFAULT_LIVE_PORT));
-            open_browser(chosen_port, workspace.as_deref(), query.as_deref())
+            Ok(open_dashboard(
+                chosen_port,
+                workspace.as_deref(),
+                query.as_deref(),
+            )?)
         }
-        Commands::Backup { db, retain, dev } => {
-            let paths = AppPaths::resolve(dev, db)?;
+        Commands::Backup {
+            db,
+            retain,
+            location,
+        } => {
+            let paths = location.paths(db)?;
             let config = paths.load_config();
             let retention =
                 retain.unwrap_or(config.backup_retention.unwrap_or(DEFAULT_BACKUP_RETENTION));
@@ -375,8 +410,12 @@ fn run() -> Result<(), LibraryError> {
             println!("Backup saved: {}", dest.display());
             Ok(())
         }
-        Commands::History { db, limit, dev } => {
-            let paths = AppPaths::resolve(dev, db)?;
+        Commands::History {
+            db,
+            limit,
+            location,
+        } => {
+            let paths = location.paths(db)?;
             let library = open_library(&paths, None, None)?;
             for entry in library.history(limit)? {
                 if let Some(ref label) = entry.label {
@@ -393,26 +432,21 @@ fn run() -> Result<(), LibraryError> {
             }
             Ok(())
         }
-        Commands::Restore { id, db, dev } => {
-            let paths = AppPaths::resolve(dev, db)?;
+        Commands::Restore { id, db, location } => {
+            let paths = location.paths(db)?;
             let mut library = open_library(&paths, None, None)?;
             let state = library.restore(id)?;
-            let count = state
-                .data
-                .get("tabs")
-                .and_then(|t| t.as_array())
-                .map(|a| a.len())
-                .unwrap_or(0);
+            let count = state.data.tabs.len();
             println!("Restored entry {id}: {count} pages.");
             Ok(())
         }
-        Commands::Seed { path, db, dev } => {
-            let paths = AppPaths::resolve(dev, db)?;
+        Commands::Seed { path, db, location } => {
+            let paths = location.paths(db)?;
             let _library = open_library(&paths, Some(&path), None)?;
             Ok(())
         }
-        Commands::Import { path, db, dev } => {
-            let paths = AppPaths::resolve(dev, db)?;
+        Commands::Import { path, db, location } => {
+            let paths = location.paths(db)?;
             let _library = open_library(&paths, None, Some(&path))?;
             Ok(())
         }
@@ -421,13 +455,13 @@ fn run() -> Result<(), LibraryError> {
             browser,
             port,
         } => {
-            let paths = AppPaths::resolve(false, None)?;
+            let paths = AppPaths::resolve(None, None)?;
             let config = paths.load_config();
             let chosen_port = port.unwrap_or(config.port.unwrap_or(DEFAULT_LIVE_PORT));
             extension_command(action.as_str(), &paths, browser.into(), chosen_port)
         }
         Commands::MigrateDb { from, to, force } => {
-            let paths = AppPaths::resolve(false, None)?;
+            let paths = AppPaths::resolve(None, None)?;
             let cwd = std::env::current_dir()?;
             let source = from
                 .or_else(|| default_repo_db_candidate(&cwd))
@@ -437,14 +471,16 @@ fn run() -> Result<(), LibraryError> {
                     )
                 })?;
             let target = to.unwrap_or(paths.db_path);
-            migrate_db(&source, &target, force)?;
+            if let Some(backup) = migrate_db(&source, &target, force)? {
+                println!("Backed up existing destination DB to {}", backup.display());
+            }
             println!("Migrated {} -> {}", source.display(), target.display());
             Ok(())
         }
         Commands::Mcp {
             db,
             port,
-            dev,
+            location,
             allow_writes,
             print_config,
         } => {
@@ -453,21 +489,14 @@ fn run() -> Result<(), LibraryError> {
                 println!("{}", render_mcp_config_snippet(&exe, allow_writes));
                 return Ok(());
             }
-            let paths = AppPaths::resolve(dev, db)?;
-            let config = paths.load_config();
-            let chosen_port = port.unwrap_or_else(|| {
-                if dev {
-                    DEFAULT_DEV_PORT
-                } else {
-                    config.port.unwrap_or(DEFAULT_LIVE_PORT)
-                }
-            });
+            let paths = location.paths(db)?;
+            let chosen_port = location.port(port, &paths.load_config());
             let library = open_library(&paths, None, None)?;
             let mut mcp = McpServer::new(library, chosen_port, allow_writes);
             run_stdio_loop(&mut mcp)
         }
-        Commands::Vault { action, dev } => {
-            let paths = AppPaths::resolve(dev, None)?;
+        Commands::Vault { action, location } => {
+            let paths = location.paths(None)?;
             let store = CredentialStore::new(&paths.data_dir);
             match action {
                 VaultAction::Status => {
@@ -555,8 +584,8 @@ fn run() -> Result<(), LibraryError> {
                 }
             }
         }
-        Commands::VaultHost { dev } => {
-            let paths = AppPaths::resolve(dev, None)?;
+        Commands::VaultHost { location } => {
+            let paths = location.paths(None)?;
             let store = CredentialStore::new(&paths.data_dir);
             run_native_messaging_loop(store)
         }
@@ -592,5 +621,56 @@ fn main() {
     if let Err(err) = run() {
         eprintln!("Cannot run TabLibrary: {err}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_port_prefers_explicit_then_dev_then_config() {
+        let config = AppConfig {
+            port: Some(9000),
+            ..AppConfig::default()
+        };
+        let dev = LocationArgs {
+            dev: true,
+            ..LocationArgs::default()
+        };
+        let live = LocationArgs::default();
+        assert_eq!(dev.port(Some(7000), &config), 7000);
+        assert_eq!(dev.port(None, &config), DEFAULT_DEV_PORT);
+        assert_eq!(live.port(None, &config), 9000);
+        assert_eq!(live.port(None, &AppConfig::default()), DEFAULT_LIVE_PORT);
+    }
+
+    #[test]
+    fn dev_keeps_data_in_a_local_folder_unless_one_is_given() {
+        let dev = LocationArgs {
+            dev: true,
+            ..LocationArgs::default()
+        };
+        assert!(dev.paths(None).unwrap().data_dir.ends_with(".dev"));
+        let explicit = LocationArgs {
+            dev: true,
+            data_dir: Some(PathBuf::from("elsewhere")),
+        };
+        assert!(
+            explicit
+                .paths(None)
+                .unwrap()
+                .data_dir
+                .ends_with("elsewhere")
+        );
+    }
+
+    #[test]
+    fn services_installed_with_the_old_home_flag_still_find_their_data() {
+        let cli = Cli::try_parse_from(["tablibrary", "serve", "--home", "service-data"]).unwrap();
+        let Some(Commands::Serve { location, .. }) = cli.command else {
+            panic!("expected serve");
+        };
+        assert_eq!(location.data_dir, Some(PathBuf::from("service-data")));
     }
 }

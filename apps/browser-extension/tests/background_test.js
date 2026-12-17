@@ -2,139 +2,146 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import assert from "node:assert/strict";
+import {
+  MAX_OPEN_TABS,
+  startBackground,
+} from "../extension/background-service.js";
 
 let state;
 let onExternalMessage;
 let onInternalMessage;
 let onCommand;
 
-globalThis.chrome = {
-  runtime: {
-    id: "knamkfagnbeolkffeiphkomdbkncoebe",
-    getURL(path) {
-      return `chrome-extension://knamkfagnbeolkffeiphkomdbkncoebe${path}`;
-    },
-    onMessageExternal: {
-      addListener(listener) {
-        onExternalMessage = listener;
+/** An in-memory stand-in for the extension APIs, backed by `state`. */
+function createFakeChrome() {
+  return {
+    runtime: {
+      id: "knamkfagnbeolkffeiphkomdbkncoebe",
+      getURL(path) {
+        return `chrome-extension://knamkfagnbeolkffeiphkomdbkncoebe${path}`;
+      },
+      onMessageExternal: {
+        addListener(listener) {
+          onExternalMessage = listener;
+        },
+      },
+      onMessage: {
+        addListener(listener) {
+          onInternalMessage = listener;
+        },
       },
     },
-    onMessage: {
-      addListener(listener) {
-        onInternalMessage = listener;
+    storage: {
+      local: {
+        get(key) {
+          if (typeof key === "string") {
+            return Promise.resolve(
+              key in state.storage ? { [key]: state.storage[key] } : {},
+            );
+          }
+          return Promise.resolve({ ...state.storage });
+        },
+        set(items) {
+          Object.assign(state.storage, items);
+          return Promise.resolve();
+        },
+        remove(key) {
+          delete state.storage[key];
+          return Promise.resolve();
+        },
       },
     },
-  },
-  storage: {
-    local: {
-      get(key) {
-        if (typeof key === "string") {
-          return Promise.resolve(
-            key in state.storage ? { [key]: state.storage[key] } : {},
-          );
+    commands: {
+      onCommand: {
+        addListener(listener) {
+          onCommand = listener;
+        },
+      },
+    },
+    action: {
+      setBadgeText({ text }) {
+        state.badges.push(text);
+        return Promise.resolve();
+      },
+      setTitle({ title }) {
+        state.titles.push(title);
+        return Promise.resolve();
+      },
+    },
+    windows: {
+      getLastFocused() {
+        return Promise.resolve({ id: 10 });
+      },
+      update(id, props) {
+        state.windowUpdates.push({ id, props });
+        return Promise.resolve({ id, ...props });
+      },
+      create({ url, focused }) {
+        const urls = Array.isArray(url) ? url : [url];
+        const winId = state.nextWinId++;
+        const createdTabs = urls.map((u, idx) => {
+          const tab = {
+            id: state.nextTabId++,
+            windowId: winId,
+            index: idx,
+            url: u,
+          };
+          state.createdTabs.push(tab);
+          return tab;
+        });
+        const win = { id: winId, focused, tabs: createdTabs };
+        state.createdWindows.push(win);
+        return Promise.resolve(win);
+      },
+    },
+    tabs: {
+      query(query) {
+        state.tabQueries.push(query);
+        if (state.tabError) return Promise.reject(state.tabError);
+        if (query?.active && query?.currentWindow) {
+          return Promise.resolve(state.tabs.filter((t) => t.active));
         }
-        return Promise.resolve({ ...state.storage });
+        return Promise.resolve(state.tabs);
       },
-      set(items) {
-        Object.assign(state.storage, items);
-        return Promise.resolve();
-      },
-      remove(key) {
-        delete state.storage[key];
-        return Promise.resolve();
-      },
-    },
-  },
-  commands: {
-    onCommand: {
-      addListener(listener) {
-        onCommand = listener;
-      },
-    },
-  },
-  action: {
-    setBadgeText({ text }) {
-      state.badges.push(text);
-      return Promise.resolve();
-    },
-    setTitle({ title }) {
-      state.titles.push(title);
-      return Promise.resolve();
-    },
-  },
-  windows: {
-    getLastFocused() {
-      return Promise.resolve({ id: 10 });
-    },
-    update(id, props) {
-      state.windowUpdates.push({ id, props });
-      return Promise.resolve({ id, ...props });
-    },
-    create({ url, focused }) {
-      const urls = Array.isArray(url) ? url : [url];
-      const winId = state.nextWinId++;
-      const createdTabs = urls.map((u, idx) => {
-        const tab = {
-          id: state.nextTabId++,
-          windowId: winId,
-          index: idx,
-          url: u,
-        };
+      create(opts) {
+        const tab = { id: state.nextTabId++, ...opts };
         state.createdTabs.push(tab);
-        return tab;
-      });
-      const win = { id: winId, focused, tabs: createdTabs };
-      state.createdWindows.push(win);
-      return Promise.resolve(win);
+        return Promise.resolve(tab);
+      },
+      update(id, props) {
+        const entry = { id, props };
+        state.updatedTabs.push(entry);
+        return Promise.resolve({ id, ...props });
+      },
+      group(opts) {
+        if (state.groupError) return Promise.reject(state.groupError);
+        const gid = state.nextGroupId++;
+        state.grouped.push({ groupId: gid, ...opts });
+        return Promise.resolve(gid);
+      },
     },
-  },
-  tabs: {
-    query(query) {
-      state.tabQueries.push(query);
-      if (state.tabError) return Promise.reject(state.tabError);
-      if (query?.active && query?.currentWindow) {
-        return Promise.resolve(state.tabs.filter((t) => t.active));
-      }
-      return Promise.resolve(state.tabs);
+    tabGroups: {
+      query(query) {
+        state.groupQueries.push(query);
+        return Promise.resolve(state.groups);
+      },
+      update(id, props) {
+        state.updatedGroups.push({ id, props });
+        return Promise.resolve({ id, ...props });
+      },
     },
-    create(opts) {
-      const tab = { id: state.nextTabId++, ...opts };
-      state.createdTabs.push(tab);
-      return Promise.resolve(tab);
+    downloads: {
+      download(options) {
+        state.downloads.push(options);
+        if (state.downloadError) return Promise.reject(state.downloadError);
+        return Promise.resolve(1);
+      },
     },
-    update(id, props) {
-      const entry = { id, props };
-      state.updatedTabs.push(entry);
-      return Promise.resolve({ id, ...props });
-    },
-    group(opts) {
-      if (state.groupError) return Promise.reject(state.groupError);
-      const gid = state.nextGroupId++;
-      state.grouped.push({ groupId: gid, ...opts });
-      return Promise.resolve(gid);
-    },
-  },
-  tabGroups: {
-    query(query) {
-      state.groupQueries.push(query);
-      return Promise.resolve(state.groups);
-    },
-    update(id, props) {
-      state.updatedGroups.push({ id, props });
-      return Promise.resolve({ id, ...props });
-    },
-  },
-  downloads: {
-    download(options) {
-      state.downloads.push(options);
-      if (state.downloadError) return Promise.reject(state.downloadError);
-      return Promise.resolve(1);
-    },
-  },
-};
+  };
+}
 
 // Stands in for the browser's favicon cache behind the extension's _favicon URL.
-globalThis.fetch = (input) => {
+const fakeFetch = (input) => {
   const url = new URL(String(input));
   assert.equal(url.protocol, "chrome-extension:");
   assert.equal(url.pathname, "/_favicon/");
@@ -147,8 +154,6 @@ globalThis.fetch = (input) => {
     }),
   );
 };
-
-const { MAX_OPEN_TABS } = await import("../extension/background.js");
 
 function resetState() {
   state = {
@@ -175,6 +180,7 @@ function resetState() {
     favicons: {},
     faviconRequests: [],
   };
+  startBackground({ chrome: createFakeChrome(), fetch: fakeFetch });
 }
 
 function sendExternal(message, sender) {

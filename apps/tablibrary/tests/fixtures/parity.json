@@ -1,0 +1,130 @@
+{
+  "about": "Expected behavior shared by the dashboard (organizer.js, query.js) and the Rust service (src/organizer.rs, src/query.rs). Both test suites read this file; update it, not one implementation, when behavior changes.",
+  "canonicalUrlKey": [
+    { "name": "drops tracking params, default port, and trailing slash; upgrades to https", "url": "http://Example.COM:80/docs/guide/?utm_source=x&id=2&fbclid=123", "key": "https://example.com/docs/guide?id=2" },
+    { "name": "tracking param names match case-insensitively", "url": "https://example.com/?FBCLID=1&Gclid=2&keep=1", "key": "https://example.com/?keep=1" },
+    { "name": "params sort by code point, uppercase before lowercase", "url": "https://example.com/a?a=2&B=1", "key": "https://example.com/a?B=1&a=2" },
+    { "name": "param order does not change the key", "url": "https://example.com/a?B=1&a=2", "key": "https://example.com/a?B=1&a=2" },
+    { "name": "params sort digits, uppercase, underscore, lowercase", "url": "https://example.com/a?b=1&_=2&A=3&10=x&9=y", "key": "https://example.com/a?10=x&9=y&A=3&_=2&b=1" },
+    { "name": "repeated params sort by value", "url": "https://example.com/a?b=2&b=1", "key": "https://example.com/a?b=1&b=2" },
+    { "name": "non-ASCII param names sort after ASCII", "url": "https://example.com/a?\u00e9=1&e=1&f=1", "key": "https://example.com/a?e=1&f=1&%C3%A9=1" },
+    { "name": "spaces re-encode as plus", "url": "https://example.com/a?q=a+b&r=a%20b", "key": "https://example.com/a?q=a+b&r=a+b" },
+    { "name": "empty and valueless params keep an equals sign", "url": "https://example.com/a?x=&y", "key": "https://example.com/a?x=&y=" },
+    { "name": "path case is preserved and an empty fragment is dropped", "url": "https://Example.COM:443/Path/?utm_source=x#", "key": "https://example.com/Path" },
+    { "name": "custom port and fragment are kept; repeated trailing slashes collapse", "url": "http://example.com:8080/p//#Frag", "key": "https://example.com:8080/p#Frag" },
+    { "name": "bare origin gets a root path", "url": "https://example.com", "key": "https://example.com/" },
+    { "name": "non-ASCII path and values are percent-encoded", "url": "https://example.com/caf\u00e9?k=\u00e9", "key": "https://example.com/caf%C3%A9?k=%C3%A9" },
+    { "name": "different meaningful params stay distinct", "url": "https://example.com/watch?v=111", "key": "https://example.com/watch?v=111" },
+    { "name": "surrounding whitespace is trimmed", "url": "  https://example.com/trim  ", "key": "https://example.com/trim" },
+    { "name": "browser pages are returned unchanged", "url": "chrome://extensions", "key": "chrome://extensions" },
+    { "name": "script URLs are returned unchanged", "url": "javascript:alert(1)", "key": "javascript:alert(1)" },
+    { "name": "unparseable text is returned unchanged", "url": "not a url", "key": "not a url" },
+    { "name": "empty input has an empty key", "url": "", "key": "" }
+  ],
+  "searchEngineHost": [
+    { "host": "google.com", "expected": true },
+    { "host": "www.google.com", "expected": true },
+    { "host": "GOOGLE.COM", "expected": true },
+    { "host": "google.co.uk", "expected": true },
+    { "host": "google.de", "expected": true },
+    { "host": "search.brave.com", "expected": true },
+    { "host": "duckduckgo.com", "expected": true },
+    { "host": "docs.google.com", "expected": false },
+    { "host": "google.example.co.uk", "expected": false },
+    { "host": "google.", "expected": false },
+    { "host": "brave.com", "expected": false },
+    { "host": "", "expected": false }
+  ],
+  "search": {
+    "pages": [
+      { "libraryId": "1", "title": "Rust Book", "url": "https://doc.rust-lang.org/book/", "category": "Docs", "tags": ["rust", "learning"] },
+      { "libraryId": "2", "title": "Rusty Old Car", "url": "https://cars.example/rusty", "category": "Personal", "tags": ["car"] },
+      { "libraryId": "3", "title": "Deno Manual", "url": "https://docs.deno.com/runtime/", "category": "Docs", "tags": ["deno", "js"] },
+      { "libraryId": "4", "title": "Caf\u00e9 menu", "url": "https://cafe.example/menu", "category": "Food", "tags": [] },
+      { "libraryId": "5", "title": "Rust Book", "url": "https://doc.rust-lang.org/book/?utm_source=x", "category": "Needs Review", "tags": ["rust"] },
+      { "libraryId": "6", "title": "GitHub PR review", "url": "https://github.com/org/repo/pull/1", "category": "Pinned", "tags": ["work", "review"] },
+      { "libraryId": "7", "title": "Ops runbook", "url": "http://intranet.example/ops", "category": "Ops", "tags": ["oncall"] },
+      { "libraryId": "8", "title": "Deno handbook", "url": "https://docs.deno.com/runtime/", "category": "Reading", "tags": [] }
+    ],
+    "cases": [
+      { "name": "a word matches title prefixes, ranked by relevance", "query": "rust", "ids": ["1", "2", "5"] },
+      { "name": "every word must match, case-insensitively", "query": "RUST book", "ids": ["1", "5"] },
+      { "name": "accents are ignored in the query", "query": "caf\u00e9", "ids": ["4"] },
+      { "name": "accents are ignored in titles", "query": "cafe", "ids": ["4"] },
+      { "name": "tag: matches an exact tag", "query": "tag:rust", "ids": ["1", "5"] },
+      { "name": "t: accepts a comma list as any-of", "query": "t:rust,deno", "ids": ["1", "3", "5"] },
+      { "name": "a negated tag excludes pages", "query": "-tag:rust", "ids": ["2", "3", "4", "6", "7", "8"] },
+      { "name": "site: matches the host", "query": "site:doc.rust-lang.org", "ids": ["1", "5"] },
+      { "name": "site: matches a parent domain", "query": "site:rust-lang.org", "ids": ["1", "5"] },
+      { "name": "cat: matches case-insensitively", "query": "cat:docs", "ids": ["1", "3"] },
+      { "name": "cat: accepts a quoted name with spaces", "query": "cat:\"needs review\"", "ids": ["5"] },
+      { "name": "is:pinned finds Pinned pages", "query": "is:pinned", "ids": ["6"] },
+      { "name": "is:dupe finds pages saved twice under the same raw URL", "query": "is:dupe", "ids": ["3", "8"] },
+      { "name": "unknown is: flags are ignored", "query": "is:http", "ids": ["1", "2", "3", "4", "5", "6", "7", "8"] },
+      { "name": "a negated flag combines with words that match categories and tags", "query": "-is:pinned review", "ids": ["5"] },
+      { "name": "words can match different fields", "query": "ops oncall", "ids": ["7"] },
+      { "name": "a negated word excludes pages", "query": "-rust", "ids": ["3", "4", "6", "7", "8"] },
+      { "name": "a URL fragment matches the page URL", "query": "github.com/org", "ids": ["6"] }
+    ]
+  },
+  "exactDuplicates": [
+    {
+      "name": "a Pinned page is kept over an earlier categorized tracking variant",
+      "pages": [
+        { "libraryId": "a1", "title": "P", "url": "https://ex.test/p?utm_source=x", "category": "Docs", "tags": [] },
+        { "libraryId": "a2", "title": "P", "url": "https://ex.test/p", "category": "Pinned", "tags": [] }
+      ],
+      "duplicates": [
+        { "libraryId": "a1", "duplicateOf": "a2", "reason": "Same canonical URL (tracking params, protocol, or trailing slash)" }
+      ],
+      "uniqueIds": ["a2"]
+    },
+    {
+      "name": "a categorized page beats Inbox, which beats Needs Review",
+      "pages": [
+        { "libraryId": "b1", "title": "Q", "url": "https://ex.test/q", "category": "Needs Review", "tags": [] },
+        { "libraryId": "b2", "title": "Q", "url": "https://ex.test/q", "category": "Inbox", "tags": [] },
+        { "libraryId": "b3", "title": "Q", "url": "https://ex.test/q", "category": "Research", "tags": [] }
+      ],
+      "duplicates": [
+        { "libraryId": "b2", "duplicateOf": "b3", "reason": "Exact duplicate URL" },
+        { "libraryId": "b1", "duplicateOf": "b3", "reason": "Exact duplicate URL" }
+      ],
+      "uniqueIds": ["b3"]
+    },
+    {
+      "name": "more tags and https win; ties keep the earliest page",
+      "pages": [
+        { "libraryId": "c1", "title": "R", "url": "http://ex.test/r", "category": "Docs", "tags": [] },
+        { "libraryId": "c2", "title": "R", "url": "https://ex.test/r/", "category": "Docs", "tags": ["a", "b"] },
+        { "libraryId": "c3", "title": "R", "url": "https://ex.test/r", "category": "Docs", "tags": ["a", "b"] }
+      ],
+      "duplicates": [
+        { "libraryId": "c3", "duplicateOf": "c2", "reason": "Same canonical URL (tracking params, protocol, or trailing slash)" },
+        { "libraryId": "c1", "duplicateOf": "c2", "reason": "Same canonical URL (tracking params, protocol, or trailing slash)" }
+      ],
+      "uniqueIds": ["c2"]
+    },
+    {
+      "name": "a title that only repeats the URL earns no title bonus",
+      "pages": [
+        { "libraryId": "d1", "title": "https://ex.test/s", "url": "https://ex.test/s", "category": "Docs", "tags": [] },
+        { "libraryId": "d2", "title": "S", "url": "https://ex.test/s", "category": "Docs", "tags": [] }
+      ],
+      "duplicates": [
+        { "libraryId": "d1", "duplicateOf": "d2", "reason": "Exact duplicate URL" }
+      ],
+      "uniqueIds": ["d2"]
+    },
+    {
+      "name": "distinct pages and pages without a URL are all kept",
+      "pages": [
+        { "libraryId": "e1", "title": "T", "url": "https://ex.test/t", "category": "Docs", "tags": [] },
+        { "libraryId": "e2", "title": "Blank", "url": "", "category": "Docs", "tags": [] },
+        { "libraryId": "e3", "title": "U", "url": "https://ex.test/t?v=2", "category": "Docs", "tags": [] }
+      ],
+      "duplicates": [],
+      "uniqueIds": ["e1", "e2", "e3"]
+    }
+  ]
+}

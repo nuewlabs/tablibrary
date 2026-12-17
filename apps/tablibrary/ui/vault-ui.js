@@ -1,0 +1,966 @@
+// SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Vault state, entries, and login cards in the page pane.
+
+import {
+  encodeOpenTarget,
+  formatOpenTarget,
+  SYSTEM_TARGET_VALUE,
+} from "../open-targets.js";
+import { apiRequest } from "./data.js";
+import { el, toast } from "./dom.js";
+import { iconSvg, showIconTip, tipAnchor } from "./icons.js";
+import { openTargetLabelText } from "./menus.js";
+import { activeNoteTab } from "./notes-ui.js";
+import { notesState } from "./page-editor.js";
+import {
+  loadCredentialStatus,
+  loadPageExternalLinks,
+  loginProfileTargetState,
+  openLoginDestination,
+  renderVaultLockButton,
+  setDetailsPanel,
+} from "./page-pane.js";
+import { copy } from "./page-rows.js";
+import { render } from "./render.js";
+import {
+  clearSecureNote,
+  flushSecureSave,
+  renderSecureNote,
+  secureState,
+} from "./secure-notes.js";
+import { $, PRESENCE_METHODS, PRESENCE_NAME, state } from "./state.js";
+
+// In-App Local Vault Session State (token held strictly in JS memory, never in storage/cookies)
+export const vaultUiState = {
+  token: "",
+  unlocked: false,
+  entries: [],
+  unlockMode: "passphrase",
+  onAfterUnlock: null,
+  pendingTotpSecret: "",
+  confirmDeleteArmed: false,
+  idleTimer: null,
+};
+
+function clearVaultUiSecrets() {
+  vaultUiState.token = "";
+  vaultUiState.unlocked = false;
+  vaultUiState.entries = [];
+  clearTimeout(vaultUiState.idleTimer);
+  const securePageId = secureState.pageId;
+  clearSecureNote();
+  secureState.pageId = securePageId;
+  $("ve-pass").value = "";
+  $("ve-note").value = "";
+  $("vault-entry-dialog").close();
+  renderVaultLockButton();
+}
+
+async function reconcileVaultSession() {
+  const token = vaultUiState.token;
+  if (!token || document.hidden) return;
+  try {
+    const status = await vaultApi("/api/vault/status", {});
+    if (!status?.unlocked && token === vaultUiState.token) {
+      clearVaultUiSecrets();
+      renderPageCredentialPanels();
+    }
+  } catch (error) {
+    console.warn("Could not check the local vault session:", error.message);
+  }
+}
+
+export function resetVaultIdleTimer() {
+  clearTimeout(vaultUiState.idleTimer);
+  const seconds = Number(state.credStatus?.idleLockSeconds) || 300;
+  vaultUiState.idleTimer = setTimeout(() => {
+    if (!vaultUiState.unlocked) return;
+    lockVaultInApp({ quiet: true });
+    toast("Local Vault locked after inactivity");
+  }, seconds * 1000);
+}
+
+export function setAppPwVisible(inputEl, btnEl, visible, noun) {
+  inputEl.type = visible ? "text" : "password";
+  setEyeToggleState(btnEl, visible, noun);
+}
+
+export function setEyeToggleState(btnEl, visible, noun) {
+  const open = btnEl.querySelector(".eye-open");
+  const off = btnEl.querySelector(".eye-off");
+  if (open) open.hidden = visible;
+  if (off) off.hidden = !visible;
+  const label = visible ? `Hide ${noun}` : `Show ${noun}`;
+  btnEl.removeAttribute("title");
+  btnEl.dataset.tip = label;
+  if (tipAnchor === btnEl) showIconTip(btnEl);
+  btnEl.setAttribute("aria-label", label);
+}
+
+export async function vaultApi(path, body = {}, { requireToken = true } = {}) {
+  const headers = { "Content-Type": "application/json" };
+  const token = vaultUiState.token;
+  if (requireToken && token) {
+    headers["X-Vault-Token"] = token;
+  }
+  const response = await fetch(path, {
+    method: "POST",
+    credentials: "same-origin",
+    headers,
+    body: JSON.stringify(body),
+  });
+  let data = null;
+  try {
+    data = await response.json();
+  } catch {
+    data = null;
+  }
+  if (response.status === 401 && requireToken && token === vaultUiState.token) {
+    clearVaultUiSecrets();
+    renderPageCredentialPanels();
+    throw new Error(data?.error || "Vault is locked. Unlock to continue.");
+  }
+  if (!response.ok) {
+    throw new Error(
+      data?.error || `Vault request failed (${response.status}).`,
+    );
+  }
+  if (requireToken && path !== "/api/vault/lock") {
+    if (token !== vaultUiState.token) {
+      throw new Error("Vault session changed. Try again.");
+    }
+    if (token && path !== "/api/vault/status") resetVaultIdleTimer();
+  }
+  if (data?.warning) console.warn(data.warning);
+  return data;
+}
+
+export async function refreshVaultEntriesInApp() {
+  if (!vaultUiState.unlocked || !vaultUiState.token) return [];
+  const token = vaultUiState.token;
+  const res = await vaultApi("/api/vault/entries/list", {});
+  if (token !== vaultUiState.token) return [];
+  vaultUiState.entries = Array.isArray(res?.entries) ? res.entries : [];
+  return vaultUiState.entries;
+}
+
+export async function lockVaultInApp({ quiet = false } = {}) {
+  if (!quiet && !await flushSecureSave()) {
+    setDetailsPanel("secure");
+    toast("Save your secure note before locking.");
+    return;
+  }
+  const lock = vaultUiState.token ? vaultApi("/api/vault/lock", {}) : null;
+  clearVaultUiSecrets();
+  renderPageCredentialPanels();
+  try {
+    await lock;
+    if (!quiet && !vaultUiState.unlocked) toast("Local Vault locked");
+  } catch (error) {
+    toast(
+      `Cleared vault data from this page, but could not confirm lock: ${error.message}`,
+    );
+  }
+}
+
+export function openVaultUnlockDialog({ onAfterUnlock = null } = {}) {
+  vaultUiState.onAfterUnlock = onAfterUnlock;
+  vaultUiState.unlockMode = "passphrase";
+  $("vu-error").textContent = "";
+  $("vu-init-error").textContent = "";
+  $("vu-passphrase").value = "";
+  $("vu-totp").value = "";
+  $("vu-recovery").value = "";
+  $("vu-init-pass").value = "";
+  $("vu-init-confirm").value = "";
+  setAppPwVisible($("vu-passphrase"), $("vu-toggle-pw"), false, "passphrase");
+  setAppPwVisible(
+    $("vu-init-pass"),
+    $("vu-init-toggle-pw"),
+    false,
+    "passphrase",
+  );
+
+  const initialized = Boolean(state.credStatus?.vaultInitialized);
+  if (initialized && quickUnlockReady()) vaultUiState.unlockMode = "quick";
+  $("vu-title").textContent = initialized
+    ? "Unlock Local Vault"
+    : "Create Local Vault";
+  $("vu-unlock-form").hidden = !initialized;
+  $("vu-init-form").hidden = initialized;
+  $("vu-recovery-created").hidden = true;
+  updateVaultUnlockMode();
+
+  const dlg = $("vault-unlock-dialog");
+  if (!dlg.open) dlg.showModal();
+  if (!initialized) $("vu-init-pass").focus();
+  else if (vaultUiState.unlockMode === "quick") {
+    $("vu-unlock-form").requestSubmit();
+  } else $("vu-passphrase").focus();
+}
+
+function quickUnlockReady() {
+  const expiresAt = Number(state.credStatus?.quickUnlockExpiresAt || 0);
+  return Boolean(state.credStatus?.touchIdEnabled) &&
+    expiresAt * 1000 > Date.now();
+}
+
+function isoDateFromEpoch(seconds) {
+  return new Date(seconds * 1000).toISOString().slice(0, 10);
+}
+
+const VU_TOTP_HINT =
+  "After your passphrase, enter the 6-digit code from your authenticator app. Unlocks when the 6th digit is entered.";
+
+const VU_TOUCHID_HINT =
+  `After your passphrase, approve with ${PRESENCE_METHODS}, or type the 6-digit code from your authenticator app.`;
+
+export function vaultUnlockUsesTouchId() {
+  const mode = vaultUiState.unlockMode;
+  return mode === "quick" ||
+    (mode === "passphrase" &&
+      Boolean(
+        state.credStatus?.totpEnabled && state.credStatus?.touchIdEnabled,
+      ) &&
+      !$("vu-totp").value);
+}
+
+export function updateVaultUnlockMode() {
+  const mode = vaultUiState.unlockMode;
+  const touchId = Boolean(
+    state.credStatus?.totpEnabled && state.credStatus?.touchIdEnabled,
+  );
+  $("vu-quick-wrap").hidden = mode !== "quick";
+  if (mode === "quick") {
+    $("vu-quick-hint").textContent =
+      `Approve with ${PRESENCE_METHODS}. Your master passphrase is needed again after ${
+        isoDateFromEpoch(state.credStatus.quickUnlockExpiresAt)
+      }.`;
+  }
+  $("vu-pass-wrap").hidden = mode !== "passphrase";
+  $("vu-totp-wrap").hidden = mode !== "passphrase" ||
+    !state.credStatus?.totpEnabled;
+  $("vu-recovery-wrap").hidden = mode !== "recovery";
+  $("vu-toggle-recovery").textContent = mode === "passphrase"
+    ? "Use offline recovery key"
+    : "Use master passphrase";
+  $("vu-totp-label").textContent = touchId
+    ? "Authenticator code (optional)"
+    : "Authenticator code";
+  $("vu-totp-hint").textContent = touchId ? VU_TOUCHID_HINT : VU_TOTP_HINT;
+  $("vu-submit").textContent = vaultUnlockUsesTouchId()
+    ? `Unlock with ${PRESENCE_NAME}`
+    : "Unlock Vault";
+}
+
+export function ensureVaultUnlockedThen(fn) {
+  if (vaultUiState.unlocked && vaultUiState.token) {
+    fn();
+  } else {
+    openVaultUnlockDialog({ onAfterUnlock: fn });
+  }
+}
+
+function allPagesFlatForVaultSelect() {
+  const wsNameById = new Map(
+    (state.workspaces || []).map((ws) => [ws.id, ws.name || ""]),
+  );
+  const source = Array.isArray(state.allTabs) && state.allTabs.length
+    ? state.allTabs
+    : (state.tabs || []);
+  const out = [];
+  for (const tab of source) {
+    if (tab?.libraryId) {
+      out.push({
+        libraryId: tab.libraryId,
+        title: tab.title || tab.url || "Untitled",
+        url: tab.url || "",
+        workspaceName: wsNameById.get(tab.workspaceId) || "",
+      });
+    }
+  }
+  return out;
+}
+
+function populateVaultEntryPageSelect(selectedPageId = "") {
+  const select = $("ve-page");
+  const pages = allPagesFlatForVaultSelect();
+  const opts = [el("option", "", "Don't link to a specific page")];
+  opts[0].value = "";
+  for (const p of pages) {
+    const label = p.workspaceName
+      ? `${p.title.slice(0, 52)} (${p.workspaceName})`
+      : p.title.slice(0, 60);
+    const o = el("option", "", label);
+    o.value = p.libraryId;
+    opts.push(o);
+  }
+  select.replaceChildren(...opts);
+  select.value = selectedPageId || "";
+}
+
+export function setVeAdvOpen(open) {
+  const isNote = $("ve-kind").value === "sensitive-note";
+  $("ve-adv-toggle").hidden = isNote;
+  $("ve-adv-box").hidden = isNote || !open;
+  $("ve-adv-toggle").textContent = (open ? "▾ " : "▸ ") +
+    "Label, URL & path scope (optional)";
+}
+
+function updateVePageDisplay(pageId, { pageContextLocked = false } = {}) {
+  const page = pageId
+    ? allPagesFlatForVaultSelect().find((p) => p.libraryId === pageId)
+    : null;
+  if (pageContextLocked && page) {
+    $("ve-context-sub").textContent = `For ${page.title.slice(0, 56)}`;
+    $("ve-context-sub").hidden = false;
+    $("ve-page-wrap").hidden = true;
+  } else {
+    $("ve-context-sub").hidden = true;
+    $("ve-page-wrap").hidden = false;
+  }
+}
+
+export function defaultVeLabel(kind, rawUrl, pageId) {
+  const page = pageId
+    ? allPagesFlatForVaultSelect().find((p) => p.libraryId === pageId)
+    : null;
+  if (kind === "sensitive-note") {
+    return page ? `Secure note — ${page.title.slice(0, 120)}` : "Secure note";
+  }
+  if (page?.title) return page.title.slice(0, 160);
+  if (rawUrl) {
+    try {
+      return new URL(rawUrl).hostname;
+    } catch {
+      // fall through
+    }
+  }
+  return kind === "sso" ? "SSO login" : "Saved login";
+}
+
+export function updateVeFormFields() {
+  const kind = $("ve-kind").value;
+  const isNote = kind === "sensitive-note";
+  const isSso = kind === "sso";
+  $("ve-kind-row").hidden = isNote;
+  for (const b of $("ve-kind-row").querySelectorAll("[data-ve-kind]")) {
+    b.setAttribute("aria-pressed", String(b.dataset.veKind === kind));
+  }
+  $("ve-user-wrap").hidden = isNote;
+  $("ve-pass-wrap").hidden = isNote || isSso;
+  $("ve-url-wrap").hidden = isNote;
+  $("ve-path-wrap").hidden = isNote;
+  $("ve-note-label-wrap").hidden = !isNote;
+  $("ve-note-wrap").hidden = !isNote;
+  setVeAdvOpen(!isNote && !$("ve-adv-box").hidden);
+  const fallback = defaultVeLabel(kind, $("ve-url").value, $("ve-page").value);
+  $("ve-label").placeholder = `Optional — defaults to "${fallback}"`;
+  $("ve-note-label").placeholder = `Optional — defaults to "${fallback}"`;
+}
+
+async function openVaultEntryDialog({
+  kind = "login",
+  entryId = null,
+  defaultPageId = "",
+  defaultUrl = "",
+} = {}) {
+  if (!vaultUiState.unlocked) {
+    openVaultUnlockDialog({
+      onAfterUnlock: () =>
+        openVaultEntryDialog({ kind, entryId, defaultPageId, defaultUrl }),
+    });
+    return;
+  }
+  delete $("ve-form").dataset.draftId;
+  $("ve-error").textContent = "";
+  $("ve-entropy").hidden = true;
+  vaultUiState.confirmDeleteArmed = false;
+  $("ve-delete-btn").textContent = "Delete";
+  setAppPwVisible($("ve-pass"), $("ve-toggle-pw"), false, "password");
+
+  if (entryId) {
+    try {
+      const res = await vaultApi(
+        `/api/vault/entries/${encodeURIComponent(entryId)}/reveal`,
+        {},
+      );
+      const full = res.entry;
+      const summary = vaultUiState.entries.find((e) => e.id === entryId);
+      const resolvedPageId = defaultPageId || summary?.linkedPageIds?.[0] || "";
+      $("ve-id").value = full.id;
+      $("ve-kind").value = full.kind || "login";
+      $("ve-label").value = full.label || "";
+      $("ve-note-label").value = full.label || "";
+      $("ve-user").value = full.username || "";
+      $("ve-pass").value = full.password || "";
+      $("ve-note").value = full.secureNote || "";
+      $("ve-url").value = full.loginUrl || full.approvedOrigins?.[0] || "";
+      $("ve-path").value = full.matchPathPrefix || "";
+      populateVaultEntryPageSelect(resolvedPageId);
+      updateVePageDisplay(resolvedPageId, {
+        pageContextLocked: Boolean(defaultPageId),
+      });
+      $("ve-title").textContent = `Edit ${full.label}`;
+      $("ve-submit").textContent = "Save changes";
+      $("ve-delete-btn").hidden = false;
+      setVeAdvOpen(false);
+      updateVeFormFields();
+    } catch (error) {
+      toast(error.message);
+      return;
+    }
+  } else {
+    $("ve-id").value = "";
+    $("ve-kind").value = kind;
+    $("ve-label").value = "";
+    $("ve-note-label").value = "";
+    $("ve-user").value = "";
+    $("ve-pass").value = "";
+    $("ve-note").value = "";
+    const httpsDefault = defaultUrl && defaultUrl.startsWith("https://")
+      ? defaultUrl
+      : "";
+    $("ve-url").value = httpsDefault;
+    $("ve-path").value = "";
+    populateVaultEntryPageSelect(defaultPageId);
+    updateVePageDisplay(defaultPageId, {
+      pageContextLocked: Boolean(defaultPageId),
+    });
+    $("ve-title").textContent = kind === "sensitive-note"
+      ? "New secure note"
+      : "New login";
+    $("ve-submit").textContent = "Save";
+    $("ve-delete-btn").hidden = true;
+    setVeAdvOpen(kind !== "sensitive-note" && !httpsDefault);
+    updateVeFormFields();
+  }
+
+  const dlg = $("vault-entry-dialog");
+  if (!dlg.open) dlg.showModal();
+  if ($("ve-kind").value === "sensitive-note") $("ve-note").focus();
+  else $("ve-user").focus();
+}
+
+async function copyVaultEntrySecret(entryId, field) {
+  try {
+    const res = await vaultApi(
+      `/api/vault/entries/${encodeURIComponent(entryId)}/reveal`,
+      {},
+    );
+    const val = field === "password"
+      ? res.entry?.password
+      : field === "note"
+      ? res.entry?.secureNote
+      : res.entry?.username;
+    if (!val) {
+      toast(`No ${field} stored on this entry`);
+      return;
+    }
+    await navigator.clipboard.writeText(val);
+    toast(
+      field === "username"
+        ? "Copied username"
+        : `Copied ${field} (clear clipboard when done)`,
+    );
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+function isRedundantPageLabel(label, pageTitle, pageHost, loginHost) {
+  const norm = String(label || "").trim().toLowerCase();
+  if (!norm) return true;
+  if (pageTitle && norm === String(pageTitle).trim().toLowerCase()) {
+    return true;
+  }
+  if (pageHost && norm === pageHost.toLowerCase()) return true;
+  if (loginHost && norm === loginHost.toLowerCase()) return true;
+  return false;
+}
+
+function buildAppVaultCard(
+  entry,
+  { pageTab = null, allowUnlink = false } = {},
+) {
+  const host = shortHostDisplay(
+    entry.loginUrl || entry.approvedOrigins?.[0] || "",
+  );
+  const pageHost = pageTab ? shortHostDisplay(pageTab.url || "") : "";
+  const username = String(entry.username || "").trim();
+  const rawLabel = String(entry.label || "").trim();
+
+  const customLabel = rawLabel && rawLabel !== username &&
+      !isRedundantPageLabel(rawLabel, pageTab?.title, pageHost, host)
+    ? rawLabel
+    : "";
+  const diffHost = host && host.toLowerCase() !== pageHost.toLowerCase()
+    ? host
+    : "";
+  const primaryText = username || customLabel ||
+    (entry.kind === "sso" ? "SSO login" : "Saved login");
+  const subParts = [
+    username ? customLabel : "",
+    diffHost,
+    entry.matchPathPrefix || "",
+  ].filter(Boolean);
+
+  const card = el("div", "external-link-card");
+  const row = el("div", "login-card-row");
+  const meta = el("div", "login-card-meta");
+  const title = el("span", "login-card-title");
+  title.append(el("span", "login-card-title-text", primaryText));
+  if (entry.kind === "sso") {
+    title.append(el("span", "notes-meta-pill", "SSO"));
+  }
+  meta.append(title);
+  if (subParts.length) {
+    meta.append(el("span", "login-card-sub", subParts.join(" · ")));
+  }
+
+  const actions = el("div", "login-card-actions");
+  const iconAct = (svg, label, onClick, { danger = false } = {}) => {
+    const btn = el(
+      "button",
+      danger ? "app-pw-icon is-danger" : "app-pw-icon",
+    );
+    btn.type = "button";
+    btn.dataset.tip = label;
+    btn.setAttribute("aria-label", label);
+    btn.append(svg);
+    btn.addEventListener("click", onClick);
+    return btn;
+  };
+  if (entry.username) {
+    actions.append(
+      iconAct(
+        iconSvg("copy"),
+        "Copy username",
+        () => copyVaultEntrySecret(entry.id, "username"),
+      ),
+    );
+  }
+  if (entry.kind === "login") {
+    actions.append(
+      iconAct(
+        iconSvg("key"),
+        "Copy password",
+        () => copyVaultEntrySecret(entry.id, "password"),
+      ),
+    );
+  }
+  actions.append(
+    iconAct(
+      iconSvg("edit"),
+      "Edit login",
+      () =>
+        openVaultEntryDialog({
+          kind: entry.kind,
+          entryId: entry.id,
+          defaultPageId: pageTab?.libraryId || "",
+        }),
+    ),
+  );
+  if (allowUnlink && pageTab) {
+    actions.append(
+      iconAct(
+        iconSvg("clear"),
+        "Unlink from page",
+        async () => {
+          try {
+            const res = await vaultApi("/api/vault/bindings/unbind", {
+              pageId: pageTab.libraryId,
+              entryId: entry.id,
+            });
+            if (res?.status) state.credStatus = res.status;
+            await refreshVaultEntriesInApp();
+            render();
+            renderPageCredentialPanels();
+            toast("Unlinked from this page");
+          } catch (error) {
+            toast(error.message);
+          }
+        },
+        { danger: true },
+      ),
+    );
+  }
+  row.append(meta, actions);
+  card.append(row);
+  return card;
+}
+
+export function renderVaultSettingsDialog() {
+  const status = state.credStatus || {
+    provider: "built-in",
+    externalManager: "keepassxc",
+    externalManagerName: "KeePassXC",
+    vaultInitialized: false,
+    totpEnabled: false,
+    nativeHostInstalled: false,
+  };
+  const isBuiltIn = status.provider !== "external";
+  $("cred-provider-builtin").setAttribute("aria-pressed", String(isBuiltIn));
+  $("cred-provider-external").setAttribute("aria-pressed", String(!isBuiltIn));
+  $("cred-manager-row").hidden = isBuiltIn;
+  $("cred-manager-select").value = status.externalManager || "keepassxc";
+  $("vault-settings-builtin-box").hidden = !isBuiltIn;
+  const setupReady = Boolean(
+    status.vaultInitialized && status.nativeHostInstalled,
+  );
+  $("vault-cli-setup-box").hidden = setupReady;
+  const initPill = $("vault-status-init");
+  initPill.textContent = status.vaultInitialized
+    ? "Initialized"
+    : "Not initialized yet";
+  initPill.classList.toggle("is-ok", Boolean(status.vaultInitialized));
+  const totpPill = $("vault-status-totp");
+  totpPill.textContent = status.totpEnabled ? "Enabled" : "Off";
+  totpPill.classList.toggle("is-ok", Boolean(status.totpEnabled));
+  $("vault-totp-setup-btn").hidden = !status.vaultInitialized ||
+    Boolean(status.totpEnabled) || !$("vault-totp-setup-box").hidden;
+  $("vault-totp-disable-btn").hidden = !status.totpEnabled;
+  $("vault-touchid-row").hidden = !status.vaultInitialized ||
+    !(status.touchIdAvailable || status.touchIdEnabled);
+  $("vault-touchid-note").textContent = !status.touchIdEnabled
+    ? "Master passphrase needed at least every 30 days."
+    : status.quickUnlockExpiresAt
+    ? `Master passphrase needed again after ${
+      isoDateFromEpoch(status.quickUnlockExpiresAt)
+    }.`
+    : "Unlock once with your master passphrase to resume.";
+  const touchIdPill = $("vault-status-touchid");
+  touchIdPill.textContent = status.touchIdEnabled ? "On" : "Off";
+  touchIdPill.classList.toggle("is-ok", Boolean(status.touchIdEnabled));
+  $("vault-touchid-btn").textContent = status.touchIdEnabled
+    ? "Turn off"
+    : "Turn on";
+  const hostPill = $("vault-status-host");
+  hostPill.textContent = status.nativeHostInstalled
+    ? "Installed"
+    : "Not installed yet";
+  hostPill.classList.toggle("is-ok", Boolean(status.nativeHostInstalled));
+}
+
+function shortHostDisplay(rawUrl) {
+  if (!rawUrl) return "";
+  try {
+    return new URL(rawUrl).hostname;
+  } catch {
+    return rawUrl;
+  }
+}
+
+export function openVaultSettingsDialog() {
+  renderVaultSettingsDialog();
+  loadCredentialStatus().then(() => renderVaultSettingsDialog()).catch(
+    () => {},
+  );
+  const dlg = $("vault-settings-dialog");
+  if (!dlg.open) dlg.showModal();
+}
+
+export function renderPageCredentialPanels() {
+  const tab = activeNoteTab();
+  if (!tab) return;
+  const status = state.credStatus || {
+    provider: "built-in",
+    externalManager: "keepassxc",
+    externalManagerName: "KeePassXC",
+    vaultInitialized: false,
+    totpEnabled: false,
+    nativeHostInstalled: false,
+    pageCounts: {},
+    pageEntries: {},
+  };
+  renderVaultSettingsDialog();
+  const isBuiltIn = status.provider !== "external";
+  const pageCount = status.pageCounts?.[tab.libraryId] || {
+    loginCount: 0,
+    hasSensitiveNote: false,
+  };
+  const linkedEntries = Array.isArray(status.pageEntries?.[tab.libraryId])
+    ? status.pageEntries[tab.libraryId]
+    : [];
+  const linkedLogins = linkedEntries.filter(
+    (e) => e.kind === "login" || e.kind === "sso",
+  );
+  const linkedNotes = linkedEntries.filter((e) => e.kind === "sensitive-note");
+  const pill = $("page-tab-logins-count");
+  if (pageCount.loginCount > 0) {
+    pill.hidden = false;
+    pill.textContent = String(pageCount.loginCount);
+  } else {
+    pill.hidden = true;
+  }
+
+  $("logins-builtin-view").hidden = !isBuiltIn;
+  $("logins-external-view").hidden = isBuiltIn;
+  $("vault-setup-banner").hidden = true;
+
+  const { intended, available } = loginProfileTargetState(tab);
+  const profileDisplay = openTargetLabelText(intended);
+  const warnBox = $("logins-profile-warn");
+  if (!available) {
+    warnBox.hidden = false;
+    $("logins-profile-warn-title").textContent =
+      `Intended profile unavailable: ${profileDisplay}.`;
+    const select = $("logins-override-select");
+    const opts = [el("option", "", "Choose an available profile…")];
+    opts[0].value = "";
+    const sysOpt = el("option", "", "System default browser");
+    sysOpt.value = SYSTEM_TARGET_VALUE;
+    opts.push(sysOpt);
+    for (const browser of state.browsers) {
+      if (browser.profiles?.length) {
+        for (const p of browser.profiles) {
+          const t = { browserId: browser.id, profileId: p.id };
+          const o = el("option", "", formatOpenTarget(t, state.browsers));
+          o.value = encodeOpenTarget(t);
+          opts.push(o);
+        }
+      } else {
+        const t = { browserId: browser.id };
+        const o = el("option", "", formatOpenTarget(t, state.browsers));
+        o.value = encodeOpenTarget(t);
+        opts.push(o);
+      }
+    }
+    select.replaceChildren(...opts);
+    select.value = notesState.profileOverride ?? "";
+  } else {
+    warnBox.hidden = true;
+    notesState.profileOverride = null;
+  }
+
+  // Built-in Local Vault Logins tab — Add login template + linked logins
+  if (isBuiltIn) {
+    const list = $("builtin-links-list");
+    const nodes = [];
+    const addCard = el("button", "login-add-card");
+    addCard.id = "logins-add-btn";
+    addCard.type = "button";
+    addCard.append(iconSvg("plus"), el("span", "", "Add login"));
+    addCard.addEventListener("click", () =>
+      openVaultEntryDialog({
+        kind: "login",
+        defaultPageId: tab.libraryId,
+        defaultUrl: tab.url || "",
+      }));
+    nodes.push(addCard);
+
+    const unlockedLogins = vaultUiState.unlocked
+      ? vaultUiState.entries.filter((e) =>
+        e.kind !== "sensitive-note" &&
+        Array.isArray(e.linkedPageIds) &&
+        e.linkedPageIds.includes(tab.libraryId)
+      )
+      : [];
+
+    if (vaultUiState.unlocked) {
+      if (!unlockedLogins.length) {
+        nodes.push(
+          el("p", "logins-empty-inline", "No logins saved for this page yet."),
+        );
+      } else {
+        for (const entry of unlockedLogins) {
+          nodes.push(
+            buildAppVaultCard(entry, { pageTab: tab, allowUnlink: false }),
+          );
+        }
+      }
+    } else if (!linkedLogins.length) {
+      const msg = pageCount.loginCount > 0
+        ? `${pageCount.loginCount} ${
+          pageCount.loginCount === 1 ? "login" : "logins"
+        } saved. Unlock to view or manage.`
+        : "No logins saved for this page yet.";
+      nodes.push(el("p", "logins-empty-inline", msg));
+    } else {
+      const pageHost = shortHostDisplay(tab.url || "");
+      for (const item of linkedLogins) {
+        const card = el("div", "external-link-card");
+        const row = el("div", "login-card-row");
+        const host = shortHostDisplay(
+          item.loginUrl || item.approvedOrigins?.[0] || "",
+        );
+        const rawLabel = String(item.label || "").trim();
+        const customLabel = rawLabel &&
+            !isRedundantPageLabel(rawLabel, tab.title, pageHost, host)
+          ? rawLabel
+          : "";
+        const diffHost = host && host.toLowerCase() !== pageHost.toLowerCase()
+          ? host
+          : "";
+        const primaryText = customLabel ||
+          (item.kind === "sso" ? "SSO login" : "Saved login");
+        const meta = el("div", "login-card-meta");
+        const title = el("span", "login-card-title");
+        title.append(el("span", "login-card-title-text", primaryText));
+        if (item.kind === "sso") {
+          title.append(el("span", "notes-meta-pill", "SSO"));
+        }
+        const subParts = [
+          diffHost,
+          item.matchPathPrefix || "",
+          "Locked",
+        ].filter(Boolean);
+        meta.append(title, el("span", "login-card-sub", subParts.join(" · ")));
+        const actions = el("div", "login-card-actions");
+        const unlockBtn = el("button", "app-pw-icon");
+        unlockBtn.type = "button";
+        unlockBtn.dataset.tip = "Vault unlock";
+        unlockBtn.setAttribute("aria-label", "Vault unlock");
+        unlockBtn.append(iconSvg("lock"));
+        unlockBtn.addEventListener("click", () => openVaultUnlockDialog());
+        actions.append(unlockBtn);
+        row.append(meta, actions);
+        card.append(row);
+        nodes.push(card);
+      }
+    }
+    list.replaceChildren(...nodes);
+  }
+
+  renderSecureNote({ tab, status, linkedNotes, pageCount });
+
+  // External manager links list inside Logins panel
+  if (!isBuiltIn) {
+    const list = $("external-links-list");
+    const loginLinks = notesState.externalLinks.filter(
+      (l) => l.kind === "login" || l.kind === "sso",
+    );
+    if (!loginLinks.length) {
+      const empty = el(
+        "p",
+        "field-note",
+        `No ${
+          status.externalManagerName || "manager"
+        } logins linked to this page yet. Add an association below to open the approved login page in the right profile.`,
+      );
+      list.replaceChildren(empty);
+    } else {
+      const pageHost = shortHostDisplay(tab.url || "");
+      list.replaceChildren(
+        ...loginLinks.map((link) => {
+          const card = el("div", "external-link-card");
+          const row = el("div", "login-card-row");
+          const meta = el("div", "login-card-meta");
+          const title = el("span", "login-card-title");
+          if (link.loginUrl) {
+            const titleBtn = el("button", "login-card-title-btn");
+            titleBtn.type = "button";
+            titleBtn.dataset.tip = "Open login";
+            titleBtn.append(el("span", "login-card-title-text", link.label));
+            titleBtn.addEventListener(
+              "click",
+              () => openLoginDestination(link.loginUrl),
+            );
+            title.append(titleBtn);
+          } else {
+            title.append(el("span", "login-card-title-text", link.label));
+          }
+          if (link.kind === "sso") {
+            title.append(el("span", "notes-meta-pill", "SSO"));
+          }
+          const host = shortHostDisplay(link.loginUrl || "");
+          const diffHost = host && host.toLowerCase() !== pageHost.toLowerCase()
+            ? host
+            : "";
+          const subParts = [
+            diffHost,
+            status.externalManagerName || "Manager",
+          ].filter(Boolean);
+          meta.append(
+            title,
+            el("span", "login-card-sub", subParts.join(" · ")),
+          );
+          const actions = el("div", "login-card-actions");
+          if (link.managerItemUri) {
+            const copyRef = el("button", "app-pw-icon");
+            copyRef.type = "button";
+            copyRef.dataset.tip = "Copy manager link";
+            copyRef.setAttribute("aria-label", "Copy manager link");
+            copyRef.append(iconSvg("copy"));
+            copyRef.addEventListener(
+              "click",
+              () => copy(link.managerItemUri, "Manager item link copied"),
+            );
+            actions.append(copyRef);
+          }
+          const unlinkBtn = el("button", "app-pw-icon is-danger");
+          unlinkBtn.type = "button";
+          unlinkBtn.dataset.tip = "Unlink login";
+          unlinkBtn.setAttribute("aria-label", "Unlink login");
+          unlinkBtn.append(iconSvg("trash"));
+          unlinkBtn.addEventListener(
+            "click",
+            () => deleteExternalLinkById(link.id),
+          );
+          actions.append(unlinkBtn);
+          row.append(meta, actions);
+          card.append(row);
+          return card;
+        }),
+      );
+    }
+  }
+}
+
+export async function updateCredentialConfig(patch) {
+  $("logins-error").textContent = "";
+  try {
+    const status = await apiRequest("/api/credentials/config", {
+      method: "PUT",
+      auth: true,
+      body: patch,
+      fallbackError: "Could not update credential settings.",
+    });
+    state.credStatus = status;
+    if (notesState.pageId && status.provider === "external") {
+      notesState.externalLinks = await loadPageExternalLinks(notesState.pageId);
+    }
+    render();
+    renderVaultSettingsDialog();
+    renderPageCredentialPanels();
+    toast(
+      status.provider === "built-in"
+        ? "Switched to Built-in Local Vault"
+        : `Switched to ${status.externalManagerName}`,
+    );
+  } catch (error) {
+    $("logins-error").textContent = error.message;
+  }
+}
+
+export async function deleteExternalLinkById(linkId) {
+  $("logins-error").textContent = "";
+  try {
+    const res = await apiRequest(
+      `/api/credentials/external-links/${encodeURIComponent(linkId)}`,
+      {
+        method: "DELETE",
+        auth: true,
+        fallbackError: "Could not unlink entry.",
+      },
+    );
+    if (res?.status) state.credStatus = res.status;
+    notesState.externalLinks = notesState.externalLinks.filter(
+      (l) => l.id !== linkId,
+    );
+    render();
+    renderPageCredentialPanels();
+    toast("Unlinked association (manager entry untouched)");
+  } catch (error) {
+    $("logins-error").textContent = error.message;
+  }
+}
+
+/** Wires this feature's controls; called once at startup. */
+export function initVaultUi() {
+  globalThis.addEventListener("focus", reconcileVaultSession);
+
+  document.addEventListener("visibilitychange", reconcileVaultSession);
+}

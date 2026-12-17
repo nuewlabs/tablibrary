@@ -7,6 +7,7 @@
 //! material.
 
 use crate::model::LibraryError;
+use std::sync::Mutex;
 
 /// User-facing name of the platform approval method.
 pub const PRESENCE_NAME: &str = if cfg!(windows) {
@@ -15,14 +16,22 @@ pub const PRESENCE_NAME: &str = if cfg!(windows) {
     "Touch ID"
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct SessionEnvironment {
+/// The OS session state an unlocked vault depends on: a lock, user switch,
+/// or sleep since unlocking means the key must be discarded.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SessionEnvironment {
     sleep: Option<(i64, i32)>,
     inactive: bool,
 }
 
 impl SessionEnvironment {
-    pub(crate) fn capture() -> Self {
+    /// `sleep` identifies the most recent sleep; `inactive` is true while the
+    /// screen is locked or another user's session is active.
+    pub fn new(sleep: Option<(i64, i32)>, inactive: bool) -> Self {
+        Self { sleep, inactive }
+    }
+
+    fn capture() -> Self {
         #[cfg(any(target_os = "macos", windows))]
         {
             Self {
@@ -32,15 +41,56 @@ impl SessionEnvironment {
         }
         #[cfg(not(any(target_os = "macos", windows)))]
         {
-            Self {
-                sleep: None,
-                inactive: false,
-            }
+            Self::default()
         }
     }
 
     pub(crate) fn invalidated_by(self, current: Self) -> bool {
         self.inactive || current.inactive || self.sleep != current.sleep
+    }
+}
+
+/// Reports the current session environment to vault sessions.
+pub trait SessionMonitor: Send + Sync + std::fmt::Debug {
+    fn current(&self) -> SessionEnvironment;
+}
+
+/// Reads the session environment from the operating system.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct OsSessionMonitor;
+
+impl SessionMonitor for OsSessionMonitor {
+    fn current(&self) -> SessionEnvironment {
+        SessionEnvironment::capture()
+    }
+}
+
+/// A session environment set by its owner, for tests and hosts without OS
+/// session signals. Starts active and awake.
+#[derive(Debug, Default)]
+pub struct ControlledSessionMonitor {
+    state: Mutex<SessionEnvironment>,
+}
+
+impl ControlledSessionMonitor {
+    pub fn set_inactive(&self, inactive: bool) {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .inactive = inactive;
+    }
+
+    /// Records a sleep and wake, as if the machine was suspended.
+    pub fn sleep_and_wake(&self) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let (count, _) = state.sleep.unwrap_or_default();
+        state.sleep = Some((count + 1, 0));
+    }
+}
+
+impl SessionMonitor for ControlledSessionMonitor {
+    fn current(&self) -> SessionEnvironment {
+        *self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 

@@ -38,7 +38,7 @@ At the same time, real-world usage highlighted three prompt-quality improvements
 ### 3.2 Two-Mode Write Safety & Staged Plans
 - **SQLite `staged_plans` table** (no foreign key onto `workspaces(id)` because full-library transactional writes replace `workspaces` rows):
   `id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, created_at TEXT NOT NULL, summary TEXT NOT NULL, plan_json TEXT NOT NULL CHECK (json_valid(plan_json))`
-- **HTTP API endpoints** on `127.0.0.1` (`server.rs` & `server.js`):
+- **HTTP API endpoints** on `127.0.0.1` (`server.rs`):
   - `GET /api/staged-plans` *(optional `?workspace=<id>`)*
   - `GET /api/staged-plans/{id}`
   - `DELETE /api/staged-plans/{id}` *(requires `X-Library-Token`)*
@@ -59,7 +59,7 @@ At the same time, real-world usage highlighted three prompt-quality improvements
 | Tool | `search_pages` | Ranked search across titles, hosts, tags, categories, and paths (`stripQuery=true` default). |
 | Tool | `stage_organization_plan` | Validates Patch Plan, saves staged review draft, returns `reviewUrl`. |
 | Tool *(opt-in)* | `apply_organization_plan` | Validates and applies Patch Plan atomically with a labeled snapshot. |
-| Tool *(opt-in)* | `add_page` | Adds an HTTP(S) page to a workspace with a labeled snapshot. |
+| Tool *(opt-in)* | `add_page` | Adds an HTTP(S) page to a workspace with a labeled snapshot, using the same rules as `POST /api/ws/<handle>/pages` (`src/pages.rs`): title defaults to the URL, category to `Inbox` (or `Pinned` with `pinned: true`). Notes cannot be written through MCP. |
 | Prompt | `organize_workspace` | Guides the agent through summary → paginated inspection → categorization rules → `stage_organization_plan` / `apply_organization_plan`. |
 
 ### 3.4 Categorization Guidelines (Copy/Paste + MCP)

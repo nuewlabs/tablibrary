@@ -66,27 +66,16 @@ tablibrary vault status | init | install-host | backup <path> | restore <path> [
 
 ### Dev mode (`127.0.0.1:8766`, isolated DB)
 
-Run against `.dev/tablibrary.db` and serve `index.html` / `app.js` /
-`styles.css` directly from disk without touching your live database:
+`--dev` is shorthand for development defaults: data in `./.dev`, port 8766,
+and `index.html` / `app.js` / `ui/*.js` / `styles.css` served directly from
+this checkout, never touching your live database. Explicit `--data-dir`,
+`--port`, and `--assets-dir` options override each default:
 
 ```sh
 cargo run --manifest-path apps/tablibrary/Cargo.toml -- serve --dev
-```
-
-Or use the Deno helper in the foreground (defaults to repo-root `tablibrary.db`):
-
-```sh
-./apps/tablibrary/start.sh
-./apps/tablibrary/start.sh --db /path/to/other.db --port 8766
-./apps/tablibrary/start.sh --seed /path/to/export.json
-./apps/tablibrary/start.sh --import /path/to/export.json
-./apps/tablibrary/start.sh --history | --restore 12
-```
-
-On Windows, use the PowerShell helper with the same options:
-
-```powershell
-.\apps\tablibrary\start.ps1 --db C:\path\to\other.db --port 8766
+cargo run --manifest-path apps/tablibrary/Cargo.toml -- serve --dev --db /path/to/other.db --port 8767
+cargo run --manifest-path apps/tablibrary/Cargo.toml -- serve --dev --seed /path/to/export.json
+cargo run --manifest-path apps/tablibrary/Cargo.toml -- serve --data-dir /tmp/tl --assets-dir apps/tablibrary
 ```
 
 A new database starts empty. Fill it from the browser extension, **Import
@@ -159,7 +148,8 @@ hidden until you ask for it.
 - **REST API endpoints** (`http://127.0.0.1:8765`): `/api/ws`,
   `/api/ws/<handle>`, `/api/ws/<handle>/pages` (`GET` with `?category=`,
   `?tag=`, `?pinned=`, `?q=`; `POST` to add a single page with optional
-  `notesMarkdown`),
+  `title` (defaults to the URL), `category` (defaults to `Inbox`), `tags`,
+  and `notesMarkdown`),
   `/api/ws/<handle>/pages/<pageId>` (`GET`, `PATCH` with `title`/`url`/`category`/`tags`/`addTags`/`removeTags`/`workspaceId`/`notesMarkdown`/`recordSnapshot`
   and optional `If-Match` / `version` check, `DELETE`),
   `/api/ws/<handle>/export`, `/api/ws/<handle>/plans`, `/api/icons` (`GET`;

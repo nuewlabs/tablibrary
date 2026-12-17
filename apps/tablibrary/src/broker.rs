@@ -8,7 +8,7 @@ use crate::paths::DB_FILE_NAME;
 use crate::presence::{request_user_presence, user_presence_available};
 use crate::storage::{Library, now_iso_utc};
 use crate::vault::{
-    CredentialEntry, CredentialStore, EntryKind, GeneratorPolicy, VaultSession, generate_secret,
+    CredentialStore, EntryKind, EntryUpsert, GeneratorPolicy, VaultSession, generate_secret,
     normalize_https_origin, origin_matches_approved, path_matches_prefix,
 };
 use directories::BaseDirs;
@@ -471,22 +471,18 @@ impl VaultBroker {
         let state = library.read()?;
         let mut document = state.data;
         let page = document
-            .get_mut("tabs")
-            .and_then(Value::as_array_mut)
-            .and_then(|tabs| {
-                tabs.iter_mut()
-                    .find(|page| page["libraryId"].as_str() == Some(page_id))
-            })
+            .page_mut(page_id)
             .ok_or_else(|| LibraryError::NotFound("The saved page no longer exists.".into()))?;
-        if page["url"]
-            .as_str()
+        if page
+            .url
+            .as_deref()
             .is_none_or(|url| canonical_url_key(url) != canonical_url_key(page_url))
         {
             return Err(LibraryError::Conflict(
                 "The page URL changed. Close and reopen the popup before saving.".into(),
             ));
         }
-        let current = page["notesMarkdown"].as_str().unwrap_or("");
+        let current = page.notes_markdown.as_deref().unwrap_or("");
         if current != expected {
             return Err(LibraryError::Conflict(
                 "The note changed elsewhere. Close and reopen the popup before saving.".into(),
@@ -496,16 +492,8 @@ impl VaultBroker {
         if current == saved_text {
             return Ok(json!({ "pageId": page_id, "notesMarkdown": saved_text }));
         }
-        let fields = page
-            .as_object_mut()
-            .ok_or_else(|| LibraryError::Validation("Invalid page record.".into()))?;
-        if let Some(text) = &note {
-            fields.insert("notesMarkdown".into(), json!(text));
-            fields.insert("noteUpdatedAt".into(), json!(now_iso_utc()));
-        } else {
-            fields.remove("notesMarkdown");
-            fields.remove("noteUpdatedAt");
-        }
+        page.note_updated_at = note.as_ref().map(|_| now_iso_utc());
+        page.notes_markdown = note.clone();
         library.save_with_label(&document, &state.version, Some("Before updating page note"))?;
         Ok(json!({ "pageId": page_id, "notesMarkdown": saved_text }))
     }
@@ -678,7 +666,7 @@ impl VaultBroker {
         let entry_val = req
             .get("entry")
             .ok_or_else(|| LibraryError::Validation("entry object is required.".into()))?;
-        let entry: CredentialEntry = serde_json::from_value(entry_val.clone())?;
+        let entry: EntryUpsert = serde_json::from_value(entry_val.clone())?;
         let session = self
             .session
             .as_mut()
@@ -822,8 +810,13 @@ pub fn run_native_messaging_loop(store: CredentialStore) -> Result<(), LibraryEr
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vault::KdfParams;
+    use crate::document::LibraryDocument;
+    use crate::vault::{CredentialEntry, KdfParams};
     use tempfile::TempDir;
+
+    fn seed_document(value: Value) -> LibraryDocument {
+        LibraryDocument::parse(value).unwrap()
+    }
 
     #[test]
     fn broker_enforces_pairing_lock_and_exact_origin_secret_release() {
@@ -1028,7 +1021,7 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let mut library = Library::open(
             &dir.path().join(DB_FILE_NAME),
-            Some(json!({
+            Some(seed_document(json!({
                 "schemaVersion": 1,
                 "workspaces": [{ "id": "default", "name": "Default", "archived": false }],
                 "groups": [],
@@ -1042,7 +1035,7 @@ mod tests {
                     "tags": [],
                     "notesMarkdown": "Original note"
                 }]
-            })),
+            }))),
             None,
         )
         .unwrap();
@@ -1064,12 +1057,15 @@ mod tests {
         assert!(!broker.is_unlocked());
         let state = library.read().unwrap();
         assert_eq!(
-            state.data["tabs"][0]["notesMarkdown"],
+            state.data.to_value().unwrap()["tabs"][0]["notesMarkdown"],
             request["notesMarkdown"]
         );
-        assert_eq!(state.data["tabs"][0]["title"], "Acme");
-        assert_eq!(state.data["tabs"][0]["category"], "Work");
-        assert!(state.data["tabs"][0]["noteUpdatedAt"].is_string());
+        assert_eq!(state.data.to_value().unwrap()["tabs"][0]["title"], "Acme");
+        assert_eq!(
+            state.data.to_value().unwrap()["tabs"][0]["category"],
+            "Work"
+        );
+        assert!(state.data.to_value().unwrap()["tabs"][0]["noteUpdatedAt"].is_string());
         assert_eq!(library.history(100).unwrap().len(), history_before + 1);
 
         let stale = broker.handle_message(&request);
@@ -1103,8 +1099,16 @@ mod tests {
         let cleared = broker.handle_message(&request);
         assert_eq!(cleared["ok"], true, "{cleared}");
         let state = library.read().unwrap();
-        assert!(state.data["tabs"][0].get("notesMarkdown").is_none());
-        assert!(state.data["tabs"][0].get("noteUpdatedAt").is_none());
+        assert!(
+            state.data.to_value().unwrap()["tabs"][0]
+                .get("notesMarkdown")
+                .is_none()
+        );
+        assert!(
+            state.data.to_value().unwrap()["tabs"][0]
+                .get("noteUpdatedAt")
+                .is_none()
+        );
     }
 
     #[test]
@@ -1123,7 +1127,7 @@ mod tests {
             .unwrap();
         crate::storage::Library::open(
             &dir.path().join(DB_FILE_NAME),
-            Some(json!({
+            Some(seed_document(json!({
                 "schemaVersion": 1,
                 "workspaces": [{ "id": "default", "name": "Default", "archived": false }],
                 "groups": [],
@@ -1137,7 +1141,7 @@ mod tests {
                     "tags": [],
                     "notesMarkdown": "Use the **ops** account."
                 }]
-            })),
+            }))),
             None,
         )
         .unwrap();

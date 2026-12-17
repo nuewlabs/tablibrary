@@ -50,7 +50,7 @@ across a **Personal** workspace and multiple **Work / Client** Chrome profiles:
 
 | Model | How It Runs | Alignment with `product.md` Anchor Features | Verdict |
 | :--- | :--- | :--- | :--- |
-| **A. Foreground Dev Script** *(current)* | Terminal runs `start.sh` via Deno | Simple for development, but fragile for daily multi-profile use and requires external runtime. | **Keep for dev only** |
+| **A. Foreground Dev Script** | Terminal runs `start.sh` via Deno | Simple for development, but fragile for daily multi-profile use and requires external runtime. | **Removed** — `tablibrary serve --dev` covers development |
 | **B. Extension-Only Storage** | IndexedDB / OPFS inside Chrome Side Panel or New Tab | **Fails** browser-agnostic & multi-profile unity (Chrome isolates storage per profile) and loses queryable local `sqlite3` DB. | **Rejected** |
 | **C. Native Desktop App** *(Tauri / Electron / Swift)* | Standalone `.app` WebView window | **Breaks** per-profile SSO link opening (OS opens links in one default profile) and Chrome `externally_connectable` integration. | **Rejected** |
 | **D. Standalone Rust Daemon + Browser/PWA UI** | Native binary managed by `launchd` on `127.0.0.1:8765` + Browser tab / per-profile PWA | **Hits all 5 Anchor Features:** always-on, tiny footprint, zero runtime deps, unified queryable SQLite DB across all browsers/profiles, links open in the active profile's session. | **Accepted** |
@@ -103,10 +103,12 @@ across a **Personal** workspace and multiple **Work / Client** Chrome profiles:
   - Linux: `$XDG_DATA_HOME/tab-library/` + `systemd --user`
   - Windows: `%LOCALAPPDATA%\TabLibrary\` + Startup / background task
 - **Overrides & Isolation:**
-  - `TAB_LIBRARY_HOME` and `--db PATH` continue to override default paths.
+  - `TABLIBRARY_HOME`, `--data-dir DIR`, and `--db PATH` override default paths.
   - **Live mode:** `127.0.0.1:8765`, OS-standard data directory.
-  - **Dev mode (`--dev`):** `127.0.0.1:8766`, separate repo-local dev DB (e.g.
-    `.dev/tab-library.db`), never touching live Personal/Client workspaces.
+  - **Development (`--dev`):** a CLI shorthand for explicit values —
+    `--data-dir ./.dev`, port `8766`, and dashboard files from the checkout —
+    never touching live Personal/Client workspaces. The app has no separate
+    dev code path.
 - **Concurrency & Backup Safety:**
   - Enable `PRAGMA journal_mode = WAL;` so `sqlite3` CLI queries and local
     scripts can read safely while the background service is running.
@@ -116,7 +118,7 @@ across a **Personal** workspace and multiple **Work / Client** Chrome profiles:
 ### 4.3 Unified Lifecycle CLI
 Expose service management, opening, and database maintenance from the `tab-library`
 binary:
-- `tab-library serve [--db PATH] [--port PORT] [--dev]`
+- `tab-library serve [--db PATH] [--port PORT] [--data-dir DIR] [--assets-dir DIR] [--dev]`
 - `tab-library service install | uninstall | start | stop | restart | status | logs`
 - `tab-library open [--workspace <id>] [--query <text>]`
 - `tab-library backup | history | restore <id> | seed <path> | import <path>`

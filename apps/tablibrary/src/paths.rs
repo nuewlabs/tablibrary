@@ -39,32 +39,42 @@ pub struct AppPaths {
     /// launchd plist on macOS; Task Scheduler definition on Windows.
     pub service_definition_path: PathBuf,
     pub extension_dir: PathBuf,
-    pub dev_assets_dir: Option<PathBuf>,
+    /// Set when the data folder was chosen explicitly or by `TABLIBRARY_HOME`;
+    /// background services are installed to use the same folder.
+    pub data_dir_override: Option<PathBuf>,
 }
 
 impl AppPaths {
-    pub fn resolve(dev: bool, db_override: Option<PathBuf>) -> Result<Self, std::io::Error> {
-        let cwd = env::current_dir()?;
+    /// Resolves where TabLibrary keeps its files: an explicit `data_dir` wins
+    /// over `TABLIBRARY_HOME`, which wins over the OS data folder.
+    pub fn resolve(
+        data_dir: Option<PathBuf>,
+        db_override: Option<PathBuf>,
+    ) -> Result<Self, std::io::Error> {
         let base_dirs = BaseDirs::new();
         let home_dir = base_dirs
             .as_ref()
             .map(|b| b.home_dir().to_path_buf())
             .or_else(|| env::var_os("HOME").map(PathBuf::from));
-        let library_home = env::var_os(HOME_ENV)
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from);
+        let data_dir_override =
+            match data_dir
+                .filter(|dir| !dir.as_os_str().is_empty())
+                .or_else(|| {
+                    env::var_os(HOME_ENV)
+                        .filter(|v| !v.is_empty())
+                        .map(PathBuf::from)
+                }) {
+                Some(dir) if dir.is_relative() => Some(env::current_dir()?.join(dir)),
+                other => other,
+            };
 
-        let (data_dir, log_path) = if dev {
-            let dir = cwd.join(".dev");
-            let log = dir.join("server.log");
-            (dir, log)
-        } else if let Some(custom_home) = library_home {
-            let log = custom_home.join("server.log");
-            (custom_home, log)
-        } else {
-            let base = default_os_data_dir(home_dir.as_deref())?;
-            let log = default_os_log_path(home_dir.as_deref(), &base);
-            (base, log)
+        let (data_dir, log_path) = match &data_dir_override {
+            Some(dir) => (dir.clone(), dir.join("server.log")),
+            None => {
+                let base = default_os_data_dir(home_dir.as_deref())?;
+                let log = default_os_log_path(home_dir.as_deref(), &base);
+                (base, log)
+            }
         };
 
         let db_path = db_override.unwrap_or_else(|| data_dir.join(DB_FILE_NAME));
@@ -82,7 +92,6 @@ impl AppPaths {
                 .join(format!("{LAUNCHD_LABEL}.plist"))
         };
         let extension_dir = data_dir.join("extension");
-        let dev_assets_dir = if dev { find_dev_assets_dir(&cwd) } else { None };
 
         Ok(Self {
             data_dir,
@@ -93,7 +102,7 @@ impl AppPaths {
             log_path,
             service_definition_path,
             extension_dir,
-            dev_assets_dir,
+            data_dir_override,
         })
     }
 
@@ -139,6 +148,8 @@ fn default_os_log_path(home_dir: Option<&Path>, data_dir: &Path) -> PathBuf {
     data_dir.join("server.log")
 }
 
+/// The checkout's dashboard folder, for serving `index.html`, `app.js`, and
+/// `ui/` from disk while developing.
 pub fn find_dev_assets_dir(start: &Path) -> Option<PathBuf> {
     let candidates = [
         start.to_path_buf(),
@@ -182,4 +193,22 @@ pub fn default_repo_db_candidate(start: &Path) -> Option<PathBuf> {
         .join("..")
         .join(DB_FILE_NAME);
     manifest_db.is_file().then_some(manifest_db)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_explicit_data_dir_is_absolute_and_recorded_for_services() {
+        let paths = AppPaths::resolve(Some(PathBuf::from("explicit-data")), None).unwrap();
+        assert!(paths.data_dir.is_absolute());
+        assert!(paths.data_dir.ends_with("explicit-data"));
+        assert_eq!(
+            paths.data_dir_override.as_deref(),
+            Some(paths.data_dir.as_path())
+        );
+        assert_eq!(paths.db_path, paths.data_dir.join(DB_FILE_NAME));
+        assert_eq!(paths.log_path, paths.data_dir.join("server.log"));
+    }
 }

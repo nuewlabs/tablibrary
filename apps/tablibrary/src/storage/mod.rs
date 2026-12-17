@@ -1,15 +1,14 @@
 // SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use crate::document::{LibraryDocument, NO_GROUP, Page, TabGroup, Workspace};
 use crate::model::{
-    DEFAULT_WORKSPACE_ID, DEFAULT_WORKSPACE_NAME, HISTORY_LIMIT, LibraryError, MAX_BODY_BYTES,
-    PINNED_CATEGORY, empty_library, is_valid_workspace_handle, normalize_library,
+    HISTORY_LIMIT, LibraryError, MAX_BODY_BYTES, is_valid_workspace_handle, normalize_library,
     normalize_snapshot_label, slugify_workspace_id, stored_category, suggest_restored_name,
-    validate_value, without_keys,
 };
 use jiff::Timestamp;
 use rusqlite::backup::Backup;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
@@ -18,129 +17,14 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use uuid::Uuid;
 
-const BACKUP_PREFIX: &str = "tablibrary-";
+mod migrations;
 
-const TABLES_SCHEMA: &str = r#"
-CREATE TABLE IF NOT EXISTS meta (
-  key TEXT PRIMARY KEY,
-  value TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS workspaces (
-  id TEXT PRIMARY KEY,
-  position INTEGER NOT NULL,
-  name TEXT NOT NULL,
-  color INTEGER,
-  archived INTEGER NOT NULL DEFAULT 0,
-  extra TEXT NOT NULL CHECK (json_valid(extra))
-);
-CREATE TABLE IF NOT EXISTS tab_groups (
-  id INTEGER PRIMARY KEY,
-  position INTEGER NOT NULL,
-  title TEXT,
-  color TEXT,
-  extra TEXT NOT NULL CHECK (json_valid(extra))
-);
-CREATE TABLE IF NOT EXISTS pages (
-  library_id TEXT PRIMARY KEY,
-  position INTEGER NOT NULL,
-  workspace_id TEXT NOT NULL REFERENCES workspaces(id),
-  title TEXT,
-  url TEXT,
-  category TEXT NOT NULL,
-  group_id INTEGER REFERENCES tab_groups(id),
-  extra TEXT NOT NULL CHECK (json_valid(extra))
-);
-CREATE TABLE IF NOT EXISTS page_tags (
-  library_id TEXT NOT NULL REFERENCES pages(library_id) ON DELETE CASCADE,
-  position INTEGER NOT NULL,
-  tag TEXT NOT NULL,
-  PRIMARY KEY (library_id, position)
-);
-CREATE TABLE IF NOT EXISTS history (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  revision INTEGER NOT NULL,
-  saved_at TEXT NOT NULL,
-  document TEXT NOT NULL,
-  label TEXT,
-  kind TEXT NOT NULL DEFAULT 'full',
-  workspace_meta TEXT
-);
-CREATE TABLE IF NOT EXISTS site_icons (
-  host TEXT PRIMARY KEY,
-  data TEXT NOT NULL,
-  updated_at TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS staged_plans (
-  id TEXT PRIMARY KEY,
-  workspace_id TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  summary TEXT NOT NULL,
-  plan_json TEXT NOT NULL CHECK (json_valid(plan_json))
-);
-"#;
-
-const INDEXES_SCHEMA: &str = r#"
-CREATE INDEX IF NOT EXISTS pages_workspace ON pages(workspace_id);
-CREATE INDEX IF NOT EXISTS pages_category ON pages(category);
-CREATE INDEX IF NOT EXISTS pages_url ON pages(url);
-CREATE INDEX IF NOT EXISTS page_tags_tag ON page_tags(tag);
-"#;
-
-const REVISION_TRIGGERS: &str = r#"
-CREATE TRIGGER IF NOT EXISTS workspaces_insert_revision
-AFTER INSERT ON workspaces BEGIN
-  UPDATE meta SET value = CAST(value AS INTEGER) + 1 WHERE key = 'revision';
-END;
-CREATE TRIGGER IF NOT EXISTS workspaces_update_revision
-AFTER UPDATE ON workspaces BEGIN
-  UPDATE meta SET value = CAST(value AS INTEGER) + 1 WHERE key = 'revision';
-END;
-CREATE TRIGGER IF NOT EXISTS workspaces_delete_revision
-AFTER DELETE ON workspaces BEGIN
-  UPDATE meta SET value = CAST(value AS INTEGER) + 1 WHERE key = 'revision';
-END;
-CREATE TRIGGER IF NOT EXISTS tab_groups_insert_revision
-AFTER INSERT ON tab_groups BEGIN
-  UPDATE meta SET value = CAST(value AS INTEGER) + 1 WHERE key = 'revision';
-END;
-CREATE TRIGGER IF NOT EXISTS tab_groups_update_revision
-AFTER UPDATE ON tab_groups BEGIN
-  UPDATE meta SET value = CAST(value AS INTEGER) + 1 WHERE key = 'revision';
-END;
-CREATE TRIGGER IF NOT EXISTS tab_groups_delete_revision
-AFTER DELETE ON tab_groups BEGIN
-  UPDATE meta SET value = CAST(value AS INTEGER) + 1 WHERE key = 'revision';
-END;
-CREATE TRIGGER IF NOT EXISTS pages_insert_revision
-AFTER INSERT ON pages BEGIN
-  UPDATE meta SET value = CAST(value AS INTEGER) + 1 WHERE key = 'revision';
-END;
-CREATE TRIGGER IF NOT EXISTS pages_update_revision
-AFTER UPDATE ON pages BEGIN
-  UPDATE meta SET value = CAST(value AS INTEGER) + 1 WHERE key = 'revision';
-END;
-CREATE TRIGGER IF NOT EXISTS pages_delete_revision
-AFTER DELETE ON pages BEGIN
-  UPDATE meta SET value = CAST(value AS INTEGER) + 1 WHERE key = 'revision';
-END;
-CREATE TRIGGER IF NOT EXISTS page_tags_insert_revision
-AFTER INSERT ON page_tags BEGIN
-  UPDATE meta SET value = CAST(value AS INTEGER) + 1 WHERE key = 'revision';
-END;
-CREATE TRIGGER IF NOT EXISTS page_tags_update_revision
-AFTER UPDATE ON page_tags BEGIN
-  UPDATE meta SET value = CAST(value AS INTEGER) + 1 WHERE key = 'revision';
-END;
-CREATE TRIGGER IF NOT EXISTS page_tags_delete_revision
-AFTER DELETE ON page_tags BEGIN
-  UPDATE meta SET value = CAST(value AS INTEGER) + 1 WHERE key = 'revision';
-END;
-"#;
+pub(crate) const BACKUP_PREFIX: &str = "tablibrary-";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LibraryState {
-    pub data: Value,
+    pub data: LibraryDocument,
     pub version: String,
     pub token: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -197,6 +81,28 @@ pub struct Library {
     token: String,
 }
 
+/// Where a library lives and the session token its API checks. Cheap to
+/// clone; [`Library::connect`] opens a connection from it.
+#[derive(Debug, Clone)]
+pub struct LibraryHandle {
+    path: PathBuf,
+    token: String,
+}
+
+impl LibraryHandle {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn token(&self) -> &str {
+        &self.token
+    }
+
+    pub fn connect(&self) -> Result<Library, LibraryError> {
+        Library::connect(self)
+    }
+}
+
 pub fn now_iso_utc() -> String {
     Timestamp::now()
         .strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
@@ -211,7 +117,9 @@ fn read_revision_tx(conn: &Connection) -> Result<String, LibraryError> {
     Ok(rev)
 }
 
-fn read_document_tx(conn: &Connection) -> Result<Value, LibraryError> {
+/// Reads the document back from its tables. Columns hold the indexed fields
+/// and each row's `extra` JSON holds the rest.
+fn read_document_tx(conn: &Connection) -> Result<LibraryDocument, LibraryError> {
     let meta_raw: Option<String> = conn
         .query_row("SELECT value FROM meta WHERE key = 'document'", [], |row| {
             row.get(0)
@@ -331,7 +239,9 @@ fn read_document_tx(conn: &Connection) -> Result<Value, LibraryError> {
     doc_map.insert("workspaces".into(), Value::Array(workspaces));
     doc_map.insert("groups".into(), Value::Array(groups));
     doc_map.insert("tabs".into(), Value::Array(tabs));
-    Ok(Value::Object(doc_map))
+    serde_json::from_value(Value::Object(doc_map)).map_err(|err| {
+        LibraryError::Validation(format!("The stored library document is invalid: {err}"))
+    })
 }
 
 fn insert_history_snapshot(
@@ -360,128 +270,89 @@ fn insert_history_snapshot(
     Ok(id)
 }
 
-fn write_doc_tables_tx(tx: &Connection, root: &Map<String, Value>) -> Result<(), LibraryError> {
+/// Writes `doc` into the tables, replacing their rows. Fields with a column
+/// leave the row's `extra` JSON, which keeps everything else.
+fn write_doc_tables_tx(tx: &Connection, doc: &LibraryDocument) -> Result<(), LibraryError> {
+    let mut meta = doc.extra.clone();
+    meta.insert("schemaVersion".into(), doc.schema_version.into());
+
     tx.execute_batch(
         "DELETE FROM page_tags; DELETE FROM pages; DELETE FROM tab_groups; DELETE FROM workspaces;",
     )?;
-
-    let doc_meta = without_keys(root, &["workspaces", "groups", "tabs"]);
     tx.execute(
         "INSERT OR REPLACE INTO meta (key, value) VALUES ('document', ?1)",
-        params![serde_json::to_string(&doc_meta)?],
+        params![serde_json::to_string(&meta)?],
     )?;
 
-    {
-        let mut stmt = tx.prepare(
-            "INSERT INTO workspaces (id, position, name, color, archived, extra)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        )?;
-        let workspaces = root["workspaces"].as_array().expect("validated");
-        for (pos, ws) in workspaces.iter().enumerate() {
-            let obj = ws.as_object().expect("validated");
-            let id = obj["id"].as_str().expect("validated");
-            let name = obj["name"].as_str().expect("validated");
-            let color = obj.get("color").and_then(Value::as_i64);
-            let archived = obj
-                .get("archived")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let extra = if color.is_some() {
-                without_keys(obj, &["id", "name", "archived", "color"])
-            } else {
-                without_keys(obj, &["id", "name", "archived"])
-            };
-            stmt.execute(params![
-                id,
-                pos as i64,
-                name,
-                color,
-                if archived { 1i64 } else { 0i64 },
-                serde_json::to_string(&extra)?,
-            ])?;
+    let mut ws_stmt = tx.prepare(
+        "INSERT INTO workspaces (id, position, name, color, archived, extra)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+    )?;
+    for (pos, ws) in doc.workspaces.iter().enumerate() {
+        let mut extra = ws.extra.clone();
+        if let Some(pinned) = &ws.pinned_categories {
+            extra.insert("pinnedCategories".into(), json!(pinned));
         }
+        ws_stmt.execute(params![
+            ws.id,
+            pos as i64,
+            ws.name,
+            ws.color,
+            i64::from(ws.archived),
+            serde_json::to_string(&extra)?,
+        ])?;
     }
 
-    {
-        let mut stmt = tx.prepare(
-            "INSERT INTO tab_groups (id, position, title, color, extra)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-        )?;
-        let groups = root["groups"].as_array().expect("validated");
-        for (pos, group) in groups.iter().enumerate() {
-            let obj = group.as_object().expect("validated");
-            let id = obj["id"].as_i64().expect("validated");
-            let title = obj.get("title").and_then(Value::as_str);
-            let color = obj.get("color").and_then(Value::as_str);
-            let mut strip = vec!["id"];
-            if title.is_some() {
-                strip.push("title");
-            }
-            if color.is_some() {
-                strip.push("color");
-            }
-            let extra = without_keys(obj, &strip);
-            stmt.execute(params![
-                id,
-                pos as i64,
-                title,
-                color,
-                serde_json::to_string(&extra)?,
-            ])?;
+    let mut group_stmt = tx.prepare(
+        "INSERT INTO tab_groups (id, position, title, color, extra)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+    )?;
+    for (pos, group) in doc.groups.iter().enumerate() {
+        let (title, color) = (group.title(), group.color());
+        let mut extra = group.extra.clone();
+        if title.is_some() {
+            extra.remove("title");
         }
+        if color.is_some() {
+            extra.remove("color");
+        }
+        group_stmt.execute(params![
+            group.id,
+            pos as i64,
+            title,
+            color,
+            serde_json::to_string(&extra)?,
+        ])?;
     }
 
-    {
-        let mut page_stmt = tx.prepare(
-            "INSERT INTO pages
-             (library_id, position, workspace_id, title, url, category, group_id, extra)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        )?;
-        let mut tag_stmt =
-            tx.prepare("INSERT INTO page_tags (library_id, position, tag) VALUES (?1, ?2, ?3)")?;
-        let tabs = root["tabs"].as_array().expect("validated");
-        for (pos, tab) in tabs.iter().enumerate() {
-            let obj = tab.as_object().expect("validated");
-            let library_id = obj["libraryId"].as_str().expect("validated");
-            let workspace_id = obj["workspaceId"].as_str().expect("validated");
-            let title = obj.get("title").and_then(Value::as_str);
-            let url = obj.get("url").and_then(Value::as_str);
-            let legacy_pinned = obj.get("pinned").and_then(Value::as_bool) == Some(true);
-            let category =
-                stored_category(obj["category"].as_str().expect("validated"), legacy_pinned);
-            let raw_gid = obj["groupId"].as_i64().expect("validated");
-            let group_id = if raw_gid == -1 { None } else { Some(raw_gid) };
-            let extra = without_keys(
-                obj,
-                &[
-                    "libraryId",
-                    "workspaceId",
-                    "title",
-                    "url",
-                    "category",
-                    "groupId",
-                    "tags",
-                    "pinned",
-                ],
-            );
-            page_stmt.execute(params![
-                library_id,
-                pos as i64,
-                workspace_id,
-                title,
-                url,
-                category,
-                group_id,
-                serde_json::to_string(&extra)?,
-            ])?;
-            let tags = obj["tags"].as_array().expect("validated");
-            for (idx, tag) in tags.iter().enumerate() {
-                tag_stmt.execute(params![
-                    library_id,
-                    idx as i64,
-                    tag.as_str().expect("validated")
-                ])?;
-            }
+    let mut page_stmt = tx.prepare(
+        "INSERT INTO pages
+         (library_id, position, workspace_id, title, url, category, group_id, extra)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+    )?;
+    let mut tag_stmt =
+        tx.prepare("INSERT INTO page_tags (library_id, position, tag) VALUES (?1, ?2, ?3)")?;
+    for (pos, page) in doc.tabs.iter().enumerate() {
+        let mut extra = page.extra.clone();
+        let legacy_pinned = extra.remove("pinned") == Some(Value::Bool(true));
+        if let Some(notes) = &page.notes_markdown {
+            extra.insert("notesMarkdown".into(), json!(notes));
+        }
+        if let Some(at) = &page.note_updated_at {
+            extra.insert("noteUpdatedAt".into(), json!(at));
+        }
+        page_stmt.execute(params![
+            page.library_id,
+            pos as i64,
+            page.workspace_id,
+            page.title,
+            page.url,
+            stored_category(&page.category, legacy_pinned),
+            (page.group_id != NO_GROUP).then_some(page.group_id),
+            serde_json::to_string(&extra)?,
+        ])?;
+        for (idx, tag) in page.tags.iter().enumerate() {
+            tag_stmt.execute(params![page.library_id, idx as i64, tag])?;
         }
     }
 
@@ -491,7 +362,7 @@ fn write_doc_tables_tx(tx: &Connection, root: &Map<String, Value>) -> Result<(),
 impl Library {
     pub fn open(
         path: &Path,
-        replace_with: Option<Value>,
+        replace_with: Option<LibraryDocument>,
         backup_dir: Option<&Path>,
     ) -> Result<Self, LibraryError> {
         Self::open_with_seed(path, replace_with, backup_dir, || Ok(None))
@@ -499,12 +370,12 @@ impl Library {
 
     pub fn open_with_seed<F>(
         path: &Path,
-        replace_with: Option<Value>,
+        replace_with: Option<LibraryDocument>,
         backup_dir: Option<&Path>,
         seed_fn: F,
     ) -> Result<Self, LibraryError>
     where
-        F: FnOnce() -> Result<Option<Value>, LibraryError>,
+        F: FnOnce() -> Result<Option<LibraryDocument>, LibraryError>,
     {
         let abs_path = if path.is_absolute() {
             path.to_path_buf()
@@ -521,11 +392,7 @@ impl Library {
         conn.execute_batch(
             "PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;",
         )?;
-        conn.execute_batch(TABLES_SCHEMA)?;
-        migrate_workspaces(&mut conn, &abs_path, backup_dir)?;
-        migrate_history_columns(&mut conn)?;
-        migrate_pinned_column(&mut conn)?;
-        conn.execute_batch(&format!("{INDEXES_SCHEMA}{REVISION_TRIGGERS}"))?;
+        migrations::migrate(&mut conn, &abs_path, backup_dir)?;
 
         let mut library = Self {
             conn,
@@ -544,7 +411,7 @@ impl Library {
         if !initialized {
             let initial_doc = match replace_with {
                 Some(doc) => doc,
-                None => seed_fn()?.unwrap_or_else(empty_library),
+                None => seed_fn()?.unwrap_or_default(),
             };
             library.write_internal(&initial_doc, None, true, None, false)?;
         } else if let Some(doc) = replace_with {
@@ -552,6 +419,32 @@ impl Library {
         }
 
         Ok(library)
+    }
+
+    /// Opens another connection to a library that `open` already created and
+    /// migrated. Never creates the file, so a database removed while the
+    /// server runs is reported rather than silently recreated empty.
+    pub fn connect(handle: &LibraryHandle) -> Result<Self, LibraryError> {
+        let conn = Connection::open_with_flags(
+            &handle.path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;")?;
+        migrations::ensure_supported(&conn, &handle.path)?;
+        Ok(Self {
+            conn,
+            path: handle.path.clone(),
+            token: handle.token.clone(),
+        })
+    }
+
+    /// The path and session token that let other threads open their own
+    /// connections; SQLite coordinates their reads and writes.
+    pub fn handle(&self) -> LibraryHandle {
+        LibraryHandle {
+            path: self.path.clone(),
+            token: self.token.clone(),
+        }
     }
 
     pub fn path(&self) -> &Path {
@@ -568,17 +461,14 @@ impl Library {
 
     fn write_internal(
         &mut self,
-        data: &Value,
+        data: &LibraryDocument,
         expected: Option<&str>,
         initial: bool,
         snapshot_label: Option<&str>,
         record_snapshot: bool,
     ) -> Result<Option<i64>, LibraryError> {
-        validate_value(data)?;
+        data.validate()?;
         let clean_label = normalize_snapshot_label(snapshot_label)?;
-        let root = data
-            .as_object()
-            .ok_or_else(|| LibraryError::Validation("Expected a tab export object.".into()))?;
 
         let tx = self
             .conn
@@ -612,7 +502,7 @@ impl Library {
             }
         }
 
-        write_doc_tables_tx(&tx, root)?;
+        write_doc_tables_tx(&tx, data)?;
 
         tx.commit()?;
         Ok(inserted_snapshot_id)
@@ -635,7 +525,7 @@ impl Library {
 
     pub fn save(
         &mut self,
-        data: &Value,
+        data: &LibraryDocument,
         expected_version: &str,
     ) -> Result<LibraryState, LibraryError> {
         self.save_with_options(data, expected_version, None, true)
@@ -643,7 +533,7 @@ impl Library {
 
     pub fn save_with_label(
         &mut self,
-        data: &Value,
+        data: &LibraryDocument,
         expected_version: &str,
         label: Option<&str>,
     ) -> Result<LibraryState, LibraryError> {
@@ -652,7 +542,7 @@ impl Library {
 
     pub fn save_with_options(
         &mut self,
-        data: &Value,
+        data: &LibraryDocument,
         expected_version: &str,
         label: Option<&str>,
         record_snapshot: bool,
@@ -677,11 +567,7 @@ impl Library {
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let rev_num = read_revision_tx(&tx)?.parse::<i64>().unwrap_or(0);
         let doc = read_document_tx(&tx)?;
-        let pages = doc
-            .get("tabs")
-            .and_then(Value::as_array)
-            .map(|t| t.len() as i64)
-            .unwrap_or(0);
+        let pages = doc.tabs.len() as i64;
         let doc_json = serde_json::to_string(&doc)?;
         let saved_at = now_iso_utc();
         let id = insert_history_snapshot(
@@ -735,7 +621,10 @@ impl Library {
         Ok(out)
     }
 
-    pub fn get_snapshot_document(&self, id: i64) -> Result<(HistoryEntry, Value), LibraryError> {
+    pub fn get_snapshot_document(
+        &self,
+        id: i64,
+    ) -> Result<(HistoryEntry, LibraryDocument), LibraryError> {
         struct SnapshotRow {
             revision: i64,
             saved_at: String,
@@ -764,11 +653,7 @@ impl Library {
         let row = row.ok_or_else(|| LibraryError::NotFound(format!("No history entry {id}.")))?;
         let parsed: Value = serde_json::from_str(&row.raw)?;
         let normalized = normalize_library(parsed, None)?;
-        let pages = normalized
-            .get("tabs")
-            .and_then(Value::as_array)
-            .map(|t| t.len() as i64)
-            .unwrap_or(0);
+        let pages = normalized.tabs.len() as i64;
         Ok((
             HistoryEntry {
                 id,
@@ -801,95 +686,63 @@ impl Library {
         }
 
         let cur_doc = read_document_tx(&tx)?;
-        let workspaces = cur_doc["workspaces"]
-            .as_array()
-            .ok_or_else(|| LibraryError::Other("Invalid workspaces array.".into()))?;
-        let ws_val = workspaces
+        let ws = cur_doc.workspace(handle)?.clone();
+        let ws_id = ws.id.clone();
+        let ws_name = ws.name.clone();
+        if !cur_doc
+            .workspaces
             .iter()
-            .find(|w| {
-                w.get("id")
-                    .and_then(Value::as_str)
-                    .is_some_and(|id| id.eq_ignore_ascii_case(handle))
-            })
-            .cloned()
-            .ok_or_else(|| LibraryError::NotFound(format!("Workspace '{handle}' not found.")))?;
-        let ws_id = ws_val["id"].as_str().unwrap_or(handle).to_string();
-        let ws_name = ws_val["name"].as_str().unwrap_or(&ws_id).to_string();
-
-        let remaining_workspaces: Vec<Value> = workspaces
-            .iter()
-            .filter(|w| w.get("id").and_then(Value::as_str) != Some(ws_id.as_str()))
-            .cloned()
-            .collect();
-        let remaining_active = remaining_workspaces
-            .iter()
-            .filter(|w| !w.get("archived").and_then(Value::as_bool).unwrap_or(false))
-            .count();
-        if remaining_active == 0 {
+            .any(|w| w.id != ws_id && !w.archived)
+        {
             return Err(LibraryError::Validation(
                 "Keep at least one active library.".into(),
             ));
         }
 
-        let all_tabs = cur_doc["tabs"].as_array().cloned().unwrap_or_default();
-        let mut ws_tabs = Vec::new();
-        let mut remaining_tabs = Vec::new();
-        let mut ws_gids = HashSet::new();
-        let mut remaining_gids = HashSet::new();
-        for tab in all_tabs {
-            let gid = tab.get("groupId").and_then(Value::as_i64).unwrap_or(-1);
-            if tab.get("workspaceId").and_then(Value::as_str) == Some(ws_id.as_str()) {
-                if gid != -1 {
-                    ws_gids.insert(gid);
-                }
-                ws_tabs.push(tab);
-            } else {
-                if gid != -1 {
-                    remaining_gids.insert(gid);
-                }
-                remaining_tabs.push(tab);
-            }
-        }
+        let (ws_tabs, remaining_tabs): (Vec<Page>, Vec<Page>) = cur_doc
+            .tabs
+            .iter()
+            .cloned()
+            .partition(|tab| tab.workspace_id == ws_id);
         if ws_tabs.is_empty() {
             return Err(LibraryError::Validation(
                 "Empty libraries cannot be archived. Delete it instead.".into(),
             ));
         }
-
-        let all_groups = cur_doc["groups"].as_array().cloned().unwrap_or_default();
-        let ws_groups: Vec<Value> = all_groups
+        let group_ids = |tabs: &[Page]| -> HashSet<i64> {
+            tabs.iter()
+                .map(|tab| tab.group_id)
+                .filter(|&gid| gid != NO_GROUP)
+                .collect()
+        };
+        let ws_gids = group_ids(&ws_tabs);
+        let remaining_gids = group_ids(&remaining_tabs);
+        let ws_groups: Vec<TabGroup> = cur_doc
+            .groups
             .iter()
-            .filter(|g| {
-                g.get("id")
-                    .and_then(Value::as_i64)
-                    .is_some_and(|id| ws_gids.contains(&id))
-            })
+            .filter(|group| ws_gids.contains(&group.id))
             .cloned()
             .collect();
-        let remaining_groups: Vec<Value> = all_groups
-            .into_iter()
-            .filter(|g| {
-                g.get("id")
-                    .and_then(Value::as_i64)
-                    .is_none_or(|id| remaining_gids.contains(&id) || !ws_gids.contains(&id))
-            })
+        // A group both sides use stays in the library and is copied to the archive.
+        let remaining_groups: Vec<TabGroup> = cur_doc
+            .groups
+            .iter()
+            .filter(|group| remaining_gids.contains(&group.id) || !ws_gids.contains(&group.id))
+            .cloned()
             .collect();
 
-        let mut ws_copy = ws_val.clone();
-        if let Some(obj) = ws_copy.as_object_mut() {
-            obj.insert("archived".into(), Value::Bool(false));
-        }
-        let mut archive_map = cur_doc
-            .as_object()
-            .map(|o| without_keys(o, &["workspaces", "groups", "tabs"]))
-            .unwrap_or_default();
-        archive_map.insert("workspaces".into(), Value::Array(vec![ws_copy.clone()]));
-        archive_map.insert("groups".into(), Value::Array(ws_groups));
-        archive_map.insert("tabs".into(), Value::Array(ws_tabs));
-        let archive_doc = Value::Object(archive_map);
+        let archive_doc = LibraryDocument {
+            workspaces: vec![Workspace {
+                archived: false,
+                ..ws.clone()
+            }],
+            groups: ws_groups,
+            tabs: ws_tabs,
+            ..cur_doc.clone()
+        };
 
         let mut ws_meta = json!({ "id": ws_id, "name": ws_name });
-        if let Some(color) = ws_val.get("color").and_then(Value::as_i64) {
+        if let Some(color) = ws.color {
             ws_meta["color"] = json!(color);
         }
         let rev_num = current_rev.parse::<i64>().unwrap_or(0);
@@ -905,16 +758,19 @@ impl Library {
             Some(&serde_json::to_string(&ws_meta)?),
         )?;
 
-        let mut next_map = cur_doc
-            .as_object()
-            .map(|o| without_keys(o, &["workspaces", "groups", "tabs"]))
-            .unwrap_or_default();
-        next_map.insert("workspaces".into(), Value::Array(remaining_workspaces));
-        next_map.insert("groups".into(), Value::Array(remaining_groups));
-        next_map.insert("tabs".into(), Value::Array(remaining_tabs));
-        let next_doc = Value::Object(next_map);
-        validate_value(&next_doc)?;
-        write_doc_tables_tx(&tx, next_doc.as_object().expect("object"))?;
+        let next_doc = LibraryDocument {
+            workspaces: cur_doc
+                .workspaces
+                .iter()
+                .filter(|w| w.id != ws_id)
+                .cloned()
+                .collect(),
+            groups: remaining_groups,
+            tabs: remaining_tabs,
+            ..cur_doc
+        };
+        next_doc.validate()?;
+        write_doc_tables_tx(&tx, &next_doc)?;
         tx.execute(
             "DELETE FROM staged_plans WHERE workspace_id = ?1",
             params![ws_id],
@@ -947,22 +803,11 @@ impl Library {
         }
 
         let orig_ws = normalized
-            .get("workspaces")
-            .and_then(Value::as_array)
-            .and_then(|arr| arr.first())
-            .and_then(Value::as_object)
+            .workspaces
+            .first()
             .ok_or_else(|| LibraryError::Other("Invalid archived library snapshot.".into()))?;
-        let orig_id = orig_ws
-            .get("id")
-            .and_then(Value::as_str)
-            .unwrap_or("library")
-            .to_string();
-        let orig_name = orig_ws
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or(&orig_id)
-            .to_string();
-
+        let orig_id = orig_ws.id.clone();
+        let orig_name = orig_ws.name.clone();
         let custom_name = match opts.name {
             Some(raw) => {
                 let t = raw.trim().to_string();
@@ -998,20 +843,12 @@ impl Library {
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let current_rev = read_revision_tx(&tx)?;
         let mut cur_doc = read_document_tx(&tx)?;
-        let cur_ws_list = cur_doc["workspaces"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-        let cur_ids: HashSet<String> = cur_ws_list
-            .iter()
-            .filter_map(|w| w.get("id").and_then(Value::as_str))
-            .map(str::to_string)
-            .collect();
+        let cur_ids: HashSet<String> = cur_doc.workspaces.iter().map(|w| w.id.clone()).collect();
         let cur_ids_lower: HashSet<String> = cur_ids.iter().map(|s| s.to_lowercase()).collect();
-        let cur_names_lower: HashSet<String> = cur_ws_list
+        let cur_names_lower: HashSet<String> = cur_doc
+            .workspaces
             .iter()
-            .filter_map(|w| w.get("name").and_then(Value::as_str))
-            .map(|s| s.trim().to_lowercase())
+            .map(|w| w.name.trim().to_lowercase())
             .collect();
 
         let target_name = custom_name.clone().unwrap_or_else(|| orig_name.clone());
@@ -1074,44 +911,21 @@ impl Library {
             None,
         )?;
 
-        let mut merged_ws = orig_ws.clone();
-        merged_ws.insert("id".into(), Value::String(target_handle.clone()));
-        merged_ws.insert("name".into(), Value::String(target_name.clone()));
-        merged_ws.insert("archived".into(), Value::Bool(false));
-
-        let mut cur_groups = cur_doc["groups"].as_array().cloned().unwrap_or_default();
-        let mut existing_gids: HashSet<i64> = cur_groups
-            .iter()
-            .filter_map(|g| g.get("id").and_then(Value::as_i64))
-            .collect();
-        let mut cur_tabs = cur_doc["tabs"].as_array().cloned().unwrap_or_default();
-        let mut used_tab_ids: HashSet<String> = cur_tabs
-            .iter()
-            .filter_map(|t| t.get("libraryId").and_then(Value::as_str))
-            .map(str::to_string)
-            .collect();
+        let mut existing_gids: HashSet<i64> = cur_doc.groups.iter().map(|g| g.id).collect();
+        let mut used_tab_ids: HashSet<String> =
+            cur_doc.tabs.iter().map(|t| t.library_id.clone()).collect();
         let mut next_gid = existing_gids
             .iter()
             .copied()
-            .chain(
-                cur_tabs
-                    .iter()
-                    .filter_map(|t| t.get("groupId").and_then(Value::as_i64)),
-            )
+            .chain(cur_doc.tabs.iter().map(|t| t.group_id))
             .max()
             .unwrap_or(0)
             .max(0)
             + 1;
 
         let mut group_remap = HashMap::new();
-        for group in normalized["groups"].as_array().into_iter().flatten() {
-            let Some(mut gobj) = group.as_object().cloned() else {
-                continue;
-            };
-            let Some(old_gid) = gobj.get("id").and_then(Value::as_i64) else {
-                continue;
-            };
-            let new_gid = if existing_gids.contains(&old_gid) {
+        for group in &normalized.groups {
+            let new_gid = if existing_gids.contains(&group.id) {
                 while existing_gids.contains(&next_gid) {
                     next_gid += 1;
                 }
@@ -1119,53 +933,45 @@ impl Library {
                 next_gid += 1;
                 allocated
             } else {
-                old_gid
+                group.id
             };
             existing_gids.insert(new_gid);
-            group_remap.insert(old_gid, new_gid);
-            gobj.insert("id".into(), Value::Number(new_gid.into()));
-            cur_groups.push(Value::Object(gobj));
+            group_remap.insert(group.id, new_gid);
+            cur_doc.groups.push(TabGroup {
+                id: new_gid,
+                ..group.clone()
+            });
         }
 
-        for tab in normalized["tabs"].as_array().into_iter().flatten() {
-            let Some(mut tobj) = tab.as_object().cloned() else {
-                continue;
+        for tab in &normalized.tabs {
+            let library_id = if used_tab_ids.contains(&tab.library_id) {
+                Uuid::new_v4().to_string()
+            } else {
+                tab.library_id.clone()
             };
-            tobj.insert("workspaceId".into(), Value::String(target_handle.clone()));
-            let lib_id = tobj
-                .get("libraryId")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-                .filter(|s| !used_tab_ids.contains(s))
-                .unwrap_or_else(|| Uuid::new_v4().to_string());
-            used_tab_ids.insert(lib_id.clone());
-            tobj.insert("libraryId".into(), Value::String(lib_id));
-            let mapped_gid = tobj
-                .get("groupId")
-                .and_then(Value::as_i64)
-                .and_then(|gid| {
-                    if gid == -1 {
-                        Some(-1)
-                    } else {
-                        group_remap.get(&gid).copied()
-                    }
-                })
-                .unwrap_or(-1);
-            tobj.insert("groupId".into(), Value::Number(mapped_gid.into()));
-            cur_tabs.push(Value::Object(tobj));
+            used_tab_ids.insert(library_id.clone());
+            let group_id = if tab.group_id == NO_GROUP {
+                NO_GROUP
+            } else {
+                group_remap.get(&tab.group_id).copied().unwrap_or(NO_GROUP)
+            };
+            cur_doc.tabs.push(Page {
+                library_id,
+                workspace_id: target_handle.clone(),
+                group_id,
+                ..tab.clone()
+            });
         }
 
-        let mut next_ws = cur_ws_list;
-        next_ws.push(Value::Object(merged_ws));
-        let cur_obj = cur_doc
-            .as_object_mut()
-            .ok_or_else(|| LibraryError::Other("Invalid document object.".into()))?;
-        cur_obj.insert("workspaces".into(), Value::Array(next_ws));
-        cur_obj.insert("groups".into(), Value::Array(cur_groups));
-        cur_obj.insert("tabs".into(), Value::Array(cur_tabs));
+        cur_doc.workspaces.push(Workspace {
+            id: target_handle.clone(),
+            name: target_name.clone(),
+            archived: false,
+            ..orig_ws.clone()
+        });
 
-        validate_value(&cur_doc)?;
-        write_doc_tables_tx(&tx, cur_doc.as_object().expect("object"))?;
+        cur_doc.validate()?;
+        write_doc_tables_tx(&tx, &cur_doc)?;
         tx.commit()?;
 
         let mut state = self.read()?;
@@ -1404,96 +1210,6 @@ fn prune_backups(backup_dir: &Path, prefix: &str, retain: usize) -> Result<(), L
     Ok(())
 }
 
-fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool, LibraryError> {
-    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
-    let rows = stmt.query_map([], |row| row.get::<_, String>(1))?;
-    for col in rows {
-        if col? == column {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-fn migrate_workspaces(
-    conn: &mut Connection,
-    db_path: &Path,
-    backup_dir: Option<&Path>,
-) -> Result<(), LibraryError> {
-    let has_workspace_col = has_column(conn, "pages", "workspace_id")?;
-
-    let workspace_count: i64 =
-        conn.query_row("SELECT COUNT(*) FROM workspaces", [], |row| row.get(0))?;
-    let initialized = conn
-        .query_row("SELECT 1 FROM meta WHERE key = 'revision'", [], |_| {
-            Ok(1i64)
-        })
-        .optional()?
-        .is_some();
-
-    if has_workspace_col && (!initialized || workspace_count > 0) {
-        return Ok(());
-    }
-
-    if initialized && !has_workspace_col {
-        let dir = backup_dir
-            .map(Path::to_path_buf)
-            .or_else(|| db_path.parent().map(Path::to_path_buf));
-        if let Some(dir) = dir {
-            let stamp = Timestamp::now().strftime("%Y%m%d-%H%M%S").to_string();
-            let dest = dir.join(format!("{BACKUP_PREFIX}premigrate-{stamp}.db"));
-            backup_connection(conn, &dest)?;
-        }
-    }
-
-    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    tx.execute(
-        "INSERT OR IGNORE INTO workspaces (id, position, name, color, archived, extra)
-         VALUES (?1, 0, ?2, NULL, 0, '{}')",
-        params![DEFAULT_WORKSPACE_ID, DEFAULT_WORKSPACE_NAME],
-    )?;
-    if !has_workspace_col {
-        tx.execute_batch(
-            "ALTER TABLE pages ADD COLUMN workspace_id TEXT REFERENCES workspaces(id)",
-        )?;
-    }
-    tx.execute(
-        "UPDATE pages SET workspace_id = ?1 WHERE workspace_id IS NULL",
-        params![DEFAULT_WORKSPACE_ID],
-    )?;
-    tx.commit()?;
-    Ok(())
-}
-
-fn migrate_history_columns(conn: &mut Connection) -> Result<(), LibraryError> {
-    if !has_column(conn, "history", "label")? {
-        conn.execute_batch("ALTER TABLE history ADD COLUMN label TEXT;")?;
-    }
-    if !has_column(conn, "history", "kind")? {
-        conn.execute_batch("ALTER TABLE history ADD COLUMN kind TEXT NOT NULL DEFAULT 'full';")?;
-    }
-    if !has_column(conn, "history", "workspace_meta")? {
-        conn.execute_batch("ALTER TABLE history ADD COLUMN workspace_meta TEXT;")?;
-    }
-    Ok(())
-}
-
-/// Moves pages flagged in the retired `pinned` column into the Pinned
-/// category, then drops the column.
-fn migrate_pinned_column(conn: &mut Connection) -> Result<(), LibraryError> {
-    if !has_column(conn, "pages", "pinned")? {
-        return Ok(());
-    }
-    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    tx.execute(
-        "UPDATE pages SET category = ?1 WHERE pinned = 1",
-        params![PINNED_CATEGORY],
-    )?;
-    tx.execute_batch("ALTER TABLE pages DROP COLUMN pinned;")?;
-    tx.commit()?;
-    Ok(())
-}
-
 pub fn ensure_private_dir(path: &Path) -> Result<(), LibraryError> {
     if !path.exists() {
         fs::create_dir_all(path)?;
@@ -1533,6 +1249,47 @@ pub fn set_private_file_perms(path: &Path) -> Result<(), LibraryError> {
     Ok(())
 }
 
+/// Copies the database at `from` to `to`. An existing `to` is replaced only
+/// with `force`, after a rotated backup whose path is returned.
+pub fn migrate_db(from: &Path, to: &Path, force: bool) -> Result<Option<PathBuf>, LibraryError> {
+    if !from.is_file() {
+        return Err(LibraryError::Other(format!(
+            "Source database not found: {}",
+            from.display()
+        )));
+    }
+    if matches!(
+        (fs::canonicalize(from), fs::canonicalize(to)),
+        (Ok(a), Ok(b)) if a == b
+    ) {
+        return Err(LibraryError::Other(
+            "Source and destination database paths are identical.".into(),
+        ));
+    }
+    if to.exists() && !force {
+        return Err(LibraryError::Other(format!(
+            "Destination database already exists at {}. Pass --force to replace it (a backup will be saved first).",
+            to.display()
+        )));
+    }
+    let source_lib = Library::open(from, None, None)?;
+    let mut backup = None;
+    if to.exists()
+        && let Some(parent) = to.parent()
+    {
+        let backups_dir = parent.join("backups");
+        let existing = Library::open(to, None, Some(&backups_dir))?;
+        backup = Some(existing.create_rotated_backup(
+            &backups_dir,
+            crate::paths::DEFAULT_BACKUP_RETENTION,
+            None,
+        )?);
+    }
+    source_lib.backup_to(to)?;
+    Library::open(to, None, None)?;
+    Ok(backup)
+}
+
 fn generate_token() -> Result<String, LibraryError> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes)
@@ -1542,4 +1299,34 @@ fn generate_token() -> Result<String, LibraryError> {
         out.push_str(&format!("{b:02x}"));
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_malformed_document_is_rejected_without_changing_tables() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let seed = crate::model::normalize_library(
+            json!({
+                "schemaVersion": 1,
+                "groups": [],
+                "tabs": [{ "title": "Kept", "url": "https://example.test/", "category": "Docs", "groupId": -1, "tags": [] }]
+            }),
+            None,
+        )
+        .unwrap();
+        let mut library = Library::open(&dir.path().join("lib.db"), Some(seed), None).unwrap();
+        let state = library.read().unwrap();
+        let before = state.data.clone();
+
+        let mut malformed = before.clone();
+        malformed.tabs[0].tags = vec![" ".into()];
+        let err = library.save(&malformed, &state.version).unwrap_err();
+
+        assert!(matches!(err, LibraryError::Validation(_)), "{err}");
+        assert_eq!(library.read().unwrap().data, before);
+    }
 }

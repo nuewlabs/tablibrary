@@ -40,7 +40,8 @@ refused, and the native host could not be registered.
   data. It starts at sign-in with the user's interactive token, runs with
   least privilege, has no time limit, and restarts after a failure. The task
   runs `serve --background-log <log>`, which detaches from the console and
-  appends output to the log; `--home` carries a `TABLIBRARY_HOME` override.
+  appends output to the log; `--data-dir` carries a `TABLIBRARY_HOME`
+  override (tasks installed earlier pass `--home`, which remains an alias).
   `start`, `restart`, and `status` map to `schtasks` and the health probe.
 - **Clean stop (macOS and Windows):** `/api/health` reports the server's pid.
   `service stop`, `restart`, `uninstall`, and reinstall act only on a pid that
@@ -84,7 +85,8 @@ refused, and the native host could not be registered.
   `HKEY_CURRENT_USER\Software\…\NativeMessagingHosts` key.
 - **Durability:** vault writes skip the directory `fsync` on Windows, where
   NTFS journals the rename and directories cannot be opened for sync.
-- **Dev & tests:** `start.ps1` mirrors `start.sh`. Deno tests run binaries
+- **Dev & tests:** `tablibrary serve --dev` is the development server on
+  every platform. Deno tests run binaries
   directly on Windows (`--allow-run`) and through `/bin/bash` elsewhere.
 
 ## 4. Consequences & Risks

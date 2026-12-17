@@ -17,6 +17,10 @@ const EXT_FILES: &[(&str, &[u8])] = &[
         include_bytes!("../../browser-extension/extension/background.js"),
     ),
     (
+        "background-service.js",
+        include_bytes!("../../browser-extension/extension/background-service.js"),
+    ),
+    (
         "autofill.js",
         include_bytes!("../../browser-extension/extension/autofill.js"),
     ),
@@ -32,6 +36,7 @@ const EXT_FILES: &[(&str, &[u8])] = &[
         "popup.html",
         include_bytes!("../../browser-extension/extension/popup.html"),
     ),
+    ("design-tokens.css", include_bytes!("../design-tokens.css")),
     (
         "popup.css",
         include_bytes!("../../browser-extension/extension/popup.css"),
@@ -39,6 +44,46 @@ const EXT_FILES: &[(&str, &[u8])] = &[
     (
         "popup.js",
         include_bytes!("../../browser-extension/extension/popup.js"),
+    ),
+    (
+        "popup/capture.js",
+        include_bytes!("../../browser-extension/extension/popup/capture.js"),
+    ),
+    (
+        "popup/login-form.js",
+        include_bytes!("../../browser-extension/extension/popup/login-form.js"),
+    ),
+    (
+        "popup/model.js",
+        include_bytes!("../../browser-extension/extension/popup/model.js"),
+    ),
+    (
+        "popup/page.js",
+        include_bytes!("../../browser-extension/extension/popup/page.js"),
+    ),
+    (
+        "popup/secure-note.js",
+        include_bytes!("../../browser-extension/extension/popup/secure-note.js"),
+    ),
+    (
+        "popup/settings.js",
+        include_bytes!("../../browser-extension/extension/popup/settings.js"),
+    ),
+    (
+        "popup/state.js",
+        include_bytes!("../../browser-extension/extension/popup/state.js"),
+    ),
+    (
+        "popup/ui.js",
+        include_bytes!("../../browser-extension/extension/popup/ui.js"),
+    ),
+    (
+        "popup/unlock.js",
+        include_bytes!("../../browser-extension/extension/popup/unlock.js"),
+    ),
+    (
+        "popup/vault.js",
+        include_bytes!("../../browser-extension/extension/popup/vault.js"),
     ),
     (
         "icons/icon-16.png",
@@ -103,9 +148,12 @@ pub fn stage_extension(extension_dir: &Path, port: u16) -> Result<(), LibraryErr
         ));
     }
     ensure_private_dir(extension_dir)?;
-    ensure_private_dir(&extension_dir.join("icons"))?;
     for (rel_path, bytes) in EXT_FILES {
-        fs::write(extension_dir.join(rel_path), bytes)?;
+        let path = extension_dir.join(rel_path);
+        if let Some(parent) = path.parent() {
+            ensure_private_dir(parent)?;
+        }
+        fs::write(path, bytes)?;
     }
     let config_js = format!(
         "// SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors\n\

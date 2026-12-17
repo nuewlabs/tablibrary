@@ -8,24 +8,123 @@ use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use tablibrary::browsers::dashboard_url;
+use tablibrary::document::{LibraryDocument, Page};
 use tablibrary::extension::stage_extension;
 use tablibrary::mcp::{McpServer, render_mcp_config_snippet};
 use tablibrary::model::{
     DEFAULT_CATEGORY, LibraryError, load_seed_library, normalize_library, read_json_library,
-    validate_value,
 };
 use tablibrary::organizer::{
     CATEGORIZATION_GUIDELINES, canonical_url_key, detect_domain_clusters, detect_exact_duplicates,
     is_search_engine_host, sanitize_page_for_mcp, validate_mcp_plan,
 };
-use tablibrary::query::{build_url_counts, parse_query, score_tab};
+use tablibrary::presence::ControlledSessionMonitor;
+use tablibrary::query::{build_url_counts, filter_and_rank_tabs, parse_query, score_tab};
 use tablibrary::server::{ServerConfig, probe_health, start_server};
-use tablibrary::service::{
-    build_open_url, migrate_db, render_launchd_plist, render_task_scheduler_xml,
-};
-use tablibrary::storage::Library;
+use tablibrary::service::{render_launchd_plist, render_task_scheduler_xml};
+use tablibrary::storage::{Library, migrate_db};
 use tempfile::TempDir;
+
+/// Cases shared with the dashboard's `tests/parity_test.js`.
+fn parity(section: &str) -> Value {
+    let all: Value = serde_json::from_str(include_str!("fixtures/parity.json")).unwrap();
+    all[section].clone()
+}
+
+/// A page from test JSON, with the fields every stored page has filled in the
+/// way an import fills them.
+fn typed_page(value: &Value) -> Page {
+    let mut value = value.clone();
+    let fields = value.as_object_mut().unwrap();
+    for (key, default) in [
+        ("libraryId", json!("")),
+        ("workspaceId", json!("default")),
+        ("groupId", json!(-1)),
+        ("category", json!(DEFAULT_CATEGORY)),
+        ("tags", json!([])),
+        ("title", Value::Null),
+        ("url", Value::Null),
+    ] {
+        fields.entry(key).or_insert(default);
+    }
+    serde_json::from_value(value).unwrap()
+}
+
+fn typed_pages(values: &Value) -> Vec<Page> {
+    values.as_array().unwrap().iter().map(typed_page).collect()
+}
+
+fn str_field<'a>(case: &'a Value, field: &str) -> &'a str {
+    case[field].as_str().unwrap()
+}
+
+#[test]
+fn canonical_url_keys_match_the_shared_parity_cases() {
+    for case in parity("canonicalUrlKey").as_array().unwrap() {
+        assert_eq!(
+            canonical_url_key(str_field(case, "url")),
+            str_field(case, "key"),
+            "{}",
+            str_field(case, "name")
+        );
+    }
+}
+
+#[test]
+fn search_engine_hosts_match_the_shared_parity_cases() {
+    for case in parity("searchEngineHost").as_array().unwrap() {
+        let host = str_field(case, "host");
+        assert_eq!(
+            is_search_engine_host(host),
+            case["expected"].as_bool().unwrap(),
+            "{host}"
+        );
+    }
+}
+
+#[test]
+fn search_results_and_ranking_match_the_shared_parity_cases() {
+    let search = parity("search");
+    let pages = typed_pages(&search["pages"]);
+    for case in search["cases"].as_array().unwrap() {
+        let found: Vec<Value> =
+            filter_and_rank_tabs(&pages, &parse_query(str_field(case, "query")), None)
+                .into_iter()
+                .map(|page| json!(page.library_id))
+                .collect();
+        assert_eq!(
+            Value::Array(found),
+            case["ids"],
+            "{}",
+            str_field(case, "name")
+        );
+    }
+}
+
+#[test]
+fn duplicate_keepers_match_the_shared_parity_cases() {
+    for case in parity("exactDuplicates").as_array().unwrap() {
+        let pages = typed_pages(&case["pages"]);
+        let page_refs: Vec<&Page> = pages.iter().collect();
+        let (duplicates, unique) = detect_exact_duplicates(&page_refs);
+        let duplicates: Vec<Value> = duplicates
+            .into_iter()
+            .map(|d| {
+                json!({
+                    "libraryId": d.library_id,
+                    "duplicateOf": d.duplicate_of_library_id,
+                    "reason": d.reason
+                })
+            })
+            .collect();
+        let unique: Vec<Value> = unique.into_iter().map(|p| json!(p.library_id)).collect();
+        let name = str_field(case, "name");
+        assert_eq!(Value::Array(duplicates), case["duplicates"], "{name}");
+        assert_eq!(Value::Array(unique), case["uniqueIds"], "{name}");
+    }
+}
 
 fn fixture() -> Value {
     json!({
@@ -129,10 +228,13 @@ fn round_trip_wal_permissions_and_history() {
     let mut state = library.read().unwrap();
     assert_eq!(state.data, seed);
 
-    state.data["tabs"][0]["category"] = json!("New category");
-    state.data["tabs"][0]["tags"] = json!(["edited", "reference"]);
+    state.data.tabs[0].category = "New category".into();
+    state.data.tabs[0].tags = vec!["edited".into(), "reference".into()];
     let saved = library.save(&state.data, &state.version).unwrap();
-    assert_eq!(saved.data["tabs"][0]["category"], "New category");
+    assert_eq!(
+        saved.data.to_value().unwrap()["tabs"][0]["category"],
+        "New category"
+    );
     assert_eq!(library.history(20).unwrap().len(), 1);
     drop(library);
 
@@ -141,8 +243,11 @@ fn round_trip_wal_permissions_and_history() {
     })
     .unwrap();
     let restarted = reopened.read().unwrap();
-    assert_eq!(restarted.data["tabs"][0]["category"], "New category");
-    assert_eq!(restarted.data["tabs"][1], seed["tabs"][1]);
+    assert_eq!(
+        restarted.data.to_value().unwrap()["tabs"][0]["category"],
+        "New category"
+    );
+    assert_eq!(restarted.data.tabs[1], seed.tabs[1]);
 
     // Stale save conflicts
     assert!(matches!(
@@ -184,23 +289,26 @@ fn validation_and_seed_fallback() {
             .unwrap()
             .unwrap();
     assert_eq!(chosen, raw_path);
-    assert_eq!(loaded["tabs"][0]["category"], "Needs Review");
-    assert_eq!(loaded["tabs"][1]["category"], "Needs Review");
+    assert_eq!(loaded.tabs[0].category, "Needs Review");
+    assert_eq!(loaded.tabs[1].category, "Needs Review");
 
     fs::write(&categorized, serde_json::to_string(&fixture()).unwrap()).unwrap();
     let (chosen2, loaded2) = load_seed_library(&[categorized, raw_path], DEFAULT_CATEGORY)
         .unwrap()
         .unwrap();
-    assert_eq!(loaded2["tabs"][0]["category"], "Research");
+    assert_eq!(loaded2.tabs[0].category, "Research");
     assert!(chosen2.ends_with("chrome-tabs-categorized.json"));
 
     let missing = load_seed_library(&[dir.path().join("nope.json")], DEFAULT_CATEGORY).unwrap();
     assert!(missing.is_none());
 
-    let base = normalize_library(fixture(), None).unwrap();
+    let base = normalize_library(fixture(), None)
+        .unwrap()
+        .to_value()
+        .unwrap();
     let mut extension_page = base.clone();
     extension_page["tabs"][0]["url"] = json!("chrome-extension://abcdefghijklmnop/options.html");
-    assert!(validate_value(&extension_page).is_ok());
+    assert!(LibraryDocument::parse(extension_page).is_ok());
     for mutate in [
         (|d: &mut Value| d["schemaVersion"] = json!(2)) as fn(&mut Value),
         |d| d["tabs"][0]["url"] = json!("javascript:alert(1)"),
@@ -216,7 +324,7 @@ fn validation_and_seed_fallback() {
         let mut candidate = base.clone();
         mutate(&mut candidate);
         assert!(matches!(
-            validate_value(&candidate),
+            LibraryDocument::parse(candidate),
             Err(LibraryError::Validation(_))
         ));
     }
@@ -278,12 +386,22 @@ fn legacy_migration_creates_premigrate_backup_and_restores_history() {
     let mut lib = Library::open(&db_path, None, Some(&backups_dir)).unwrap();
     let state = lib.read().unwrap();
     assert_eq!(
-        state.data["workspaces"],
+        state.data.to_value().unwrap()["workspaces"],
         json!([{ "id": "default", "name": "Default", "archived": false }])
     );
-    assert_eq!(state.data["tabs"][0]["workspaceId"], "default");
-    assert_eq!(state.data["tabs"][0]["category"], "Pinned");
-    assert!(state.data["tabs"][0].get("pinned").is_none());
+    assert_eq!(
+        state.data.to_value().unwrap()["tabs"][0]["workspaceId"],
+        "default"
+    );
+    assert_eq!(
+        state.data.to_value().unwrap()["tabs"][0]["category"],
+        "Pinned"
+    );
+    assert!(
+        state.data.to_value().unwrap()["tabs"][0]
+            .get("pinned")
+            .is_none()
+    );
     let page_columns: Vec<String> = lib
         .connection()
         .prepare("SELECT name FROM pragma_table_info('pages')")
@@ -293,6 +411,14 @@ fn legacy_migration_creates_premigrate_backup_and_restores_history() {
         .collect::<Result<_, _>>()
         .unwrap();
     assert!(!page_columns.iter().any(|name| name == "pinned"));
+    let schema_version: i64 = lib
+        .connection()
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(
+        schema_version, 1,
+        "legacy databases are versioned once upgraded"
+    );
 
     let premigrate_files: Vec<_> = fs::read_dir(&backups_dir)
         .unwrap()
@@ -306,8 +432,17 @@ fn legacy_migration_creates_premigrate_backup_and_restores_history() {
     assert_eq!(premigrate_files.len(), 1);
 
     let restored = lib.restore(1).unwrap();
-    assert_eq!(restored.data["tabs"].as_array().unwrap().len(), 2);
-    assert_eq!(restored.data["tabs"][0]["workspaceId"], "default");
+    assert_eq!(
+        restored.data.to_value().unwrap()["tabs"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        restored.data.to_value().unwrap()["tabs"][0]["workspaceId"],
+        "default"
+    );
 }
 
 #[test]
@@ -330,7 +465,7 @@ fn rotated_backups_and_db_migration() {
     assert!(src_db.exists());
     let mut migrated = Library::open(&dst_db, None, None).unwrap();
     assert_eq!(
-        migrated.read().unwrap().data["tabs"]
+        migrated.read().unwrap().data.to_value().unwrap()["tabs"]
             .as_array()
             .unwrap()
             .len(),
@@ -346,17 +481,13 @@ fn http_api_health_assets_and_security() {
     let db_path = dir.path().join("api.db");
     let runtime_path = dir.path().join("runtime.json");
     let seed = normalize_library(fixture(), None).unwrap();
-    let library = Arc::new(Mutex::new(
-        Library::open_with_seed(&db_path, None, None, || Ok(Some(seed))).unwrap(),
-    ));
+    let library = Library::open_with_seed(&db_path, None, None, || Ok(Some(seed))).unwrap();
 
     let handle = start_server(
         library,
         ServerConfig {
-            port: 0,
-            dev_assets_dir: None,
             runtime_path: Some(runtime_path.clone()),
-            config_path: None,
+            ..ServerConfig::default()
         },
     )
     .unwrap();
@@ -739,9 +870,9 @@ fn launchd_plist_and_open_url_formatting() {
     ));
     assert!(plist.contains("<key>ExitTimeOut</key>"));
 
-    assert_eq!(build_open_url(8765, None, None), "http://localhost:8765/");
+    assert_eq!(dashboard_url(8765, None, None), "http://localhost:8765/");
     assert_eq!(
-        build_open_url(8765, Some("client-a"), Some("tag:aws deploy")),
+        dashboard_url(8765, Some("client-a"), Some("tag:aws deploy")),
         "http://localhost:8765/ws/client-a?q=tag%3Aaws+deploy"
     );
 }
@@ -757,7 +888,7 @@ fn task_scheduler_xml_quotes_and_escapes_arguments() {
     );
     assert!(xml.contains(r"<Command>C:\Program Files\TabLibrary\tablibrary.exe</Command>"));
     assert!(xml.contains(
-        r#"<Arguments>serve --port 8765 --background-log &quot;C:\Users\me\AppData\Local\TabLibrary\server.log&quot; --home &quot;D:\Data &amp; Notes\\&quot;</Arguments>"#
+        r#"<Arguments>serve --port 8765 --background-log &quot;C:\Users\me\AppData\Local\TabLibrary\server.log&quot; --data-dir &quot;D:\Data &amp; Notes\\&quot;</Arguments>"#
     ));
     assert_eq!(xml.matches(r"<UserId>PC\me</UserId>").count(), 2);
     assert!(xml.contains("<LogonType>InteractiveToken</LogonType>"));
@@ -769,17 +900,13 @@ fn dev_mode_serves_disk_assets_and_concurrent_wal_reads() {
     let dir = TempDir::new().unwrap();
     let db_path = dir.path().join("dev.db");
     let seed = normalize_library(fixture(), None).unwrap();
-    let library = Arc::new(Mutex::new(
-        Library::open_with_seed(&db_path, None, None, || Ok(Some(seed))).unwrap(),
-    ));
+    let library = Library::open_with_seed(&db_path, None, None, || Ok(Some(seed))).unwrap();
 
     let handle = start_server(
         library,
         ServerConfig {
-            port: 0,
-            dev_assets_dir: Some(Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()),
-            runtime_path: None,
-            config_path: None,
+            assets_dir: Some(Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()),
+            ..ServerConfig::default()
         },
     )
     .unwrap();
@@ -940,17 +1067,8 @@ fn history_snapshots_migration_export_restore_and_delete() {
     .unwrap();
     drop(sql);
 
-    let library = Arc::new(Mutex::new(Library::open(&db_path, None, None).unwrap()));
-    let handle = start_server(
-        library,
-        ServerConfig {
-            port: 0,
-            dev_assets_dir: None,
-            runtime_path: None,
-            config_path: None,
-        },
-    )
-    .unwrap();
+    let library = Library::open(&db_path, None, None).unwrap();
+    let handle = start_server(library, ServerConfig::default()).unwrap();
     let port = handle.port();
     let origin = format!("http://127.0.0.1:{port}");
 
@@ -1178,7 +1296,9 @@ fn organizer_canonical_dedup_domain_clusters_and_validation() {
         }),
     ];
 
-    let (exact_dups, unique_tabs) = detect_exact_duplicates(&tabs);
+    let tabs = typed_pages(&Value::Array(tabs));
+    let tab_refs: Vec<&Page> = tabs.iter().collect();
+    let (exact_dups, unique_tabs) = detect_exact_duplicates(&tab_refs);
     assert_eq!(exact_dups.len(), 1);
     assert_eq!(exact_dups[0].library_id, "p3-dup");
     assert_eq!(exact_dups[0].duplicate_of_library_id, "p3");
@@ -1189,7 +1309,7 @@ fn organizer_canonical_dedup_domain_clusters_and_validation() {
     let mut group_names = HashMap::new();
     group_names.insert(9i64, "Q4 Sprint".to_string());
     let mut tab_with_group = tabs[0].clone();
-    tab_with_group["groupId"] = json!(9);
+    tab_with_group.group_id = 9;
     let sanitized = sanitize_page_for_mcp(&tab_with_group, true, Some(&group_names));
     assert_eq!(sanitized["host"], "jira.acme.test");
     assert_eq!(sanitized["path"], "/browse/PROJ-1");
@@ -1199,7 +1319,7 @@ fn organizer_canonical_dedup_domain_clusters_and_validation() {
     assert!(CATEGORIZATION_GUIDELINES.contains("SSO/login"));
 
     let validated = validate_mcp_plan(
-        &tabs,
+        &tab_refs,
         &json!({
             "summary": "Group Jira and Rust search",
             "updates": [
@@ -1382,17 +1502,8 @@ fn mcp_stdio_protocol_staged_review_and_allow_writes() {
     drop(mcp);
 
     // HTTP server reads and deletes the staged plan
-    let http_lib = Arc::new(Mutex::new(Library::open(&db_path, None, None).unwrap()));
-    let handle = start_server(
-        http_lib,
-        ServerConfig {
-            port: 0,
-            dev_assets_dir: None,
-            runtime_path: None,
-            config_path: None,
-        },
-    )
-    .unwrap();
+    let http_lib = Library::open(&db_path, None, None).unwrap();
+    let handle = start_server(http_lib, ServerConfig::default()).unwrap();
     let port = handle.port();
     let origin = format!("http://127.0.0.1:{port}");
     let (_, _, lib_raw) = http_request(port, "GET", "/api/library", &[], None);
@@ -1500,7 +1611,13 @@ fn mcp_stdio_protocol_staged_review_and_allow_writes() {
         serde_json::from_str(add_resp["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(add_payload["added"], true);
     assert_eq!(
-        mcp_write.library_mut().read().unwrap().data["tabs"]
+        mcp_write
+            .library_mut()
+            .read()
+            .unwrap()
+            .data
+            .to_value()
+            .unwrap()["tabs"]
             .as_array()
             .unwrap()
             .len(),
@@ -1589,8 +1706,8 @@ fn mcp_stdio_protocol_staged_review_and_allow_writes() {
             "tags": ["stale"]
         }
     ]);
-    let sample_arr = sample.as_array().unwrap();
-    let dupes = build_url_counts(sample_arr);
+    let sample_arr = typed_pages(&sample);
+    let dupes = build_url_counts(&sample_arr);
     let dupe_q = parse_query("is:dupe -is:pinned");
     assert_eq!(score_tab(&sample_arr[0], &dupe_q, &dupes), 0);
     assert!(score_tab(&sample_arr[1], &dupe_q, &dupes) > 0);
@@ -1601,28 +1718,28 @@ fn mcp_stdio_protocol_staged_review_and_allow_writes() {
     assert_eq!(lib_q.words, vec!["docs".to_string()]);
     assert!(
         score_tab(
-            &json!({
+            &typed_page(&json!({
                 "libraryId": "x",
                 "workspaceId": "default",
                 "title": "Docs",
                 "url": "https://example.test/docs",
                 "category": "Docs",
                 "tags": []
-            }),
+            })),
             &lib_q,
             &dupes
         ) > 0
     );
     assert_eq!(
         score_tab(
-            &json!({
+            &typed_page(&json!({
                 "libraryId": "y",
                 "workspaceId": "archive",
                 "title": "Docs",
                 "url": "https://example.test/docs",
                 "category": "Docs",
                 "tags": []
-            }),
+            })),
             &lib_q,
             &dupes
         ),
@@ -1634,17 +1751,9 @@ fn mcp_stdio_protocol_staged_review_and_allow_writes() {
 fn page_notes_crud_limits_coalescing_query_and_mcp_exclusion() {
     let dir = TempDir::new().unwrap();
     let db_path = dir.path().join("notes.db");
-    let lib = Arc::new(Mutex::new(Library::open(&db_path, None, None).unwrap()));
-    let handle = start_server(
-        Arc::clone(&lib),
-        ServerConfig {
-            port: 0,
-            dev_assets_dir: None,
-            runtime_path: None,
-            config_path: None,
-        },
-    )
-    .unwrap();
+    let lib = Library::open(&db_path, None, None).unwrap();
+    let lib_db = lib.handle();
+    let handle = start_server(lib, ServerConfig::default()).unwrap();
     let port = handle.port();
     let origin = format!("http://127.0.0.1:{port}");
 
@@ -1755,7 +1864,7 @@ fn page_notes_crud_limits_coalescing_query_and_mcp_exclusion() {
     assert_eq!(conflict_st, 409);
 
     // Coalesced autosave (recordSnapshot: false) updates note without adding a history row
-    let history_before = lib.lock().unwrap().history(50).unwrap().len();
+    let history_before = lib_db.connect().unwrap().history(50).unwrap().len();
     let (coal_st, _, coal_body) = http_request(
         port,
         "PATCH",
@@ -1778,7 +1887,7 @@ fn page_notes_crud_limits_coalescing_query_and_mcp_exclusion() {
     let coal_json: Value = serde_json::from_str(&coal_body).unwrap();
     version = coal_json["version"].as_str().unwrap().to_string();
     assert_eq!(
-        lib.lock().unwrap().history(50).unwrap().len(),
+        lib_db.connect().unwrap().history(50).unwrap().len(),
         history_before
     );
 
@@ -1888,14 +1997,15 @@ fn credentials_http_metadata_external_links_and_vault_canary_isolation() {
     let dir = TempDir::new().unwrap();
     let db_path = dir.path().join("tablibrary.db");
     let config_path = dir.path().join("config.json");
-    let lib = Arc::new(Mutex::new(Library::open(&db_path, None, None).unwrap()));
+    let lib = Library::open(&db_path, None, None).unwrap();
+    // The vault follows this fake session, not the host's screen lock.
+    let session_monitor = Arc::new(ControlledSessionMonitor::default());
     let handle = start_server(
-        Arc::clone(&lib),
+        lib,
         ServerConfig {
-            port: 0,
-            dev_assets_dir: None,
-            runtime_path: None,
             config_path: Some(config_path),
+            session_monitor: session_monitor.clone(),
+            ..ServerConfig::default()
         },
     )
     .unwrap();
@@ -1934,7 +2044,7 @@ fn credentials_http_metadata_external_links_and_vault_canary_isolation() {
         .to_string();
 
     // Initialize built-in encrypted vault directly via CredentialStore and bind a secret canary
-    let store = CredentialStore::new(dir.path());
+    let store = CredentialStore::new(dir.path()).with_session_monitor(session_monitor.clone());
     let (_, mut session) = store
         .init_vault("integration-vault-passphrase", KdfParams::default())
         .unwrap();
@@ -2119,14 +2229,15 @@ fn in_app_vault_api_enforces_token_origin_reveal_and_canary_isolation() {
     let dir = TempDir::new().unwrap();
     let db_path = dir.path().join("tablibrary.db");
     let config_path = dir.path().join("config.json");
-    let lib = Arc::new(Mutex::new(Library::open(&db_path, None, None).unwrap()));
+    let lib = Library::open(&db_path, None, None).unwrap();
+    // The vault follows this fake session, not the host's screen lock.
+    let session_monitor = Arc::new(ControlledSessionMonitor::default());
     let handle = start_server(
-        Arc::clone(&lib),
+        lib,
         ServerConfig {
-            port: 0,
-            dev_assets_dir: None,
-            runtime_path: None,
             config_path: Some(config_path),
+            session_monitor: session_monitor.clone(),
+            ..ServerConfig::default()
         },
     )
     .unwrap();
@@ -2161,7 +2272,7 @@ fn in_app_vault_api_enforces_token_origin_reveal_and_canary_isolation() {
         .to_string();
 
     // Pre-initialize fast-KDF vault so test runs quickly while exercising real HTTP unlock.
-    let store = CredentialStore::new(dir.path());
+    let store = CredentialStore::new(dir.path()).with_session_monitor(session_monitor.clone());
     let (_, mut s) = store
         .init_vault(
             "in-app-master-pass-2026",
@@ -2419,20 +2530,12 @@ fn library_archive_snapshot_preserve_and_additive_restore_with_conflict() {
             }
         ]
     });
-    let library = Library::open(&db_path, Some(seed), None).unwrap();
+    let library =
+        Library::open(&db_path, Some(LibraryDocument::parse(seed).unwrap()), None).unwrap();
     let token = library.token().to_string();
 
-    let server_lib = Arc::new(Mutex::new(library));
-    let handle = start_server(
-        Arc::clone(&server_lib),
-        ServerConfig {
-            port: 0,
-            dev_assets_dir: None,
-            runtime_path: None,
-            config_path: None,
-        },
-    )
-    .unwrap();
+    let server_lib_db = library.handle();
+    let handle = start_server(library, ServerConfig::default()).unwrap();
     let port = handle.port();
     let origin = format!("http://127.0.0.1:{port}");
 
@@ -2475,13 +2578,10 @@ fn library_archive_snapshot_preserve_and_additive_restore_with_conflict() {
 
     // Cannot archive last active non-empty library if others are deleted/removed; remove "empty" first then test last-active guard
     {
-        let mut guard = server_lib.lock().unwrap();
+        let mut guard = server_lib_db.connect().unwrap();
         let state = guard.read().unwrap();
         let mut next = state.data.clone();
-        next["workspaces"]
-            .as_array_mut()
-            .unwrap()
-            .retain(|w| w["id"] != "empty");
+        next.workspaces.retain(|w| w.id != "empty");
         guard.save(&next, &state.version).unwrap();
     }
     let (last_status, _, _) = http_request(
@@ -2495,7 +2595,7 @@ fn library_archive_snapshot_preserve_and_additive_restore_with_conflict() {
 
     // Creating >100 full snapshots does NOT prune the library-archive entry
     {
-        let mut guard = server_lib.lock().unwrap();
+        let mut guard = server_lib_db.connect().unwrap();
         for i in 0..105 {
             guard
                 .create_snapshot(Some(&format!("Checkpoint {i}")))
@@ -2650,7 +2750,7 @@ fn legacy_pinned_flag_saves_page_into_pinned_category() {
     let mut library = Library::open(&db_path, Some(seed), None).unwrap();
 
     let state = library.read().unwrap();
-    for tab in state.data["tabs"].as_array().unwrap() {
+    for tab in state.data.to_value().unwrap()["tabs"].as_array().unwrap() {
         assert_eq!(tab["category"], "Pinned");
         assert!(tab.get("pinned").is_none());
     }
@@ -2661,19 +2761,8 @@ fn site_icons_api_saves_validated_icons_without_changing_the_library_revision() 
     let dir = TempDir::new().unwrap();
     let db_path = dir.path().join("icons.db");
     let seed = normalize_library(fixture(), None).unwrap();
-    let library = Arc::new(Mutex::new(
-        Library::open_with_seed(&db_path, None, None, || Ok(Some(seed))).unwrap(),
-    ));
-    let handle = start_server(
-        library,
-        ServerConfig {
-            port: 0,
-            dev_assets_dir: None,
-            runtime_path: None,
-            config_path: None,
-        },
-    )
-    .unwrap();
+    let library = Library::open_with_seed(&db_path, None, None, || Ok(Some(seed))).unwrap();
+    let handle = start_server(library, ServerConfig::default()).unwrap();
     let port = handle.port();
     let origin = format!("http://127.0.0.1:{port}");
     let (_, _, lib_body) = http_request(port, "GET", "/api/library", &[], None);
@@ -2728,4 +2817,400 @@ fn site_icons_api_saves_validated_icons_without_changing_the_library_revision() 
     let (_, _, after_body) = http_request(port, "GET", "/api/library", &[], None);
     let after: Value = serde_json::from_str(&after_body).unwrap();
     assert_eq!(after["version"], initial["version"]);
+}
+
+#[test]
+fn moving_a_category_and_merging_libraries_persist_atomically_with_snapshot_restore() {
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("merge-category.db");
+    let page = |id: &str, ws: &str, title: &str, url: &str, category: &str| {
+        json!({
+            "libraryId": id, "workspaceId": ws, "title": title, "url": url,
+            "category": category, "groupId": -1, "tags": []
+        })
+    };
+    let seed = json!({
+        "schemaVersion": 1,
+        "workspaces": [
+            { "id": "work", "name": "Work", "color": 210, "archived": false },
+            { "id": "personal", "name": "Personal", "color": 158, "archived": false }
+        ],
+        "groups": [],
+        "tabs": [
+            page("p-1", "work", "SQLite Docs", "https://sqlite.org/docs.html", "Databases"),
+            page("p-2", "work", "Runbook", "https://example.com/runbook", "Ops"),
+            page("p-3", "personal", "Home Lab", "https://example.com/homelab", "Infra")
+        ]
+    });
+    let library =
+        Library::open(&db_path, Some(LibraryDocument::parse(seed).unwrap()), None).unwrap();
+    let token = library.token().to_string();
+    let server_lib = library;
+    let handle = start_server(server_lib, ServerConfig::default()).unwrap();
+    let port = handle.port();
+    let origin = format!("http://127.0.0.1:{port}");
+    let auth = [("Origin", origin.as_str()), ("X-Library-Token", &token)];
+    let put = |body: Value| -> Value {
+        let (status, _, resp) =
+            http_request(port, "PUT", "/api/library", &auth, Some(&body.to_string()));
+        assert_eq!(status, 200, "{resp}");
+        serde_json::from_str(&resp).unwrap()
+    };
+    let page_of = |state: &Value, id: &str| -> Value {
+        state["data"]["tabs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["libraryId"] == id)
+            .unwrap()
+            .clone()
+    };
+    let workspace_ids = |state: &Value| -> Vec<String> {
+        let mut ids: Vec<String> = state["data"]["workspaces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| w["id"].as_str().unwrap().to_string())
+            .collect();
+        ids.sort();
+        ids
+    };
+
+    let (_, _, initial_body) = http_request(port, "GET", "/api/library", &[], None);
+    let initial: Value = serde_json::from_str(&initial_body).unwrap();
+
+    let mut move_data = initial["data"].clone();
+    move_data["workspaces"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "id": "research", "name": "Research", "archived": false }));
+    for tab in move_data["tabs"].as_array_mut().unwrap() {
+        if tab["libraryId"] == "p-1" {
+            tab["workspaceId"] = json!("research");
+        }
+    }
+    let moved = put(json!({
+        "data": move_data,
+        "version": initial["version"],
+        "snapshotLabel": "Before moving “Databases” → Research"
+    }));
+    assert_eq!(workspace_ids(&moved), ["personal", "research", "work"]);
+    assert_eq!(page_of(&moved, "p-1")["workspaceId"], "research");
+
+    let mut merge_data = moved["data"].clone();
+    for tab in merge_data["tabs"].as_array_mut().unwrap() {
+        if tab["workspaceId"] == "work" || tab["workspaceId"] == "personal" {
+            tab["workspaceId"] = json!("combined");
+        }
+    }
+    merge_data["workspaces"] = json!([
+        {
+            "id": "combined", "name": "Combined", "color": 252, "archived": false,
+            "categoryOrder": ["Infra", "Ops"]
+        },
+        { "id": "research", "name": "Research", "archived": false }
+    ]);
+    let merged = put(json!({
+        "data": merge_data,
+        "version": moved["version"],
+        "snapshotLabel": "Before merging “Work” + “Personal” → “Combined”"
+    }));
+    assert_eq!(workspace_ids(&merged), ["combined", "research"]);
+    assert_eq!(
+        merged["data"]["workspaces"][0]["categoryOrder"],
+        json!(["Infra", "Ops"])
+    );
+    let combined_pages = merged["data"]["tabs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|t| t["workspaceId"] == "combined")
+        .count();
+    assert_eq!(combined_pages, 2);
+
+    let (_, _, hist_body) = http_request(port, "GET", "/api/history?limit=100", &[], None);
+    let hist: Value = serde_json::from_str(&hist_body).unwrap();
+    let merge_snapshot_id = hist["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| {
+            e["label"]
+                .as_str()
+                .is_some_and(|l| l.contains("Before merging"))
+        })
+        .expect("labeled merge snapshot")["id"]
+        .clone();
+    let (restore_status, _, restore_body) = http_request(
+        port,
+        "POST",
+        &format!("/api/history/{merge_snapshot_id}/restore"),
+        &auth,
+        None,
+    );
+    assert_eq!(restore_status, 200, "{restore_body}");
+    let restored: Value = serde_json::from_str(&restore_body).unwrap();
+    assert_eq!(workspace_ids(&restored), ["personal", "research", "work"]);
+    assert_eq!(page_of(&restored, "p-1")["workspaceId"], "research");
+
+    let mut order_data = restored["data"].clone();
+    for ws in order_data["workspaces"].as_array_mut().unwrap() {
+        if ws["id"] == "work" {
+            ws["categoryOrder"] = json!(["Ops", "Databases"]);
+        }
+    }
+    put(json!({
+        "data": order_data,
+        "version": restored["version"],
+        "skipSnapshot": true
+    }));
+
+    handle.shutdown();
+    handle.join();
+    let mut reopened = Library::open(&db_path, None, None).unwrap();
+    let reopened_state = reopened.read().unwrap();
+    let work = reopened_state.data.workspace("work").unwrap();
+    assert_eq!(work.extra["categoryOrder"], json!(["Ops", "Databases"]));
+}
+
+#[test]
+fn every_dashboard_module_and_stylesheet_is_served_with_its_type() {
+    let dir = TempDir::new().unwrap();
+    let library = Library::open(&dir.path().join("assets.db"), None, None).unwrap();
+    let handle = start_server(library, ServerConfig::default()).unwrap();
+    let port = handle.port();
+    let base = url::Url::parse("http://dashboard.invalid/").unwrap();
+    let import_re = ["from \"", "import(\""];
+
+    let mut pending = vec!["/app.js".to_string()];
+    let mut served = std::collections::BTreeSet::new();
+    while let Some(path) = pending.pop() {
+        if !served.insert(path.clone()) {
+            continue;
+        }
+        let (status, head, body) = http_request(port, "GET", &path, &[], None);
+        assert_eq!(status, 200, "{path} is not served");
+        assert!(
+            head.to_ascii_lowercase()
+                .contains("content-type: text/javascript"),
+            "{path} is not served as JavaScript"
+        );
+        let module_url = base.join(&path).unwrap();
+        for marker in import_re {
+            for (start, _) in body.match_indices(marker) {
+                let rest = &body[start + marker.len()..];
+                let spec = &rest[..rest.find('"').unwrap()];
+                if spec.starts_with('.') {
+                    pending.push(module_url.join(spec).unwrap().path().to_string());
+                }
+            }
+        }
+    }
+    assert!(served.len() > 20, "only {} modules found", served.len());
+
+    let (_, _, index) = http_request(port, "GET", "/", &[], None);
+    let mut sheets = 0;
+    for (at, _) in index.match_indices("rel=\"stylesheet\" href=\"") {
+        let rest = &index[at + "rel=\"stylesheet\" href=\"".len()..];
+        let href = &rest[..rest.find('"').unwrap()];
+        let (status, head, _) = http_request(port, "GET", href, &[], None);
+        assert_eq!(status, 200, "{href} is not served");
+        assert!(
+            head.to_ascii_lowercase().contains("content-type: text/css"),
+            "{href} is not CSS"
+        );
+        sheets += 1;
+    }
+    assert!(
+        sheets >= 2,
+        "expected the shared tokens and dashboard styles"
+    );
+    handle.shutdown();
+    handle.join();
+}
+
+#[test]
+fn staged_extension_includes_every_file_the_browser_loads() {
+    let dir = TempDir::new().unwrap();
+    let ext_dir = dir.path().join("extension");
+    stage_extension(&ext_dir, 8765).unwrap();
+    let manifest: Value =
+        serde_json::from_str(&fs::read_to_string(ext_dir.join("manifest.json")).unwrap()).unwrap();
+    let quoted_after = |text: &str, marker: &str| -> Vec<String> {
+        text.match_indices(marker)
+            .map(|(at, _)| {
+                let rest = &text[at + marker.len()..];
+                rest[..rest.find('"').unwrap()].to_string()
+            })
+            .collect()
+    };
+
+    let mut stylesheets = Vec::new();
+    let mut pending = vec![
+        manifest["background"]["service_worker"]
+            .as_str()
+            .unwrap()
+            .to_string(),
+    ];
+    let popup = fs::read_to_string(ext_dir.join("popup.html")).unwrap();
+    pending.extend(quoted_after(&popup, "<script type=\"module\" src=\""));
+    stylesheets.extend(quoted_after(&popup, "rel=\"stylesheet\" href=\""));
+    for sheet in &stylesheets {
+        assert!(
+            ext_dir.join(sheet).is_file(),
+            "staged extension is missing {sheet}"
+        );
+    }
+    assert!(stylesheets.iter().any(|s| s == "design-tokens.css"));
+    let base = url::Url::parse("chrome-extension://staged/").unwrap();
+    let mut loaded = std::collections::BTreeSet::new();
+    while let Some(rel) = pending.pop() {
+        if !loaded.insert(rel.clone()) {
+            continue;
+        }
+        let source = fs::read_to_string(ext_dir.join(&rel))
+            .unwrap_or_else(|_| panic!("staged extension is missing {rel}"));
+        let module_url = base.join(&rel).unwrap();
+        let mut specs = quoted_after(&source, "from \"");
+        specs.extend(quoted_after(&source, "files: [\""));
+        specs.extend(quoted_after(&source, "js: [\""));
+        for spec in specs {
+            let resolved = module_url.join(&spec).unwrap();
+            pending.push(resolved.path().trim_start_matches('/').to_string());
+        }
+    }
+    for expected in [
+        "background-service.js",
+        "vault-bridge.js",
+        "autofill.js",
+        "config.js",
+        "content-monitor.js",
+        "popup.js",
+    ] {
+        assert!(
+            loaded.contains(expected),
+            "{expected} not reached: {loaded:?}"
+        );
+    }
+}
+
+#[test]
+fn a_database_from_a_newer_tablibrary_is_refused_without_changes() {
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("newer.db");
+    let seed = normalize_library(fixture(), None).unwrap();
+    let mut library = Library::open(&db_path, Some(seed), None).unwrap();
+    let version_written: i64 = library
+        .connection()
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert!(version_written >= 1, "new databases record their schema");
+    let before = library.read().unwrap().data;
+    drop(library);
+
+    let newer = version_written + 1;
+    Connection::open(&db_path)
+        .unwrap()
+        .pragma_update(None, "user_version", newer)
+        .unwrap();
+
+    let err = Library::open(&db_path, None, None)
+        .err()
+        .expect("a newer schema must not open");
+    assert!(
+        err.to_string().contains("Update TabLibrary"),
+        "unexpected error: {err}"
+    );
+    let raw = Connection::open(&db_path).unwrap();
+    let still: i64 = raw
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(still, newer);
+    let pages: i64 = raw
+        .query_row("SELECT COUNT(*) FROM pages", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(pages, before.tabs.len() as i64);
+}
+
+#[test]
+fn requests_never_recreate_a_library_removed_while_serving() {
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("served.db");
+    let library = Library::open(
+        &db_path,
+        Some(normalize_library(fixture(), None).unwrap()),
+        None,
+    )
+    .unwrap();
+    let handle = start_server(library, ServerConfig::default()).unwrap();
+    let port = handle.port();
+    let (status, _, _) = http_request(port, "GET", "/api/library", &[], None);
+    assert_eq!(status, 200);
+
+    for suffix in ["", "-wal", "-shm"] {
+        let file = dir.path().join(format!("served.db{suffix}"));
+        if file.exists() {
+            fs::remove_file(&file).unwrap();
+        }
+    }
+    let (status, _, body) = http_request(port, "GET", "/api/library", &[], None);
+    assert_eq!(status, 500, "{body}");
+    assert!(
+        !db_path.exists(),
+        "a request recreated the removed database"
+    );
+    handle.shutdown();
+    handle.join();
+}
+
+#[test]
+fn concurrent_saves_with_the_same_version_let_exactly_one_win() {
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("concurrent.db");
+    let library = Library::open(
+        &db_path,
+        Some(normalize_library(fixture(), None).unwrap()),
+        None,
+    )
+    .unwrap();
+    let token = library.token().to_string();
+    let handle = start_server(library, ServerConfig::default()).unwrap();
+    let port = handle.port();
+    let origin = format!("http://127.0.0.1:{port}");
+    let (_, _, body) = http_request(port, "GET", "/api/library", &[], None);
+    let initial: Value = serde_json::from_str(&body).unwrap();
+
+    let statuses: Vec<u16> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..4)
+            .map(|n| {
+                let mut data = initial["data"].clone();
+                data["tabs"][0]["title"] = json!(format!("Writer {n}"));
+                let payload = json!({ "data": data, "version": initial["version"] }).to_string();
+                let (origin, token) = (origin.clone(), token.clone());
+                scope.spawn(move || {
+                    http_request(
+                        port,
+                        "PUT",
+                        "/api/library",
+                        &[("Origin", &origin), ("X-Library-Token", &token)],
+                        Some(&payload),
+                    )
+                    .0
+                })
+            })
+            .collect();
+        workers.into_iter().map(|w| w.join().unwrap()).collect()
+    });
+    assert_eq!(
+        statuses.iter().filter(|&&s| s == 200).count(),
+        1,
+        "{statuses:?}"
+    );
+    assert_eq!(
+        statuses.iter().filter(|&&s| s == 409).count(),
+        3,
+        "{statuses:?}"
+    );
+    handle.shutdown();
+    handle.join();
 }

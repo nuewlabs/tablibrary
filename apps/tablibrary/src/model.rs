@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use crate::document::{LibraryDocument, NO_GROUP, Page};
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 use std::fmt;
@@ -13,6 +14,8 @@ use uuid::Uuid;
 pub const DEFAULT_WORKSPACE_ID: &str = "default";
 pub const DEFAULT_WORKSPACE_NAME: &str = "Default";
 pub const DEFAULT_CATEGORY: &str = "Needs Review";
+/// Where a page added one at a time lands unless a category is given.
+pub const INBOX_CATEGORY: &str = "Inbox";
 pub const PINNED_CATEGORY: &str = "Pinned";
 pub const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_NOTE_BYTES: usize = 256 * 1024;
@@ -42,8 +45,27 @@ const ALLOWED_SCHEMES: &[&str] = &[
     "file",
 ];
 
-pub fn is_pinned_tab(tab: &Value) -> bool {
-    tab.get("category").and_then(Value::as_str).map(str::trim) == Some(PINNED_CATEGORY)
+/// Categories that hold pages still waiting to be organized.
+pub fn is_triage_category(category: &str) -> bool {
+    category == DEFAULT_CATEGORY || category == INBOX_CATEGORY
+}
+
+/// Accepts the URLs a saved page may have: parseable, bounded, and using a
+/// scheme browsers export (web, browser, extension, or file pages).
+pub fn validate_page_url(raw_url: &str) -> Result<(), LibraryError> {
+    if raw_url.chars().count() > 65536 {
+        return Err(LibraryError::Validation(
+            "Page URLs must be text of at most 65536 characters.".into(),
+        ));
+    }
+    let parsed = Url::parse(raw_url)
+        .map_err(|_| LibraryError::Validation("Every page must have a valid URL.".into()))?;
+    if !ALLOWED_SCHEMES.contains(&parsed.scheme()) {
+        return Err(LibraryError::Validation(
+            "Unsupported page URL scheme.".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Category a page is stored under. A legacy `pinned: true` flag (old
@@ -213,308 +235,6 @@ impl From<serde_json::Error> for LibraryError {
     }
 }
 
-pub fn empty_library() -> Value {
-    json!({
-        "schemaVersion": 1,
-        "workspaces": [{
-            "id": DEFAULT_WORKSPACE_ID,
-            "name": DEFAULT_WORKSPACE_NAME,
-            "archived": false
-        }],
-        "groups": [],
-        "tabs": []
-    })
-}
-
-pub fn without_keys(obj: &Map<String, Value>, keys: &[&str]) -> Map<String, Value> {
-    obj.iter()
-        .filter(|(k, _)| !keys.contains(&k.as_str()))
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect()
-}
-
-pub fn validate_value(data: &Value) -> Result<(), LibraryError> {
-    let root = data
-        .as_object()
-        .ok_or_else(|| LibraryError::Validation("Expected a schemaVersion 1 tab export.".into()))?;
-    if root.get("schemaVersion").and_then(Value::as_i64) != Some(1) {
-        return Err(LibraryError::Validation(
-            "Expected a schemaVersion 1 tab export.".into(),
-        ));
-    }
-
-    let workspaces = root
-        .get("workspaces")
-        .and_then(Value::as_array)
-        .ok_or_else(|| {
-            LibraryError::Validation("The library must contain 1 to 100 workspaces.".into())
-        })?;
-    if workspaces.is_empty() || workspaces.len() > 100 {
-        return Err(LibraryError::Validation(
-            "The library must contain 1 to 100 workspaces.".into(),
-        ));
-    }
-
-    let mut workspace_ids = HashSet::new();
-    let mut workspace_names = HashSet::new();
-    let mut active_workspaces = 0usize;
-
-    for ws in workspaces {
-        let ws_obj = ws
-            .as_object()
-            .ok_or_else(|| LibraryError::Validation("Every workspace must be an object.".into()))?;
-        let id = ws_obj.get("id").and_then(Value::as_str).ok_or_else(|| {
-            LibraryError::Validation("Every workspace must have a unique ID.".into())
-        })?;
-        if id.trim().is_empty() || id.chars().count() > 64 || !workspace_ids.insert(id.to_string())
-        {
-            return Err(LibraryError::Validation(
-                "Every workspace must have a unique ID.".into(),
-            ));
-        }
-        if id.eq_ignore_ascii_case("all") || id.contains('/') {
-            return Err(LibraryError::Validation(
-                "Workspace handle cannot be 'all' or contain '/'.".into(),
-            ));
-        }
-
-        let name = ws_obj.get("name").and_then(Value::as_str).ok_or_else(|| {
-            LibraryError::Validation(
-                "Every workspace needs a name of at most 80 characters.".into(),
-            )
-        })?;
-        if name.trim().is_empty() || name.chars().count() > 80 {
-            return Err(LibraryError::Validation(
-                "Every workspace needs a name of at most 80 characters.".into(),
-            ));
-        }
-        let name_key = name.trim().to_lowercase();
-        if !workspace_names.insert(name_key) {
-            return Err(LibraryError::Validation(
-                "Workspace names must be unique.".into(),
-            ));
-        }
-
-        if let Some(color) = ws_obj.get("color")
-            && !color.is_null()
-        {
-            let hue = color.as_i64().ok_or_else(|| {
-                LibraryError::Validation(
-                    "Workspace color must be an integer between 0 and 359.".into(),
-                )
-            })?;
-            if !(0..=359).contains(&hue) {
-                return Err(LibraryError::Validation(
-                    "Workspace color must be an integer between 0 and 359.".into(),
-                ));
-            }
-        }
-
-        if let Some(pinned_cats) = ws_obj.get("pinnedCategories")
-            && !pinned_cats.is_null()
-        {
-            let arr = pinned_cats.as_array().ok_or_else(|| {
-                LibraryError::Validation("Workspace pinnedCategories must be an array.".into())
-            })?;
-            for item in arr {
-                let name = item.as_str().ok_or_else(|| {
-                    LibraryError::Validation(
-                        "Every pinned category must be a non-empty string.".into(),
-                    )
-                })?;
-                if name.trim().is_empty() || name.chars().count() > 160 {
-                    return Err(LibraryError::Validation(
-                        "Pinned category names must be 1 to 160 characters.".into(),
-                    ));
-                }
-            }
-        }
-
-        let archived = match ws_obj.get("archived") {
-            None => false,
-            Some(v) => v.as_bool().ok_or_else(|| {
-                LibraryError::Validation("Workspace archived flag must be a boolean.".into())
-            })?,
-        };
-        if !archived {
-            active_workspaces += 1;
-        }
-    }
-
-    if active_workspaces < 1 {
-        return Err(LibraryError::Validation(
-            "At least one active workspace is required.".into(),
-        ));
-    }
-
-    let groups = root
-        .get("groups")
-        .and_then(Value::as_array)
-        .ok_or_else(|| {
-            LibraryError::Validation("The library must contain tabs and groups arrays.".into())
-        })?;
-    let tabs = root.get("tabs").and_then(Value::as_array).ok_or_else(|| {
-        LibraryError::Validation("The library must contain tabs and groups arrays.".into())
-    })?;
-
-    let mut group_ids = HashSet::new();
-    for group in groups {
-        let group_obj = group.as_object().ok_or_else(|| {
-            LibraryError::Validation("Every group must have a unique integer ID.".into())
-        })?;
-        let gid = group_obj.get("id").and_then(Value::as_i64).ok_or_else(|| {
-            LibraryError::Validation("Every group must have a unique integer ID.".into())
-        })?;
-        if !group_ids.insert(gid) {
-            return Err(LibraryError::Validation(
-                "Every group must have a unique integer ID.".into(),
-            ));
-        }
-    }
-
-    let mut seen_ids = HashSet::new();
-    for tab in tabs {
-        let tab_obj = tab
-            .as_object()
-            .ok_or_else(|| LibraryError::Validation("Every page must be an object.".into()))?;
-
-        let library_id = tab_obj
-            .get("libraryId")
-            .and_then(Value::as_str)
-            .ok_or_else(|| {
-                LibraryError::Validation("Every page must have a unique libraryId.".into())
-            })?;
-        if library_id.is_empty()
-            || library_id.chars().count() > 128
-            || !seen_ids.insert(library_id.to_string())
-        {
-            return Err(LibraryError::Validation(
-                "Every page must have a unique libraryId.".into(),
-            ));
-        }
-
-        let workspace_id = tab_obj
-            .get("workspaceId")
-            .and_then(Value::as_str)
-            .ok_or_else(|| {
-                LibraryError::Validation("Every page must belong to an existing workspace.".into())
-            })?;
-        if !workspace_ids.contains(workspace_id) {
-            return Err(LibraryError::Validation(
-                "Every page must belong to an existing workspace.".into(),
-            ));
-        }
-
-        let group_id = tab_obj
-            .get("groupId")
-            .and_then(Value::as_i64)
-            .ok_or_else(|| {
-                LibraryError::Validation(
-                    "Page group IDs must refer to an existing group or be -1.".into(),
-                )
-            })?;
-        if group_id != -1 && !group_ids.contains(&group_id) {
-            return Err(LibraryError::Validation(
-                "Page group IDs must refer to an existing group or be -1.".into(),
-            ));
-        }
-
-        let category = tab_obj
-            .get("category")
-            .and_then(Value::as_str)
-            .ok_or_else(|| {
-                LibraryError::Validation(
-                    "Every page needs a category of at most 160 characters.".into(),
-                )
-            })?;
-        if category.trim().is_empty() || category.chars().count() > 160 {
-            return Err(LibraryError::Validation(
-                "Every page needs a category of at most 160 characters.".into(),
-            ));
-        }
-
-        match tab_obj.get("title") {
-            Some(Value::Null) => {}
-            Some(Value::String(title)) if title.chars().count() <= 4096 => {}
-            _ => {
-                return Err(LibraryError::Validation(
-                    "Page titles must be text of at most 4096 characters.".into(),
-                ));
-            }
-        }
-
-        match tab_obj.get("url") {
-            Some(Value::Null) => {}
-            Some(Value::String(raw_url)) => {
-                if raw_url.chars().count() > 65536 {
-                    return Err(LibraryError::Validation(
-                        "Page URLs must be text of at most 65536 characters.".into(),
-                    ));
-                }
-                let parsed = Url::parse(raw_url).map_err(|_| {
-                    LibraryError::Validation("Every page must have a valid URL.".into())
-                })?;
-                if !ALLOWED_SCHEMES.contains(&parsed.scheme()) {
-                    return Err(LibraryError::Validation(
-                        "Unsupported page URL scheme.".into(),
-                    ));
-                }
-            }
-            _ => {
-                return Err(LibraryError::Validation(
-                    "Every page must have a valid URL.".into(),
-                ));
-            }
-        }
-
-        let tags = tab_obj
-            .get("tags")
-            .and_then(Value::as_array)
-            .ok_or_else(|| {
-                LibraryError::Validation("Tags must be a list of up to 64 nonempty labels.".into())
-            })?;
-        if tags.len() > MAX_TAGS {
-            return Err(LibraryError::Validation(
-                "Tags must be a list of up to 64 nonempty labels.".into(),
-            ));
-        }
-        for tag in tags {
-            let text = tag.as_str().ok_or_else(|| {
-                LibraryError::Validation("Tags must be a list of up to 64 nonempty labels.".into())
-            })?;
-            if text.trim().is_empty() || text.chars().count() > MAX_TAG_CHARS {
-                return Err(LibraryError::Validation(
-                    "Tags must be a list of up to 64 nonempty labels.".into(),
-                ));
-            }
-        }
-
-        if let Some(note_val) = tab_obj.get("notesMarkdown")
-            && !note_val.is_null()
-        {
-            let text = note_val
-                .as_str()
-                .ok_or_else(|| LibraryError::Validation("Page notes must be text.".into()))?;
-            validate_note_markdown(text)?;
-        }
-
-        if let Some(updated_val) = tab_obj.get("noteUpdatedAt")
-            && !updated_val.is_null()
-        {
-            let text = updated_val
-                .as_str()
-                .ok_or_else(|| LibraryError::Validation("noteUpdatedAt must be text.".into()))?;
-            if text.chars().count() > 64 {
-                return Err(LibraryError::Validation(
-                    "noteUpdatedAt must be at most 64 characters.".into(),
-                ));
-            }
-        }
-    }
-
-    Ok(())
-}
-
 pub fn validate_note_markdown(raw: &str) -> Result<Option<String>, LibraryError> {
     if raw.len() > MAX_NOTE_BYTES {
         return Err(LibraryError::Validation(format!(
@@ -539,13 +259,24 @@ pub fn clean_tag(raw: &str) -> Result<String, LibraryError> {
 }
 
 pub fn normalize_tags_array(arr: &[Value]) -> Result<Vec<String>, LibraryError> {
-    let mut out = Vec::with_capacity(arr.len());
+    let raw = arr
+        .iter()
+        .map(|item| {
+            item.as_str()
+                .ok_or_else(|| LibraryError::Validation("Tags must be a list of strings.".into()))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    normalize_tags(raw)
+}
+
+/// Cleans tags, drops case-insensitive repeats, and enforces the tag limit.
+pub fn normalize_tags<'a>(
+    raw: impl IntoIterator<Item = &'a str>,
+) -> Result<Vec<String>, LibraryError> {
+    let mut out = Vec::new();
     let mut seen = HashSet::new();
-    for item in arr {
-        let raw = item
-            .as_str()
-            .ok_or_else(|| LibraryError::Validation("Tags must be a list of strings.".into()))?;
-        let cleaned = clean_tag(raw)?;
+    for tag in raw {
+        let cleaned = clean_tag(tag)?;
         if seen.insert(cleaned.to_lowercase()) {
             out.push(cleaned);
         }
@@ -558,52 +289,6 @@ pub fn normalize_tags_array(arr: &[Value]) -> Result<Vec<String>, LibraryError> 
     Ok(out)
 }
 
-pub fn find_workspace<'a>(data: &'a Value, handle: &str) -> Result<&'a Value, LibraryError> {
-    data.get("workspaces")
-        .and_then(Value::as_array)
-        .and_then(|arr| {
-            arr.iter().find(|w| {
-                w.get("id")
-                    .and_then(Value::as_str)
-                    .is_some_and(|id| id.eq_ignore_ascii_case(handle))
-            })
-        })
-        .ok_or_else(|| LibraryError::NotFound(format!("Workspace '{handle}' not found.")))
-}
-
-pub fn workspace_tabs(data: &Value, ws_id: &str) -> Vec<Value> {
-    data.get("tabs")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter(|t| t.get("workspaceId").and_then(Value::as_str) == Some(ws_id))
-                .cloned()
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-pub fn workspace_groups(data: &Value, tabs: &[Value]) -> Vec<Value> {
-    let group_ids: HashSet<i64> = tabs
-        .iter()
-        .filter_map(|t| t.get("groupId").and_then(Value::as_i64))
-        .filter(|&gid| gid != -1)
-        .collect();
-    data.get("groups")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter(|g| {
-                    g.get("id")
-                        .and_then(Value::as_i64)
-                        .is_some_and(|gid| group_ids.contains(&gid))
-                })
-                .cloned()
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 pub fn new_page_record(
     ws_id: &str,
     index: usize,
@@ -612,23 +297,26 @@ pub fn new_page_record(
     category: &str,
     tags: Vec<String>,
     saved_at: &str,
-) -> (String, Value) {
-    let library_id = Uuid::new_v4().to_string();
-    let record = json!({
-        "libraryId": library_id,
-        "workspaceId": ws_id,
-        "id": Value::Null,
-        "windowId": Value::Null,
-        "index": index,
-        "groupId": -1,
-        "incognito": false,
-        "title": title,
-        "url": url,
-        "category": category,
-        "tags": tags,
-        "savedAt": saved_at
-    });
-    (library_id, record)
+) -> Page {
+    let extra = Map::from_iter([
+        ("id".to_string(), Value::Null),
+        ("windowId".to_string(), Value::Null),
+        ("index".to_string(), json!(index)),
+        ("incognito".to_string(), Value::Bool(false)),
+        ("savedAt".to_string(), json!(saved_at)),
+    ]);
+    Page {
+        library_id: Uuid::new_v4().to_string(),
+        workspace_id: ws_id.to_string(),
+        group_id: NO_GROUP,
+        category: category.to_string(),
+        title: Some(title.to_string()),
+        url: Some(url.to_string()),
+        tags,
+        notes_markdown: None,
+        note_updated_at: None,
+        extra,
+    }
 }
 
 fn is_valid_icon_host(host: &str) -> bool {
@@ -684,10 +372,12 @@ pub fn validate_site_icons(value: &Value) -> Result<Vec<(String, String)>, Libra
         .collect()
 }
 
+/// Reads an imported or older library: fills in a default workspace, groups,
+/// page IDs, and missing workspace or category assignments, then parses it.
 pub fn normalize_library(
     mut data: Value,
     default_category: Option<&str>,
-) -> Result<Value, LibraryError> {
+) -> Result<LibraryDocument, LibraryError> {
     let root = data
         .as_object_mut()
         .ok_or_else(|| LibraryError::Validation("Expected a tab export object.".into()))?;
@@ -776,14 +466,13 @@ pub fn normalize_library(
         }
     }
 
-    validate_value(&data)?;
-    Ok(data)
+    LibraryDocument::parse(data)
 }
 
 pub fn read_json_library(
     path: &Path,
     default_category: Option<&str>,
-) -> Result<Value, LibraryError> {
+) -> Result<LibraryDocument, LibraryError> {
     let raw = fs::read_to_string(path)?;
     let parsed: Value = serde_json::from_str(&raw)?;
     normalize_library(parsed, default_category)
@@ -792,7 +481,7 @@ pub fn read_json_library(
 pub fn load_seed_library(
     candidates: &[PathBuf],
     default_category: &str,
-) -> Result<Option<(PathBuf, Value)>, LibraryError> {
+) -> Result<Option<(PathBuf, LibraryDocument)>, LibraryError> {
     for path in candidates {
         match read_json_library(path, Some(default_category)) {
             Ok(data) => return Ok(Some((path.clone(), data))),

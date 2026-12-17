@@ -54,7 +54,9 @@ cargo run --locked --manifest-path apps/tablibrary/Cargo.toml -- serve --dev
 The Deno suites run the release binary, so build it first. Set
 `TABLIBRARY_CHROMIUM` to the Chrome for Testing executable for the staged
 extension test. The browser suites require Chromium and use temporary data
-directories and browser profiles.
+directories and browser profiles. The vault end-to-end tests use the real OS
+session, so run them with the desktop unlocked; the Rust tests use a
+`ControlledSessionMonitor` and pass either way.
 
 ```sh
 deno lint apps/tablibrary apps/browser-extension ops/github
@@ -85,8 +87,9 @@ record.
 
 - **Branch from `main`** in your fork. `main` accepts changes only through
   pull requests.
-- **CI runs the checks above** on every pull request and builds the locked
-  release on Rust 1.89 and stable. Both required jobs must pass.
+- **CI runs the checks above** on every pull request, checks that every
+  target compiles on Rust 1.89, and builds the locked release on stable.
+  Both required jobs must pass.
 - **The CLA check** asks each commit author who has not yet accepted the CLA
   to reply with the exact sentence it gives. Commits must use an email linked
   to your GitHub account.
@@ -104,6 +107,10 @@ record.
 - **Keep the contracts stable.** Schema v1 JSON, the SQLite schema, the HTTP
   API, the MCP tools, and the extension messages are shared by the
   dashboard, CLI, extension, and MCP server.
+- **Change the SQLite schema only through a migration.** Append the next
+  numbered `Migration` in `apps/tablibrary/src/storage/migrations.rs` and
+  bump `SCHEMA_VERSION`; never edit a released migration. Older builds refuse
+  databases with a newer schema.
 - **Start every source file with the license header,** in the file's comment
   style, after any `#!` or `<!doctype html>` line:
 

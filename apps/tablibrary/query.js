@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
+// Search parsing and ranking, mirrored by `src/query.rs` for MCP and the API.
+// Both must pass `tests/fixtures/parity.json`.
+
 export const REVIEW_CATEGORY = "Needs Review";
 export const PINNED_CATEGORY = "Pinned";
 

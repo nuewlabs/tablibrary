@@ -1,0 +1,764 @@
+// SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+use crate::model::LibraryError;
+use crate::presence::{PRESENCE_NAME, request_user_presence};
+use crate::vault::{
+    EntryUpsert, GeneratorPolicy, KdfParams, VaultSession, generate_secret,
+    generate_totp_secret_b32, hash_token_sha256, mint_ephemeral_token, qr_svg_path,
+    totp_otpauth_uri,
+};
+use axum::Router;
+use axum::body::Body;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::Response;
+use axum::routing::post;
+use serde_json::{Value, json};
+use subtle::ConstantTimeEq;
+
+use super::credentials::{committed_vault_response, credential_store_for};
+use super::{
+    AppState, VaultWebSession, db_error_response, json_response, map_library_error,
+    read_json_object_body, verify_token,
+};
+
+pub(super) fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/api/vault/status", post(post_vault_status))
+        .route("/api/vault/init", post(post_vault_init))
+        .route("/api/vault/unlock", post(post_vault_unlock))
+        .route("/api/vault/lock", post(post_vault_lock))
+        .route("/api/vault/generate", post(post_vault_generate))
+        .route("/api/vault/entries/list", post(post_vault_entries_list))
+        .route(
+            "/api/vault/entries/{entry_id}/reveal",
+            post(post_vault_entry_reveal),
+        )
+        .route("/api/vault/entries/upsert", post(post_vault_entry_upsert))
+        .route(
+            "/api/vault/entries/{entry_id}/delete",
+            post(post_vault_entry_delete),
+        )
+        .route("/api/vault/bindings/bind", post(post_vault_bind_page))
+        .route("/api/vault/bindings/unbind", post(post_vault_unbind_page))
+        .route("/api/vault/totp/begin", post(post_vault_totp_begin))
+        .route("/api/vault/totp/enable", post(post_vault_totp_enable))
+        .route("/api/vault/totp/disable", post(post_vault_totp_disable))
+        .route("/api/vault/touchid/enable", post(post_vault_touchid_enable))
+        .route(
+            "/api/vault/touchid/disable",
+            post(post_vault_touchid_disable),
+        )
+}
+
+fn verify_vault_request_headers(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<(), Box<Response>> {
+    let origin = headers
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let ok_origin = origin == format!("http://127.0.0.1:{}", state.port)
+        || origin == format!("http://localhost:{}", state.port);
+    if !ok_origin {
+        return Err(Box::new(json_response(
+            StatusCode::FORBIDDEN,
+            json!({ "error": "Vault requests require a matching loopback Origin header." }),
+        )));
+    }
+    if let Some(sfs) = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok())
+        && sfs != "same-origin"
+    {
+        return Err(Box::new(json_response(
+            StatusCode::FORBIDDEN,
+            json!({ "error": "Vault requests require Sec-Fetch-Site: same-origin." }),
+        )));
+    }
+    let ct = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    if !ct.to_ascii_lowercase().starts_with("application/json") {
+        return Err(Box::new(json_response(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            json!({ "error": "Vault requests require Content-Type: application/json." }),
+        )));
+    }
+    Ok(())
+}
+
+fn with_unlocked_vault_session<T, F>(
+    state: &AppState,
+    headers: &HeaderMap,
+    f: F,
+) -> Result<T, Box<Response>>
+where
+    F: FnOnce(&mut VaultSession) -> Result<T, LibraryError>,
+{
+    verify_vault_request_headers(state, headers)?;
+    let provided = headers
+        .get("x-vault-token")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    if provided.is_empty() {
+        return Err(Box::new(json_response(
+            StatusCode::UNAUTHORIZED,
+            json!({ "error": "Vault is locked. Unlock to continue." }),
+        )));
+    }
+    let provided_hash = hash_token_sha256(provided);
+    let mut guard = state
+        .vault_session
+        .lock()
+        .map_err(|_| Box::new(db_error_response()))?;
+    let Some(ref mut active) = *guard else {
+        return Err(Box::new(json_response(
+            StatusCode::UNAUTHORIZED,
+            json!({ "error": "Vault is locked. Unlock to continue." }),
+        )));
+    };
+    if active.session.is_locked() {
+        *guard = None;
+        return Err(Box::new(json_response(
+            StatusCode::UNAUTHORIZED,
+            json!({ "error": "Vault session timed out and locked automatically." }),
+        )));
+    }
+    if !bool::from(active.token_hash.ct_eq(&provided_hash)) {
+        return Err(Box::new(json_response(
+            StatusCode::UNAUTHORIZED,
+            json!({ "error": "Invalid vault session token." }),
+        )));
+    }
+    match f(&mut active.session) {
+        Ok(value) => Ok(value),
+        Err(err) if active.session.is_locked() => {
+            *guard = None;
+            Err(Box::new(json_response(
+                StatusCode::UNAUTHORIZED,
+                json!({ "error": err.to_string() }),
+            )))
+        }
+        Err(err) => Err(Box::new(map_library_error("Vault operation failed", err))),
+    }
+}
+
+fn matches_vault_token(headers: &HeaderMap, session: &VaultWebSession) -> bool {
+    headers
+        .get("x-vault-token")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|token| bool::from(session.token_hash.ct_eq(&hash_token_sha256(token))))
+}
+
+async fn post_vault_status(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(resp) = verify_vault_request_headers(&state, &headers) {
+        return *resp;
+    }
+    let store = match credential_store_for(&state) {
+        Ok(s) => s,
+        Err(resp) => return *resp,
+    };
+    let settings = match store.load_or_create_settings() {
+        Ok(s) => s,
+        Err(err) => return map_library_error("Vault settings failed", err),
+    };
+    let unlocked = {
+        let Ok(mut guard) = state.vault_session.lock() else {
+            return db_error_response();
+        };
+        match guard.as_mut().filter(|s| matches_vault_token(&headers, s)) {
+            Some(active) => match store.session_is_current(&mut active.session) {
+                Ok(true) => true,
+                Ok(false) => {
+                    *guard = None;
+                    false
+                }
+                Err(err) => return map_library_error("Vault status failed", err),
+            },
+            None => false,
+        }
+    };
+    json_response(
+        StatusCode::OK,
+        json!({
+            "initialized": store.vault_exists(),
+            "unlocked": unlocked,
+            "totpEnabled": store.has_totp_enabled().unwrap_or(false),
+            "touchIdEnabled": store.has_user_presence_unlock().unwrap_or(false),
+            "quickUnlockExpiresAt": store.quick_unlock_expires_at(),
+            "idleLockSeconds": settings.idle_lock_seconds
+        }),
+    )
+}
+
+async fn post_vault_init(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    if let Err(resp) = verify_vault_request_headers(&state, &headers) {
+        return *resp;
+    }
+    let store = match credential_store_for(&state) {
+        Ok(s) => s,
+        Err(resp) => return *resp,
+    };
+    let obj = match read_json_object_body(
+        body,
+        8192,
+        "Vault init body is too large.",
+        Some("Passphrase JSON is required."),
+    )
+    .await
+    {
+        Ok(o) => o,
+        Err(resp) => return *resp,
+    };
+    let passphrase = obj.get("passphrase").and_then(Value::as_str).unwrap_or("");
+    let (token, token_hash) = match mint_ephemeral_token() {
+        Ok(pair) => pair,
+        Err(err) => return map_library_error("Token generation failed", err),
+    };
+    let recovery_key = {
+        let Ok(mut guard) = state.vault_session.lock() else {
+            return db_error_response();
+        };
+        let (recovery_key, session) = match store.init_vault(passphrase, KdfParams::default()) {
+            Ok(pair) => pair,
+            Err(err) => return map_library_error("Vault initialization failed", err),
+        };
+        *guard = Some(VaultWebSession {
+            token_hash,
+            session,
+        });
+        recovery_key
+    };
+    json_response(
+        StatusCode::CREATED,
+        committed_vault_response(
+            &store,
+            json!({ "vaultToken": token, "recoveryKey": recovery_key, "unlocked": true }),
+        ),
+    )
+}
+
+async fn post_vault_unlock(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    if let Err(resp) = verify_vault_request_headers(&state, &headers) {
+        return *resp;
+    }
+    let store = match credential_store_for(&state) {
+        Ok(s) => s,
+        Err(resp) => return *resp,
+    };
+    let obj = match read_json_object_body(
+        body,
+        8192,
+        "Vault unlock body is too large.",
+        Some("Unlock credentials JSON is required."),
+    )
+    .await
+    {
+        Ok(o) => o,
+        Err(resp) => return *resp,
+    };
+    let session = if obj.get("quickUnlock").and_then(Value::as_bool) == Some(true) {
+        tokio::task::block_in_place(|| {
+            store.unlock_with_quick_unlock(|| request_user_presence(TOUCH_ID_UNLOCK_REASON))
+        })
+    } else if let Some(recovery_key) = obj
+        .get("recoveryKey")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        store.unlock_with_recovery_key(recovery_key)
+    } else {
+        let passphrase = obj.get("passphrase").and_then(Value::as_str).unwrap_or("");
+        let totp_code = obj
+            .get("totpCode")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let use_presence =
+            totp_code.is_none() && obj.get("userPresence").and_then(Value::as_bool) == Some(true);
+        if use_presence {
+            tokio::task::block_in_place(|| {
+                store.unlock_with_passphrase_and_presence(passphrase, || {
+                    request_user_presence(TOUCH_ID_UNLOCK_REASON)
+                })
+            })
+        } else {
+            store.unlock_with_passphrase(passphrase, totp_code)
+        }
+    };
+    let session = match session {
+        Ok(s) => s,
+        Err(err) => return map_library_error("Vault unlock failed", err),
+    };
+    let (token, token_hash) = match mint_ephemeral_token() {
+        Ok(pair) => pair,
+        Err(err) => return map_library_error("Token generation failed", err),
+    };
+    if let Ok(mut guard) = state.vault_session.lock() {
+        *guard = Some(VaultWebSession {
+            token_hash,
+            session,
+        });
+    }
+    let settings = store.load_or_create_settings().ok();
+    json_response(
+        StatusCode::OK,
+        json!({
+            "vaultToken": token,
+            "unlocked": true,
+            "idleLockSeconds": settings.map(|s| s.idle_lock_seconds).unwrap_or(300)
+        }),
+    )
+}
+
+async fn post_vault_lock(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(resp) = verify_vault_request_headers(&state, &headers) {
+        return *resp;
+    }
+    let has_valid_library_token =
+        headers.contains_key("x-library-token") && verify_token(&state, &headers).is_ok();
+    let Ok(mut guard) = state.vault_session.lock() else {
+        return db_error_response();
+    };
+    let has_valid_vault_token = guard
+        .as_ref()
+        .is_some_and(|s| matches_vault_token(&headers, s));
+    if !has_valid_vault_token && !has_valid_library_token {
+        return json_response(
+            StatusCode::UNAUTHORIZED,
+            json!({ "error": "Authentication required to lock vault." }),
+        );
+    }
+    if let Some(mut active) = guard.take() {
+        active.session.lock();
+    }
+    json_response(StatusCode::OK, json!({ "locked": true }))
+}
+
+async fn post_vault_generate(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let policy =
+        match read_json_object_body(body, 2048, "Generator policy is too large.", None).await {
+            Ok(obj) => {
+                serde_json::from_value::<GeneratorPolicy>(Value::Object(obj)).unwrap_or_default()
+            }
+            Err(_) => GeneratorPolicy::default(),
+        };
+    match with_unlocked_vault_session(&state, &headers, |_| generate_secret(&policy)) {
+        Ok(generated) => json_response(StatusCode::OK, json!({ "generated": generated })),
+        Err(resp) => *resp,
+    }
+}
+
+async fn post_vault_entries_list(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let store = match credential_store_for(&state) {
+        Ok(s) => s,
+        Err(resp) => return *resp,
+    };
+    let settings = match store.load_or_create_settings() {
+        Ok(s) => s,
+        Err(err) => return map_library_error("Vault settings failed", err),
+    };
+    match with_unlocked_vault_session(&state, &headers, |session| {
+        let (entries, bindings) = store.list_entries_and_bindings(session)?;
+        let summaries: Vec<Value> = entries
+            .into_iter()
+            .map(|e| {
+                let linked_pages: Vec<String> = bindings
+                    .iter()
+                    .filter(|b| {
+                        b.library_instance_id == settings.library_instance_id && b.entry_id == e.id
+                    })
+                    .map(|b| b.page_id.clone())
+                    .collect();
+                let preferred_pages: Vec<String> = bindings
+                    .iter()
+                    .filter(|b| {
+                        b.library_instance_id == settings.library_instance_id
+                            && b.entry_id == e.id
+                            && b.preferred
+                    })
+                    .map(|b| b.page_id.clone())
+                    .collect();
+                // Zero passwords or sensitive-note bodies in list responses.
+                json!({
+                    "id": e.id,
+                    "kind": e.kind,
+                    "label": e.label,
+                    "username": e.username,
+                    "hasPassword": e.password.as_ref().is_some_and(|p| !p.is_empty()),
+                    "loginUrl": e.login_url,
+                    "approvedOrigins": e.approved_origins,
+                    "matchPathPrefix": e.match_path_prefix,
+                    "tenantHint": e.tenant_hint,
+                    "linkedPageIds": linked_pages,
+                    "preferredPageIds": preferred_pages,
+                    "updatedAt": e.updated_at
+                })
+            })
+            .collect();
+        Ok(json!({ "entries": summaries }))
+    }) {
+        Ok(payload) => json_response(StatusCode::OK, payload),
+        Err(resp) => *resp,
+    }
+}
+
+async fn post_vault_entry_reveal(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(entry_id): Path<String>,
+) -> Response {
+    let store = match credential_store_for(&state) {
+        Ok(s) => s,
+        Err(resp) => return *resp,
+    };
+    match with_unlocked_vault_session(&state, &headers, |session| {
+        let entries = store.list_entries(session)?;
+        let entry = entries
+            .into_iter()
+            .find(|e| e.id == entry_id)
+            .ok_or_else(|| LibraryError::NotFound(format!("Entry '{entry_id}' not found.")))?;
+        Ok(json!({
+            "entry": {
+                "id": entry.id,
+                "kind": entry.kind,
+                "label": entry.label,
+                "username": entry.username,
+                "password": entry.password,
+                "secureNote": entry.secure_note,
+                "loginUrl": entry.login_url,
+                "approvedOrigins": entry.approved_origins,
+                "matchPathPrefix": entry.match_path_prefix,
+                "tenantHint": entry.tenant_hint,
+                "updatedAt": entry.updated_at
+            }
+        }))
+    }) {
+        Ok(payload) => json_response(StatusCode::OK, payload),
+        Err(resp) => *resp,
+    }
+}
+
+async fn post_vault_entry_upsert(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    if let Err(resp) = verify_vault_request_headers(&state, &headers) {
+        return *resp;
+    }
+    let store = match credential_store_for(&state) {
+        Ok(s) => s,
+        Err(resp) => return *resp,
+    };
+    let obj = match read_json_object_body(
+        body,
+        256 * 1024,
+        "Vault entry payload is too large.",
+        Some("Vault entry JSON is required."),
+    )
+    .await
+    {
+        Ok(o) => o,
+        Err(resp) => return *resp,
+    };
+    let Some(entry_val) = obj.get("entry") else {
+        return json_response(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "entry object is required." }),
+        );
+    };
+    let entry: EntryUpsert = match serde_json::from_value(entry_val.clone()) {
+        Ok(e) => e,
+        Err(err) => {
+            return json_response(
+                StatusCode::BAD_REQUEST,
+                json!({ "error": format!("Invalid vault entry: {err}") }),
+            );
+        }
+    };
+    let bind_page_id = obj
+        .get("bindPageId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let preferred = obj
+        .get("preferred")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+
+    match with_unlocked_vault_session(&state, &headers, |session| {
+        let saved = store.upsert_entry_with_binding(
+            session,
+            entry,
+            bind_page_id.as_deref().map(|id| (id, preferred)),
+        )?;
+        Ok(committed_vault_response(
+            &store,
+            json!({
+                "entry": {
+                    "id": saved.id,
+                    "kind": saved.kind,
+                    "label": saved.label,
+                    "approvedOrigins": saved.approved_origins,
+                    "matchPathPrefix": saved.match_path_prefix
+                }
+            }),
+        ))
+    }) {
+        Ok(payload) => json_response(StatusCode::OK, payload),
+        Err(resp) => *resp,
+    }
+}
+
+async fn post_vault_entry_delete(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(entry_id): Path<String>,
+) -> Response {
+    let store = match credential_store_for(&state) {
+        Ok(s) => s,
+        Err(resp) => return *resp,
+    };
+    match with_unlocked_vault_session(&state, &headers, |session| {
+        store.delete_entry(session, &entry_id)?;
+        Ok(committed_vault_response(
+            &store,
+            json!({ "deleted": true, "entryId": entry_id }),
+        ))
+    }) {
+        Ok(payload) => json_response(StatusCode::OK, payload),
+        Err(resp) => *resp,
+    }
+}
+
+async fn post_vault_bind_page(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    if let Err(resp) = verify_vault_request_headers(&state, &headers) {
+        return *resp;
+    }
+    let store = match credential_store_for(&state) {
+        Ok(s) => s,
+        Err(resp) => return *resp,
+    };
+    let obj = match read_json_object_body(
+        body,
+        4096,
+        "Binding payload is too large.",
+        Some("Binding JSON is required."),
+    )
+    .await
+    {
+        Ok(o) => o,
+        Err(resp) => return *resp,
+    };
+    let page_id = obj.get("pageId").and_then(Value::as_str).unwrap_or("");
+    let entry_id = obj.get("entryId").and_then(Value::as_str).unwrap_or("");
+    let preferred = obj
+        .get("preferred")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if page_id.is_empty() || entry_id.is_empty() {
+        return json_response(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "pageId and entryId are required." }),
+        );
+    }
+    match with_unlocked_vault_session(&state, &headers, |session| {
+        let binding = store.bind_entry_to_page(session, page_id, entry_id, preferred)?;
+        Ok(committed_vault_response(
+            &store,
+            json!({ "binding": binding }),
+        ))
+    }) {
+        Ok(payload) => json_response(StatusCode::OK, payload),
+        Err(resp) => *resp,
+    }
+}
+
+async fn post_vault_unbind_page(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    if let Err(resp) = verify_vault_request_headers(&state, &headers) {
+        return *resp;
+    }
+    let store = match credential_store_for(&state) {
+        Ok(s) => s,
+        Err(resp) => return *resp,
+    };
+    let obj = match read_json_object_body(
+        body,
+        4096,
+        "Unbind payload is too large.",
+        Some("Unbind JSON is required."),
+    )
+    .await
+    {
+        Ok(o) => o,
+        Err(resp) => return *resp,
+    };
+    let page_id = obj.get("pageId").and_then(Value::as_str).unwrap_or("");
+    let entry_id = obj.get("entryId").and_then(Value::as_str).unwrap_or("");
+    if page_id.is_empty() || entry_id.is_empty() {
+        return json_response(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "pageId and entryId are required." }),
+        );
+    }
+    match with_unlocked_vault_session(&state, &headers, |session| {
+        let removed = store.unbind_entry_from_page(session, page_id, entry_id)?;
+        Ok(committed_vault_response(
+            &store,
+            json!({ "unbound": removed }),
+        ))
+    }) {
+        Ok(payload) => json_response(StatusCode::OK, payload),
+        Err(resp) => *resp,
+    }
+}
+
+async fn post_vault_totp_begin(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    match with_unlocked_vault_session(&state, &headers, |_| {
+        let secret = generate_totp_secret_b32()?;
+        let uri = totp_otpauth_uri(&secret, "LocalVault");
+        let (qr_size, qr_path) = qr_svg_path(&uri)?;
+        Ok(json!({
+            "secret": secret,
+            "otpauthUri": uri,
+            "qr": { "size": qr_size, "path": qr_path },
+            "digits": 6,
+            "period": 30
+        }))
+    }) {
+        Ok(payload) => json_response(StatusCode::OK, payload),
+        Err(resp) => *resp,
+    }
+}
+
+async fn post_vault_totp_enable(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    if let Err(resp) = verify_vault_request_headers(&state, &headers) {
+        return *resp;
+    }
+    let store = match credential_store_for(&state) {
+        Ok(s) => s,
+        Err(resp) => return *resp,
+    };
+    let obj = match read_json_object_body(
+        body,
+        4096,
+        "TOTP setup payload is too large.",
+        Some("TOTP secret and 6-digit code are required."),
+    )
+    .await
+    {
+        Ok(o) => o,
+        Err(resp) => return *resp,
+    };
+    let secret = obj.get("secret").and_then(Value::as_str).unwrap_or("");
+    let code = obj.get("code").and_then(Value::as_str).unwrap_or("");
+    let now_epoch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    match with_unlocked_vault_session(&state, &headers, |session| {
+        store.enable_totp(session, secret, code, now_epoch)?;
+        Ok(committed_vault_response(
+            &store,
+            json!({ "totpEnabled": true }),
+        ))
+    }) {
+        Ok(payload) => json_response(StatusCode::OK, payload),
+        Err(resp) => *resp,
+    }
+}
+
+async fn post_vault_totp_disable(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let store = match credential_store_for(&state) {
+        Ok(s) => s,
+        Err(resp) => return *resp,
+    };
+    match with_unlocked_vault_session(&state, &headers, |session| {
+        store.disable_totp(session)?;
+        Ok(committed_vault_response(
+            &store,
+            json!({ "totpEnabled": false }),
+        ))
+    }) {
+        Ok(payload) => json_response(StatusCode::OK, payload),
+        Err(resp) => *resp,
+    }
+}
+
+const TOUCH_ID_UNLOCK_REASON: &str = "unlock your TabLibrary Local Vault";
+
+async fn post_vault_touchid_enable(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let store = match credential_store_for(&state) {
+        Ok(s) => s,
+        Err(resp) => return *resp,
+    };
+    // Check the session first so the OS prompt runs without holding the
+    // vault-session lock.
+    if let Err(resp) = with_unlocked_vault_session(&state, &headers, |_| Ok(json!({}))) {
+        return *resp;
+    }
+    if let Err(err) = tokio::task::block_in_place(|| {
+        request_user_presence(&format!(
+            "turn on {PRESENCE_NAME} unlock for your TabLibrary Local Vault"
+        ))
+    }) {
+        return map_library_error(&format!("{PRESENCE_NAME} approval failed"), err);
+    }
+    let result = with_unlocked_vault_session(&state, &headers, |session| {
+        store.enable_user_presence_unlock(session, || Ok(()))?;
+        Ok(committed_vault_response(
+            &store,
+            json!({ "touchIdEnabled": true }),
+        ))
+    });
+    match result {
+        Ok(payload) => json_response(StatusCode::OK, payload),
+        Err(resp) => *resp,
+    }
+}
+
+async fn post_vault_touchid_disable(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let store = match credential_store_for(&state) {
+        Ok(s) => s,
+        Err(resp) => return *resp,
+    };
+    match with_unlocked_vault_session(&state, &headers, |session| {
+        store.disable_user_presence_unlock(session)?;
+        Ok(committed_vault_response(
+            &store,
+            json!({ "touchIdEnabled": false }),
+        ))
+    }) {
+        Ok(payload) => json_response(StatusCode::OK, payload),
+        Err(resp) => *resp,
+    }
+}

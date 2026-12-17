@@ -282,8 +282,13 @@ export function findMatchingLoginForCapture(
  * - Refuses ambiguous forms (e.g. multiple visible password fields).
  * - Never auto-submits the form and never echoes secret values back.
  */
-export function fillCredentialsInDocument(expectedOrigin, username, password) {
-  const currentHref = String(globalThis.location?.href || "");
+export function fillCredentialsInDocument(
+  expectedOrigin,
+  username,
+  password,
+  page = globalThis,
+) {
+  const currentHref = String(page.location?.href || "");
   let currentParsed;
   try {
     currentParsed = new URL(currentHref);
@@ -317,7 +322,7 @@ export function fillCredentialsInDocument(expectedOrigin, username, password) {
     };
   }
 
-  const doc = globalThis.document;
+  const doc = page.document;
   if (!doc) {
     return {
       ok: false,
@@ -335,8 +340,8 @@ export function fillCredentialsInDocument(expectedOrigin, username, password) {
     }
     const type = String(el.type || "").toLowerCase();
     if (type === "hidden") return false;
-    if (typeof globalThis.getComputedStyle === "function") {
-      const style = globalThis.getComputedStyle(el);
+    if (typeof page.getComputedStyle === "function") {
+      const style = page.getComputedStyle(el);
       if (
         style &&
         (style.display === "none" ||
@@ -373,7 +378,7 @@ export function fillCredentialsInDocument(expectedOrigin, username, password) {
       // Ignore focus failures in non-focused documents.
     }
     const lastValue = input.value;
-    const proto = globalThis.HTMLInputElement?.prototype;
+    const proto = page.HTMLInputElement?.prototype;
     const setter = proto
       ? Object.getOwnPropertyDescriptor(proto, "value")?.set
       : null;
@@ -387,15 +392,15 @@ export function fillCredentialsInDocument(expectedOrigin, username, password) {
     ) {
       input._valueTracker.setValue(lastValue);
     }
-    const EventCtor = globalThis.InputEvent || globalThis.Event;
+    const EventCtor = page.InputEvent || page.Event;
     if (typeof EventCtor === "function") {
       input.dispatchEvent(
         new EventCtor("input", { bubbles: true, composed: true }),
       );
     }
-    if (typeof globalThis.Event === "function") {
+    if (typeof page.Event === "function") {
       input.dispatchEvent(
-        new Event("change", { bubbles: true, composed: true }),
+        new page.Event("change", { bubbles: true, composed: true }),
       );
     }
   };
@@ -499,8 +504,8 @@ export function fillCredentialsInDocument(expectedOrigin, username, password) {
  * Self-contained on-demand login form detector injected via `activeTab` + `scripting`
  * when the user clicks the extension icon (Option A — zero all-sites permission).
  */
-export function detectLoginFormInDocument(expectedOrigin) {
-  const currentHref = String(globalThis.location?.href || "");
+export function detectLoginFormInDocument(expectedOrigin, page = globalThis) {
+  const currentHref = String(page.location?.href || "");
   let currentParsed;
   try {
     currentParsed = new URL(currentHref);
@@ -517,7 +522,7 @@ export function detectLoginFormInDocument(expectedOrigin) {
   if (`https://${host}${port}` !== expectedOrigin) {
     return { ok: false, hasLoginForm: false };
   }
-  const doc = globalThis.document;
+  const doc = page.document;
   if (!doc) return { ok: false, hasLoginForm: false };
 
   const isVisible = (el) => {
@@ -526,8 +531,8 @@ export function detectLoginFormInDocument(expectedOrigin) {
       return false;
     }
     if (String(el.type || "").toLowerCase() === "hidden") return false;
-    if (typeof globalThis.getComputedStyle === "function") {
-      const style = globalThis.getComputedStyle(el);
+    if (typeof page.getComputedStyle === "function") {
+      const style = page.getComputedStyle(el);
       if (
         style &&
         (style.display === "none" ||

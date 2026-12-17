@@ -12,11 +12,9 @@ import {
   pathMatchesPrefix,
   registrableDomain,
 } from "../extension/autofill.js";
+import { startBackground } from "../extension/background-service.js";
 import {
-  disconnectVaultPort,
-  ensureAutoMonitorSynced,
-  handleTabUpdatedForVault,
-  handleVaultMessage,
+  createVaultBridge,
   STORAGE_PAIRING_KEY,
 } from "../extension/vault-bridge.js";
 
@@ -56,10 +54,20 @@ function makeFakeInput({
   };
 }
 
+/** A minimal page for the injected autofill functions. */
+function fakePage(href, document) {
+  return {
+    location: { href },
+    document,
+    getComputedStyle: (el) =>
+      el.hidden
+        ? { display: "none" }
+        : { display: "block", visibility: "visible", opacity: "1" },
+    Event: globalThis.Event,
+  };
+}
+
 function withFakeDom(href, inputs, fn) {
-  const prevLocation = globalThis.location;
-  const prevDocument = globalThis.document;
-  const prevGetComputedStyle = globalThis.getComputedStyle;
   let submitted = false;
   const form = {
     querySelectorAll: () => inputs,
@@ -70,19 +78,8 @@ function withFakeDom(href, inputs, fn) {
   for (const input of inputs) {
     if (input.form === null) input.form = form;
   }
-  globalThis.location = { href };
-  globalThis.document = { querySelectorAll: () => inputs };
-  globalThis.getComputedStyle = (el) =>
-    el.hidden
-      ? { display: "none" }
-      : { display: "block", visibility: "visible", opacity: "1" };
-  try {
-    return { result: fn(), submitted };
-  } finally {
-    globalThis.location = prevLocation;
-    globalThis.document = prevDocument;
-    globalThis.getComputedStyle = prevGetComputedStyle;
-  }
+  const page = fakePage(href, { querySelectorAll: () => inputs });
+  return { result: fn(page), submitted };
 }
 
 Deno.test("normalizeHttpsOrigin accepts exact HTTPS origins and rejects HTTP, wildcards, and credentials", () => {
@@ -120,11 +117,12 @@ Deno.test("fillCredentialsInDocument enforces origin checks, skips hidden fields
   const okRun = withFakeDom(
     "https://login.acme.example/sign-in",
     [hiddenUser, userInput, passInput],
-    () =>
+    (page) =>
       fillCredentialsInDocument(
         "https://login.acme.example",
         "ops@acme.example",
         "canary-fill-pw-999",
+        page,
       ),
   );
   assert.equal(okRun.submitted, false);
@@ -143,11 +141,12 @@ Deno.test("fillCredentialsInDocument enforces origin checks, skips hidden fields
   const httpRun = withFakeDom(
     "http://login.acme.example/sign-in",
     [makeFakeInput({ type: "password" })],
-    () =>
+    (page) =>
       fillCredentialsInDocument(
         "https://login.acme.example",
         "ops@acme.example",
         "canary-fill-pw-999",
+        page,
       ),
   );
   assert.equal(httpRun.result.ok, false);
@@ -156,11 +155,12 @@ Deno.test("fillCredentialsInDocument enforces origin checks, skips hidden fields
   const raceRun = withFakeDom(
     "https://phish.acme.example/sign-in",
     [makeFakeInput({ type: "password" })],
-    () =>
+    (page) =>
       fillCredentialsInDocument(
         "https://login.acme.example",
         "ops@acme.example",
         "canary-fill-pw-999",
+        page,
       ),
   );
   assert.equal(raceRun.result.ok, false);
@@ -172,11 +172,12 @@ Deno.test("fillCredentialsInDocument enforces origin checks, skips hidden fields
       makeFakeInput({ type: "password", name: "current" }),
       makeFakeInput({ type: "password", name: "new" }),
     ],
-    () =>
+    (page) =>
       fillCredentialsInDocument(
         "https://login.acme.example",
         "ops@acme.example",
         "canary-fill-pw-999",
+        page,
       ),
   );
   assert.equal(ambigRun.result.ok, false);
@@ -193,8 +194,7 @@ Deno.test("vault-bridge handles opt-in permissions, pairing, unlock, activeTab f
   const unlockRequests = [];
   const noteRequests = [];
 
-  const prevChrome = globalThis.chrome;
-  globalThis.chrome = {
+  const chrome = {
     runtime: {
       id: "knamkfagnbeolkffeiphkomdbkncoebe",
       connectNative(_name) {
@@ -305,24 +305,25 @@ Deno.test("vault-bridge handles opt-in permissions, pairing, unlock, activeTab f
       },
     },
   };
+  const vault = createVaultBridge({ chrome });
 
   try {
-    disconnectVaultPort();
-
     // Without optional permissions, vault reports permissionsGranted: false.
-    const beforeOptIn = await handleVaultMessage({ type: "VAULT_STATUS" });
+    const beforeOptIn = await vault.handleVaultMessage({
+      type: "VAULT_STATUS",
+    });
     assert.equal(beforeOptIn.permissionsGranted, false);
 
     // Grant permissions, pair, unlock, and fill active HTTPS tab.
     permissionsGranted = true;
-    const paired = await handleVaultMessage({
+    const paired = await vault.handleVaultMessage({
       type: "VAULT_PAIR",
       label: "Chrome Client A",
     });
     assert.equal(paired.ok, true);
     assert.equal(storage.get(STORAGE_PAIRING_KEY).pairingId, "pair-1");
 
-    const note = await handleVaultMessage({
+    const note = await vault.handleVaultMessage({
       type: "VAULT_UPDATE_PAGE_NOTE",
       pageId: "page-1",
       pageUrl: activeUrl,
@@ -341,13 +342,13 @@ Deno.test("vault-bridge handles opt-in permissions, pairing, unlock, activeTab f
       notesMarkdown: "## Running note",
     });
 
-    const unlocked = await handleVaultMessage({
+    const unlocked = await vault.handleVaultMessage({
       type: "VAULT_UNLOCK",
       passphrase: "correct-horse-local-pass",
     });
     assert.equal(unlocked.ok, true);
 
-    const fillRes = await handleVaultMessage({
+    const fillRes = await vault.handleVaultMessage({
       type: "VAULT_FILL_ACTIVE_TAB",
       entryId: "entry-1",
       expectedOrigin: "https://login.acme.example",
@@ -365,7 +366,7 @@ Deno.test("vault-bridge handles opt-in permissions, pairing, unlock, activeTab f
     activeUrl = "http://login.acme.example/sign-in";
     await assert.rejects(
       () =>
-        handleVaultMessage({
+        vault.handleVaultMessage({
           type: "VAULT_FILL_ACTIVE_TAB",
           entryId: "entry-1",
           expectedOrigin: "https://login.acme.example",
@@ -374,21 +375,21 @@ Deno.test("vault-bridge handles opt-in permissions, pairing, unlock, activeTab f
     );
 
     // Locking disconnects the port and clears active unlock state.
-    const locked = await handleVaultMessage({ type: "VAULT_LOCK" });
+    const locked = await vault.handleVaultMessage({ type: "VAULT_LOCK" });
     assert.equal(locked.locked, true);
 
     // Touch ID unlocks forward only the approval flags the broker needs.
-    await handleVaultMessage({
+    await vault.handleVaultMessage({
       type: "VAULT_UNLOCK",
       quickUnlock: true,
       passphrase: "ignored",
     });
-    await handleVaultMessage({
+    await vault.handleVaultMessage({
       type: "VAULT_UNLOCK",
       passphrase: "correct-horse-local-pass",
       userPresence: true,
     });
-    await handleVaultMessage({
+    await vault.handleVaultMessage({
       type: "VAULT_UNLOCK",
       passphrase: "correct-horse-local-pass",
       totpCode: "123456",
@@ -401,15 +402,14 @@ Deno.test("vault-bridge handles opt-in permissions, pairing, unlock, activeTab f
     assert.equal(withCode.totpCode, "123456");
     assert.equal(withCode.userPresence, undefined);
   } finally {
-    disconnectVaultPort();
-    globalThis.chrome = prevChrome;
+    vault.disconnectVaultPort();
+    vault.disconnectVaultPort();
   }
 });
 
 Deno.test("Option B capture candidate stores in RAM, badges tab, and clears on dismiss", async () => {
   const badges = [];
-  const prevChrome = globalThis.chrome;
-  globalThis.chrome = {
+  const chrome = {
     action: {
       setBadgeText(arg) {
         badges.push(arg);
@@ -432,8 +432,9 @@ Deno.test("Option B capture candidate stores in RAM, badges tab, and clears on d
       },
     },
   };
+  const vault = createVaultBridge({ chrome });
   try {
-    const cap = await handleVaultMessage(
+    const cap = await vault.handleVaultMessage(
       {
         type: "VAULT_CAPTURE_CANDIDATE",
         originUrl: "https://login.acme.example",
@@ -447,18 +448,20 @@ Deno.test("Option B capture candidate stores in RAM, badges tab, and clears on d
     assert.equal(cap.ok, true);
     assert.equal(badges[0].text, "SAVE");
 
-    const det = await handleVaultMessage({ type: "VAULT_DETECT_ACTIVE_TAB" });
+    const det = await vault.handleVaultMessage({
+      type: "VAULT_DETECT_ACTIVE_TAB",
+    });
     assert.equal(det.pendingCapture?.username, "alice@acme.example");
     assert.equal(det.pendingCapture?.password, "captured-secret-123");
 
-    await handleVaultMessage({ type: "VAULT_DISMISS_PENDING_CAPTURE" });
-    const afterDismiss = await handleVaultMessage({
+    await vault.handleVaultMessage({ type: "VAULT_DISMISS_PENDING_CAPTURE" });
+    const afterDismiss = await vault.handleVaultMessage({
       type: "VAULT_DETECT_ACTIVE_TAB",
     });
     assert.equal(afterDismiss.pendingCapture, null);
     assert.equal(badges[badges.length - 1].text, "");
   } finally {
-    globalThis.chrome = prevChrome;
+    vault.disconnectVaultPort();
   }
 });
 
@@ -470,8 +473,7 @@ Deno.test("Option B capture suppresses unchanged password and flags UPD on passw
       { pairingId: "pair-1", pairingToken: "tok-secret-1", label: "Test" },
     ],
   ]);
-  const prevChrome = globalThis.chrome;
-  globalThis.chrome = {
+  const chrome = {
     runtime: {
       id: "knamkfagnbeolkffeiphkomdbkncoebe",
       connectNative() {
@@ -561,12 +563,12 @@ Deno.test("Option B capture suppresses unchanged password and flags UPD on passw
       },
     },
   };
+  const vault = createVaultBridge({ chrome });
   try {
-    disconnectVaultPort();
-    await handleVaultMessage({ type: "VAULT_UNLOCK", passphrase: "x" });
+    await vault.handleVaultMessage({ type: "VAULT_UNLOCK", passphrase: "x" });
 
     // Unchanged password is suppressed (no SAVE/UPD badge, no pending capture).
-    const sameRes = await handleVaultMessage(
+    const sameRes = await vault.handleVaultMessage(
       {
         type: "VAULT_CAPTURE_CANDIDATE",
         originUrl: "https://login.acme.example",
@@ -577,13 +579,13 @@ Deno.test("Option B capture suppresses unchanged password and flags UPD on passw
     );
     assert.equal(sameRes.ok, true);
     assert.equal(sameRes.unchanged, true);
-    const detSame = await handleVaultMessage({
+    const detSame = await vault.handleVaultMessage({
       type: "VAULT_DETECT_ACTIVE_TAB",
     });
     assert.equal(detSame.pendingCapture, null);
 
     // Changed password (even without username on a change-password page) triggers UPD badge.
-    const changedRes = await handleVaultMessage(
+    const changedRes = await vault.handleVaultMessage(
       {
         type: "VAULT_CAPTURE_CANDIDATE",
         originUrl: "https://login.acme.example",
@@ -596,7 +598,7 @@ Deno.test("Option B capture suppresses unchanged password and flags UPD on passw
     assert.equal(changedRes.ok, true);
     assert.equal(changedRes.isUpdate, true);
     assert.equal(badges[badges.length - 1].text, "UPD");
-    const detChanged = await handleVaultMessage({
+    const detChanged = await vault.handleVaultMessage({
       type: "VAULT_DETECT_ACTIVE_TAB",
     });
     assert.equal(
@@ -607,34 +609,34 @@ Deno.test("Option B capture suppresses unchanged password and flags UPD on passw
     // Redirecting to /dashboard on sibling subdomain preserves UPD badge;
     // navigating to an unrelated domain clears the pending capture.
     badges.length = 0;
-    await handleTabUpdatedForVault(
+    await vault.handleTabUpdatedForVault(
       101,
       { status: "complete", url: "https://app.acme.example/dashboard" },
       { url: "https://app.acme.example/dashboard" },
     );
     assert.equal(badges[badges.length - 1].text, "UPD");
 
-    await handleTabUpdatedForVault(
+    await vault.handleTabUpdatedForVault(
       101,
       { status: "complete", url: "https://other-site.example/home" },
       { url: "https://other-site.example/home" },
     );
-    const afterLeave = await handleVaultMessage({
+    const afterLeave = await vault.handleVaultMessage({
       type: "VAULT_DETECT_ACTIVE_TAB",
     });
     assert.equal(afterLeave.pendingCapture, null);
 
     // Navigating back to /dashboard while unlocked shows the site match count badge.
     badges.length = 0;
-    await handleTabUpdatedForVault(
+    await vault.handleTabUpdatedForVault(
       101,
       { status: "complete", url: "https://app.acme.example/dashboard" },
       { url: "https://app.acme.example/dashboard" },
     );
     assert.equal(badges[badges.length - 1].text, "1");
   } finally {
-    disconnectVaultPort();
-    globalThis.chrome = prevChrome;
+    vault.disconnectVaultPort();
+    vault.disconnectVaultPort();
   }
 });
 
@@ -732,17 +734,16 @@ Deno.test("password-change detection picks new password on generic-id forms and 
   const p1 = makePw("field-1", "Current password", "Old-Secret-111");
   const p2 = makePw("field-2", "New password", "Brand-New-Secret-222");
   const p3 = makePw("field-3", "Confirm new password", "Brand-New-Secret-222");
-  const prevLoc = globalThis.location;
-  const prevDoc = globalThis.document;
-  try {
-    globalThis.location = { href: "https://account.acme.com/security" };
-    globalThis.document = {
-      querySelectorAll(sel) {
-        return sel === "input" ? [p1, p2, p3] : [];
-      },
-      getElementById: () => null,
-    };
-    const detected = detectLoginFormInDocument("https://account.acme.com");
+  {
+    const detected = detectLoginFormInDocument(
+      "https://account.acme.com",
+      fakePage("https://account.acme.com/security", {
+        querySelectorAll(sel) {
+          return sel === "input" ? [p1, p2, p3] : [];
+        },
+        getElementById: () => null,
+      }),
+    );
     assert.equal(detected.ok, true);
     assert.equal(detected.isPasswordChange, true);
     assert.equal(detected.typedPassword, "Brand-New-Secret-222");
@@ -751,18 +752,17 @@ Deno.test("password-change detection picks new password on generic-id forms and 
     // must pick the second (new) password, never the first (old) password.
     p1.labels = [];
     p2.labels = [];
-    globalThis.document = {
-      querySelectorAll(sel) {
-        return sel === "input" ? [p1, p2] : [];
-      },
-      getElementById: () => null,
-    };
-    const unlabeled = detectLoginFormInDocument("https://account.acme.com");
+    const unlabeled = detectLoginFormInDocument(
+      "https://account.acme.com",
+      fakePage("https://account.acme.com/security", {
+        querySelectorAll(sel) {
+          return sel === "input" ? [p1, p2] : [];
+        },
+        getElementById: () => null,
+      }),
+    );
     assert.equal(unlabeled.isPasswordChange, true);
     assert.equal(unlabeled.typedPassword, "Brand-New-Secret-222");
-  } finally {
-    globalThis.location = prevLoc;
-    globalThis.document = prevDoc;
   }
 
   // Sibling subdomain password change without username matches sole site login.
@@ -796,8 +796,7 @@ Deno.test("password-change detection picks new password on generic-id forms and 
 Deno.test("ensureAutoMonitorSynced re-registers content-monitor and injects into open HTTPS tabs", async () => {
   const registered = [];
   const injectedTabs = [];
-  const prevChrome = globalThis.chrome;
-  globalThis.chrome = {
+  const chrome = {
     permissions: {
       contains: () => Promise.resolve(true),
     },
@@ -816,20 +815,20 @@ Deno.test("ensureAutoMonitorSynced re-registers content-monitor and injects into
       query: () => Promise.resolve([{ id: 10 }, { id: 20 }]),
     },
   };
+  const vault = createVaultBridge({ chrome });
   try {
-    const ok = await ensureAutoMonitorSynced();
+    const ok = await vault.ensureAutoMonitorSynced();
     assert.equal(ok, true);
     assert.equal(registered.length, 1);
     assert.deepEqual(injectedTabs, [10, 20]);
   } finally {
-    globalThis.chrome = prevChrome;
+    vault.disconnectVaultPort();
   }
 });
 
 Deno.test("external dashboard messages cannot invoke VAULT_* operations", async () => {
   const externalListeners = [];
-  const prevChrome = globalThis.chrome;
-  globalThis.chrome = {
+  const chrome = {
     runtime: {
       id: "knamkfagnbeolkffeiphkomdbkncoebe",
       onMessageExternal: {
@@ -847,8 +846,13 @@ Deno.test("external dashboard messages cannot invoke VAULT_* operations", async 
       },
     },
   };
+  const vault = createVaultBridge({ chrome });
   try {
-    await import(`../extension/background.js?t=${Date.now()}`);
+    startBackground({
+      chrome,
+      fetch: () => Promise.reject(new Error("No network in tests.")),
+      vault,
+    });
     assert.equal(externalListeners.length, 1);
     const reply = await new Promise((resolve) => {
       externalListeners[0](
@@ -860,6 +864,6 @@ Deno.test("external dashboard messages cannot invoke VAULT_* operations", async 
     assert.equal(reply.ok, false);
     assert.match(reply.error, /Unsupported request/);
   } finally {
-    globalThis.chrome = prevChrome;
+    vault.disconnectVaultPort();
   }
 });

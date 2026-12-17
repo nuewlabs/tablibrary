@@ -77,7 +77,7 @@ When generating the AI prompt, each page is sanitized to `{ id, title, host, pat
    - Atomic save via `PUT /api/library` with `snapshotLabel: "Before AI organize · <Workspace>"`, showing a post-apply toast with a one-click **`Undo`** action.
 
 ### 3.5 Snapshots & History Management
-- **Schema Migration:** Add nullable `label TEXT` column to SQLite `history` table (`PRAGMA table_info(history)` → `ALTER TABLE history ADD COLUMN label TEXT`) across both Rust (`storage.rs`) and Deno (`server.js`).
+- **Schema Migration:** Add nullable `label TEXT` column to SQLite `history` table (`PRAGMA table_info(history)` → `ALTER TABLE history ADD COLUMN label TEXT`) in `storage.rs`.
 - **API Endpoints** (loopback-protected; mutations require `X-Library-Token`):
   - `GET /api/history` — list snapshots (`id`, `revision`, `savedAt`, `pages`, `label`).
   - `POST /api/history` — create a named manual snapshot (`{ label }`).

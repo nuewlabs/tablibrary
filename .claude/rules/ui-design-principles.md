@@ -3,9 +3,11 @@ paths:
   - "apps/tablibrary/*.html"
   - "apps/tablibrary/*.css"
   - "apps/tablibrary/*.js"
+  - "apps/tablibrary/ui/*.js"
   - "apps/browser-extension/extension/*.html"
   - "apps/browser-extension/extension/*.css"
   - "apps/browser-extension/extension/*.js"
+  - "apps/browser-extension/extension/popup/*.js"
 ---
 
 # TabLibrary UI Design Principles
@@ -142,6 +144,9 @@ paths:
   tooltips, and letter-tile colors through CSS custom properties with a 3-tier
   surface scale (canvas, card, recessed) and subtle top-edge highlights in dark
   mode.
+- **One palette:** Shared colors live only in `apps/tablibrary/design-tokens.css`,
+  which the dashboard and extension popup both load first; `styles.css` and
+  `popup.css` define only tokens specific to their surface.
 - **Pinned prominence:** Users pin any category to the top of its library and
   customize pin order in **Order categories**. When **All libraries** is
   selected, pinned categories lead in ascending library-name order followed by

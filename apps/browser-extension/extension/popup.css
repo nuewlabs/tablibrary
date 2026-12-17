@@ -1,49 +1,6 @@
 /* SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors */
 /* SPDX-License-Identifier: AGPL-3.0-only */
 
-:root {
-  color-scheme: light dark;
-  --bg: #f4f5f9;
-  --panel: #ffffff;
-  --panel-subtle: #f8f9fc;
-  --ink: #161b2e;
-  --muted: #606882;
-  --line: #e4e7f0;
-  --accent: #5b4fe0;
-  --accent-soft: #eeecfc;
-  --accent-ink: #ffffff;
-  --hover: #f3f4fa;
-  --ok-bg: #eaf7f1;
-  --ok-border: #b6e3ce;
-  --ok-ink: #0f6848;
-  --warn-bg: #fef6e7;
-  --warn-border: #f0d095;
-  --warn-ink: #8f5700;
-  --danger: #c7372d;
-  --danger-bg: #fdeeed;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #11141d;
-    --panel: #191d28;
-    --panel-subtle: #151923;
-    --ink: #e9ecf5;
-    --muted: #9aa2ba;
-    --line: #272c3b;
-    --accent: #9f96ff;
-    --accent-soft: rgba(159, 150, 255, 0.14);
-    --accent-ink: #141221;
-    --hover: #212636;
-    --ok-bg: #122820;
-    --ok-border: #215140;
-    --ok-ink: #6ee2b0;
-    --warn-bg: #2b2111;
-    --warn-border: #5d4319;
-    --warn-ink: #f6c46d;
-    --danger: #f07b72;
-    --danger-bg: #321818;
-  }
-}
 * {
   box-sizing: border-box;
 }
@@ -250,7 +207,7 @@ code {
   width: 32px;
   height: 32px;
   border-radius: 8px;
-  background: var(--accent-soft);
+  background: var(--soft);
   color: var(--accent);
   display: grid;
   place-items: center;
@@ -293,7 +250,7 @@ code {
   padding: 0;
 }
 .save-toggle:hover {
-  background: var(--accent-soft);
+  background: var(--soft);
 }
 .save-toggle svg {
   width: 18px;
@@ -474,7 +431,7 @@ code {
   flex: none;
 }
 .banner.new {
-  background: var(--accent-soft);
+  background: var(--soft);
   border-color: color-mix(in srgb, var(--accent) 35%, transparent);
 }
 .banner-title {
