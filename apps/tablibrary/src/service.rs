@@ -187,28 +187,26 @@ pub fn render_task_scheduler_xml(
     )
 }
 
+#[cfg(not(target_os = "macos"))]
 pub fn launch_app(paths: &AppPaths, port: u16) -> Result<(), LibraryError> {
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (paths, port);
-        return Err(LibraryError::Other(
-            "The TabLibrary app launcher is available on macOS only.".into(),
-        ));
-    }
+    let _ = (paths, port);
+    Err(LibraryError::Other(
+        "The TabLibrary app launcher is available on macOS only.".into(),
+    ))
+}
 
-    #[cfg(target_os = "macos")]
-    {
-        let result = launch_app_macos(paths, port);
-        if let Err(err) = &result {
-            let message = format!("{err}\n\nLog: {}", paths.log_path.display());
-            if let Err(alert_err) = show_launch_alert(&message) {
-                return Err(LibraryError::Other(format!(
-                    "{err}; could not show the launch alert: {alert_err}"
-                )));
-            }
+#[cfg(target_os = "macos")]
+pub fn launch_app(paths: &AppPaths, port: u16) -> Result<(), LibraryError> {
+    let result = launch_app_macos(paths, port);
+    if let Err(err) = &result {
+        let message = format!("{err}\n\nLog: {}", paths.log_path.display());
+        if let Err(alert_err) = show_launch_alert(&message) {
+            return Err(LibraryError::Other(format!(
+                "{err}; could not show the launch alert: {alert_err}"
+            )));
         }
-        result
     }
+    result
 }
 
 #[cfg(target_os = "macos")]
