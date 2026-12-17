@@ -1,8 +1,8 @@
 # TabLibrary Agent Memory
 
-TabLibrary is a local-first macOS app (`apps/tablibrary`) and Chromium companion
-extension (`apps/browser-extension`) for organizing saved pages, Markdown notes,
-linked logins, and encrypted secure notes.
+TabLibrary is a local-first macOS and Windows app (`apps/tablibrary`) and
+Chromium companion extension (`apps/browser-extension`) for organizing saved
+pages, Markdown notes, linked logins, and encrypted secure notes.
 
 ## Memory Discipline
 
@@ -26,9 +26,15 @@ linked logins, and encrypted secure notes.
 
 ## Architecture & Security Invariants
 
-- **Local-only privacy:** All data stays on `127.0.0.1` in owner-only (`0600`)
-  SQLite (`tablibrary.db`) and encrypted vault (`tablibrary.vault`). Use zero
+- **Local-only privacy:** All data stays on `127.0.0.1` in owner-only (`0600`
+  on Unix; the per-user `%LOCALAPPDATA%` ACL on Windows) SQLite
+  (`tablibrary.db`) and encrypted vault (`tablibrary.vault`). Use zero
   remote fonts, telemetry, CDNs, or external favicon requests.
+- **Platform boundaries:** OS-specific code stays behind `cfg` in `service`
+  (launchd / Task Scheduler), `presence` (Touch ID / Windows Hello),
+  `keychain` (Keychain / Credential Manager), `browsers`, `broker`,
+  `extension`, and `win`. UI names the approval method per platform
+  (`PRESENCE_NAME`).
 - **Zero frontend build tooling:** Dashboard and extension UI use vanilla HTML,
   CSS, and ES modules with no bundler or npm dependencies.
 - **Embedded static assets:** The Rust binary embeds dashboard assets at compile
@@ -37,7 +43,8 @@ linked logins, and encrypted secure notes.
   concurrency (`version` / conflict checks), and preserve history snapshots.
 - **Vault boundaries:** Regular Markdown notes are unencrypted and editable
   while the vault is locked. Logins and secure notes stay encrypted in
-  `tablibrary.vault` and require explicit unlock (Touch ID or passphrase).
+  `tablibrary.vault` and require explicit unlock (Touch ID, Windows Hello, or
+  passphrase).
 
 ## Scoped Rules
 
@@ -58,3 +65,5 @@ changes.
 - `deno test --allow-read --allow-write --allow-net=127.0.0.1 --allow-run=/bin/bash --allow-env apps/tablibrary/tests`
   (set `TABLIBRARY_CHROMIUM` to Chrome for Testing for staged-extension popup
   E2E runs)
+- On Windows, replace `--allow-run=/bin/bash` with `--allow-run` in both Deno
+  test commands.

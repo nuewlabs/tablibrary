@@ -5,9 +5,7 @@ use crate::model::LibraryError;
 use crate::paths::AppPaths;
 use crate::storage::ensure_private_dir;
 use std::fs;
-use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 const EXT_FILES: &[(&str, &[u8])] = &[
     (
@@ -78,6 +76,16 @@ impl BrowserTarget {
         }
     }
 
+    /// Executable relative to `%LOCALAPPDATA%` or a Program Files folder.
+    pub fn windows_exe_rel(self) -> Option<&'static str> {
+        match self {
+            BrowserTarget::Chrome => Some(r"Google\Chrome\Application\chrome.exe"),
+            BrowserTarget::Edge => Some(r"Microsoft\Edge\Application\msedge.exe"),
+            BrowserTarget::Brave => Some(r"BraveSoftware\Brave-Browser\Application\brave.exe"),
+            BrowserTarget::Arc => None,
+        }
+    }
+
     pub fn extensions_url(self) -> &'static str {
         match self {
             BrowserTarget::Chrome => "chrome://extensions",
@@ -110,17 +118,78 @@ pub fn stage_extension(extension_dir: &Path, port: u16) -> Result<(), LibraryErr
 }
 
 fn copy_to_clipboard(text: &str) -> bool {
+    #[cfg(windows)]
+    {
+        crate::win::set_clipboard_text(text)
+    }
     #[cfg(target_os = "macos")]
     {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
         if let Ok(mut child) = Command::new("pbcopy").stdin(Stdio::piped()).spawn() {
             if let Some(mut stdin) = child.stdin.take() {
                 let _ = stdin.write_all(text.as_bytes());
             }
             return child.wait().map(|s| s.success()).unwrap_or(false);
         }
+        false
     }
-    let _ = text;
-    false
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        let _ = text;
+        false
+    }
+}
+
+fn folder_picker_step(copied: bool) -> &'static str {
+    match (cfg!(windows), copied) {
+        (true, true) => {
+            "Press Ctrl+L, press Ctrl+V to paste the path, press Enter, and click Select Folder."
+        }
+        (true, false) => {
+            "Press Ctrl+L, paste the path above, press Enter, and click Select Folder."
+        }
+        (false, true) => {
+            "Press Command-Shift-G, press Command-V to paste the path, press Return, and click Open."
+        }
+        (false, false) => {
+            "Press Command-Shift-G, paste the path above, press Return, and click Open."
+        }
+    }
+}
+
+/// Opens the browser's extensions page. Browsers ignore `chrome://` links
+/// handed over by the shell, so Windows passes the URL to the executable.
+fn open_extensions_page(browser: BrowserTarget) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .args(["-a", browser.app_name(), browser.extensions_url()])
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+    #[cfg(windows)]
+    {
+        let Some(rel) = browser.windows_exe_rel() else {
+            return false;
+        };
+        let Some(exe) = crate::win::program_roots()
+            .into_iter()
+            .map(|root| root.join(rel))
+            .find(|p| p.is_file())
+        else {
+            return false;
+        };
+        std::process::Command::new(exe)
+            .arg(browser.extensions_url())
+            .spawn()
+            .is_ok()
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        let _ = browser;
+        false
+    }
 }
 
 pub fn extension_command(
@@ -151,21 +220,12 @@ pub fn extension_command(
             let ext_str = paths.extension_dir.display().to_string();
             let copied = copy_to_clipboard(&ext_str);
 
-            #[cfg(target_os = "macos")]
-            {
-                let status = Command::new("open")
-                    .args(["-a", browser.app_name(), browser.extensions_url()])
-                    .status();
-                match status {
-                    Ok(s) if s.success() => {}
-                    _ => {
-                        eprintln!(
-                            "Could not open {} automatically. Open {} manually.",
-                            browser.app_name(),
-                            browser.extensions_url()
-                        );
-                    }
-                }
+            if !open_extensions_page(browser) {
+                eprintln!(
+                    "Could not open {} automatically. Open {} manually.",
+                    browser.app_name(),
+                    browser.extensions_url()
+                );
             }
 
             println!("Staged TabLibrary browser extension (port {port}): {ext_str}");
@@ -180,15 +240,7 @@ pub fn extension_command(
             );
             println!("  1. Switch to the browser profile you want to connect.");
             println!("  2. Turn on Developer mode, then click \"Load unpacked\".");
-            if copied {
-                println!(
-                    "  3. Press Command-Shift-G, press Command-V to paste the path, press Return, and click Open."
-                );
-            } else {
-                println!(
-                    "  3. Press Command-Shift-G, paste the path above, press Return, and click Open."
-                );
-            }
+            println!("  3. {}", folder_picker_step(copied));
             Ok(())
         }
         other => Err(LibraryError::Other(format!(

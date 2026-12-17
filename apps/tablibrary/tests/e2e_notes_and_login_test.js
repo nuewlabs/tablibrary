@@ -13,25 +13,35 @@ import {
   handleVaultMessage,
 } from "../../browser-extension/extension/vault-bridge.js";
 import { startMockLoginServers } from "./mock_login_server.js";
+import {
+  EXE_SUFFIX,
+  IS_WINDOWS,
+  programCommand,
+  removeTempDir,
+} from "./platform.js";
 
 const TESTS_DIR = dirname(fileURLToPath(import.meta.url));
 const APP_DIR = dirname(TESTS_DIR);
-const RELEASE_BIN = join(APP_DIR, "target", "release", "tablibrary");
+const RELEASE_BIN = join(
+  APP_DIR,
+  "target",
+  "release",
+  `tablibrary${EXE_SUFFIX}`,
+);
+// The dashboard labels shortcuts with the host platform's modifier key.
+const MOD_KEY = Deno.build.os === "darwin" ? "⌘" : "Ctrl+";
+const PRESENCE_NAME = IS_WINDOWS ? "Windows Hello" : "Touch ID";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-function shellQuote(value) {
-  return `'${String(value).replace(/'/g, "'\\''")}'`;
+/** Points HOME and TABLIBRARY_HOME at a temp dir so tests never touch real data. */
+function isolatedEnv(homeDir) {
+  return { HOME: homeDir, TABLIBRARY_HOME: homeDir };
 }
 
 async function runTablibrary(args, { homeDir, stdinText = null } = {}) {
-  const cmd = new Deno.Command("/bin/bash", {
-    args: [
-      "-lc",
-      `HOME=${shellQuote(homeDir)} TABLIBRARY_HOME=${shellQuote(homeDir)} ${
-        shellQuote(RELEASE_BIN)
-      } ${args.map(shellQuote).join(" ")}`,
-    ],
+  const cmd = programCommand(RELEASE_BIN, args, {
+    env: isolatedEnv(homeDir),
     stdin: stdinText !== null ? "piped" : "null",
     stdout: "piped",
     stderr: "piped",
@@ -56,13 +66,8 @@ async function runTablibrary(args, { homeDir, stdinText = null } = {}) {
  * Chrome-compatible `connectNative` port using 4-byte LE length-prefixed JSON.
  */
 function spawnNativeHostPort(homeDir) {
-  const cmd = new Deno.Command("/bin/bash", {
-    args: [
-      "-lc",
-      `exec env HOME=${shellQuote(homeDir)} TABLIBRARY_HOME=${
-        shellQuote(homeDir)
-      } ${shellQuote(RELEASE_BIN)} vault-host`,
-    ],
+  const cmd = programCommand(RELEASE_BIN, ["vault-host"], {
+    env: isolatedEnv(homeDir),
     stdin: "piped",
     stdout: "piped",
     stderr: "piped",
@@ -393,12 +398,23 @@ async function findChromiumBinary() {
     );
     return configured;
   }
-  const candidates = [
-    "/Applications/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-    "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
-  ];
+  const candidates = IS_WINDOWS
+    ? [
+      ["LOCALAPPDATA", "Google\\Chrome for Testing\\Application\\chrome.exe"],
+      ["ProgramFiles", "Google\\Chrome\\Application\\chrome.exe"],
+      ["LOCALAPPDATA", "Google\\Chrome\\Application\\chrome.exe"],
+      ["ProgramFiles(x86)", "Microsoft\\Edge\\Application\\msedge.exe"],
+      ["ProgramFiles", "Microsoft\\Edge\\Application\\msedge.exe"],
+    ].flatMap(([root, rel]) => {
+      const base = Deno.env.get(root);
+      return base ? [join(base, rel)] : [];
+    })
+    : [
+      "/Applications/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+      "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+      "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+    ];
   for (const candidate of candidates) {
     try {
       const st = await Deno.stat(candidate);
@@ -413,13 +429,8 @@ async function findChromiumBinary() {
 }
 
 async function startTempTablibraryServer(homeDir) {
-  const cmd = new Deno.Command("/bin/bash", {
-    args: [
-      "-lc",
-      `exec env HOME=${shellQuote(homeDir)} TABLIBRARY_HOME=${
-        shellQuote(homeDir)
-      } ${shellQuote(RELEASE_BIN)} serve --port 0`,
-    ],
+  const cmd = programCommand(RELEASE_BIN, ["serve", "--port", "0"], {
+    env: isolatedEnv(homeDir),
     stdin: "null",
     stdout: "null",
     stderr: "inherit",
@@ -459,6 +470,30 @@ async function startTempTablibraryServer(homeDir) {
   throw new Error("TabLibrary test server failed to start.");
 }
 
+async function closeBrowserViaDevTools(devTools) {
+  try {
+    const response = await fetch(`${devTools}/json/version`, {
+      signal: AbortSignal.timeout(2000),
+    });
+    const { webSocketDebuggerUrl } = await response.json();
+    const ws = new WebSocket(webSocketDebuggerUrl);
+    await new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        ws.close();
+        resolve();
+      }, 5000);
+      ws.onopen = () =>
+        ws.send(JSON.stringify({ id: 1, method: "Browser.close" }));
+      ws.onclose = ws.onerror = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+    });
+  } catch {
+    // Fall back to killing the process.
+  }
+}
+
 async function launchHeadlessChrome(
   chromePath,
   profileDir,
@@ -478,12 +513,8 @@ async function launchHeadlessChrome(
     ...(extension ? [`--load-extension=${extension}`] : []),
     "about:blank",
   ];
-  const cmd = new Deno.Command("/bin/bash", {
-    env: { HOME: homeDir, TABLIBRARY_HOME: homeDir },
-    args: [
-      "-lc",
-      `exec ${[chromePath, ...args].map(shellQuote).join(" ")}`,
-    ],
+  const cmd = programCommand(chromePath, args, {
+    env: isolatedEnv(homeDir),
     stdin: "null",
     stdout: "null",
     stderr: "null",
@@ -607,7 +638,17 @@ async function launchHeadlessChrome(
     };
 
     const goto = async (url) => {
-      const { loaderId, errorText } = await send("Page.navigate", { url });
+      let navigation;
+      for (let attempt = 1;; attempt++) {
+        navigation = await send("Page.navigate", { url });
+        // A freshly launched Chromium can abort the first navigation while
+        // its initial tab settles; retry only that case.
+        if (navigation.errorText !== "net::ERR_ABORTED" || attempt === 3) {
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      }
+      const { loaderId, errorText } = navigation;
       if (errorText) {
         throw new Error(`Navigation to ${url} failed: ${errorText}`);
       }
@@ -641,6 +682,9 @@ async function launchHeadlessChrome(
   };
   const close = async () => {
     for (const ws of sockets) ws.close();
+    // Killing the Windows browser process leaves helper processes holding
+    // the profile; Browser.close shuts them all down.
+    if (IS_WINDOWS) await closeBrowserViaDevTools(devTools);
     try {
       child.kill("SIGTERM");
     } catch {
@@ -684,7 +728,7 @@ async function launchHeadlessChrome(
 
 async function fixture(stack, withApp = false) {
   const homeDir = await Deno.makeTempDir({ prefix: "tablibrary-e2e-" });
-  stack.defer(() => Deno.remove(homeDir, { recursive: true }));
+  stack.defer(() => removeTempDir(homeDir));
   const profileDir = join(homeDir, "chromium");
   await Deno.mkdir(profileDir);
   const mockServers = await startMockLoginServers();
@@ -760,11 +804,11 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
       noRowAge: true,
       url: `${mockServers.httpsOrigin}/login`,
       pageBesideMenu: true,
-      page: "Page details · ⌘I",
+      page: `Page details · ${MOD_KEY}I`,
       pageText: "",
       note: "Note",
       noteText: "",
-      menu: "Page actions · ⌘K",
+      menu: `Page actions · ${MOD_KEY}K`,
       menuText: "",
       cardMenuVertical: true,
       vaultBtnHidden: true,
@@ -824,7 +868,11 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
       noLibFilterBtn: true,
       openAfterClick: true,
       noFooter: true,
-      tabTips: ["Libraries · ⌘;", "Search & Filters · ⌘/", "Commands · ⌘>"],
+      tabTips: [
+        `Libraries · ${MOD_KEY};`,
+        `Search & Filters · ${MOD_KEY}/`,
+        `Commands · ${MOD_KEY}>`,
+      ],
       staysOpenAfterFilter: true,
       staysOpenOnLibTab: true,
       hasNewLibraryCmd: true,
@@ -1232,7 +1280,7 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
     {
       hidden: false,
       unlocked: true,
-      tip: "Vault lock · ⌘⇧L",
+      tip: `Vault lock · ${MOD_KEY}⇧L`,
     },
   );
   // Secure notes edit in the tab: no entry dialog, encrypted autosave, Read/Edit/Split.
@@ -1399,8 +1447,11 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
         };
       })()`),
     {
-      presence: [400, "Touch ID approval is not turned on for this vault."],
-      quick: [400, "Touch ID unlock is not turned on for this vault."],
+      presence: [
+        400,
+        `${PRESENCE_NAME} approval is not turned on for this vault.`,
+      ],
+      quick: [400, `${PRESENCE_NAME} unlock is not turned on for this vault.`],
       quickUnlockExpiresAt: null,
       rowMatchesAvailability: true,
     },
@@ -1492,7 +1543,7 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
     {
       hidden: false,
       unlocked: false,
-      tip: "Vault unlock · ⌘⇧L",
+      tip: `Vault unlock · ${MOD_KEY}⇧L`,
     },
   );
   await browser.evaluate('document.querySelector(".row-page-btn").click()');
@@ -1914,7 +1965,13 @@ Deno.test("E2E (Chromium): HTTPS and HTTP login forms in a real DOM", async () =
   assert.equal(stdResult.state.submitted, false);
 });
 
-Deno.test("E2E (Chrome for Testing): staged extension saves a page, unlocks the native host, and fills on request", async () => {
+Deno.test({
+  name:
+    "E2E (Chrome for Testing): staged extension saves a page, unlocks the native host, and fills on request",
+  // Windows browsers find native hosts only through HKCU, and the test must
+  // not replace the user's real registration.
+  ignore: IS_WINDOWS,
+}, async () => {
   await using stack = new AsyncDisposableStack();
   const { homeDir, profileDir, mockServers, appServer, chromePath } =
     await fixture(stack, true);

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::model::LibraryError;
-use crate::presence::SessionEnvironment;
+use crate::presence::{PRESENCE_NAME, SessionEnvironment};
 use crate::storage::{VaultRestoreLibrary, create_private_file, ensure_private_dir, now_iso_utc};
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
@@ -971,6 +971,8 @@ fn write_private(path: &Path, bytes: &[u8], replace: bool) -> Result<(), Library
         tmp.persist_noclobber(path)
     }
     .map_err(|err| err.error)?;
+    // NTFS journals the rename; Windows cannot open a directory for fsync.
+    #[cfg(unix)]
     if let Err(err) = fs::File::open(parent).and_then(|dir| dir.sync_all()) {
         eprintln!("tablibrary: credential file committed but directory sync failed: {err}");
     }
@@ -1302,9 +1304,9 @@ impl CredentialStore {
     ) -> Result<VaultSession, LibraryError> {
         let vf = self.read_vault_file()?;
         if vf.totp_envelope.is_none() || !vf.user_presence_unlock {
-            return Err(LibraryError::Validation(
-                "Touch ID approval is not turned on for this vault.".into(),
-            ));
+            return Err(LibraryError::Validation(format!(
+                "{PRESENCE_NAME} approval is not turned on for this vault."
+            )));
         }
         if let Some(until) = vf.totp_state.locked_until_epoch
             && now_epoch < until
@@ -1354,9 +1356,9 @@ impl CredentialStore {
     ) -> Result<VaultSession, LibraryError> {
         let vf = self.read_vault_file()?;
         if !vf.user_presence_unlock {
-            return Err(LibraryError::Validation(
-                "Touch ID unlock is not turned on for this vault.".into(),
-            ));
+            return Err(LibraryError::Validation(format!(
+                "{PRESENCE_NAME} unlock is not turned on for this vault."
+            )));
         }
         let Some(envelope) = vf
             .quick_unlock
@@ -1430,7 +1432,7 @@ impl CredentialStore {
             return;
         }
         if let Err(err) = self.commit_quick_unlock(vf, root_key, now_epoch) {
-            eprintln!("tablibrary: Touch ID unlock renewal failed: {err}");
+            eprintln!("tablibrary: {PRESENCE_NAME} unlock renewal failed: {err}");
         }
     }
 
@@ -2803,9 +2805,9 @@ fn quick_unlock_aad(vault_id: &str, expires_epoch: u64) -> String {
 }
 
 fn quick_unlock_needs_passphrase() -> LibraryError {
-    LibraryError::Validation(
-        "Enter your master passphrase. Touch ID unlock needs it at least every 30 days.".into(),
-    )
+    LibraryError::Validation(format!(
+        "Enter your master passphrase. {PRESENCE_NAME} unlock needs it at least every 30 days."
+    ))
 }
 
 fn decode_salt(raw: &str) -> Result<[u8; 16], LibraryError> {
@@ -2945,6 +2947,7 @@ mod tests {
         assert_eq!(store.list_bindings(&mut session).unwrap(), before);
     }
 
+    #[cfg(unix)]
     #[test]
     fn vault_write_limits_and_io_failure_preserve_existing_commit() {
         use std::os::unix::fs::PermissionsExt;

@@ -606,9 +606,9 @@
           <button id="bp-import-btn" type="button" class="button small">Import from Local State…</button>
           <input id="bp-local-state-file" type="file" hidden>
         </div>
-        <p class="field-note">Tip: In Chrome, open <code>chrome://version</code> and check <strong>Profile Path</strong> (the folder name at the end, e.g. <code>Default</code> or <code>Profile 1</code>), or click <strong>Import from Local State…</strong> and press <code>⌘⇧G</code> for <code>~/Library/Application Support/Google/Chrome/Local State</code>.</p>
+        <p id="bp-local-state-tip" class="field-note">Tip: In Chrome, open <code>chrome://version</code> and check <strong>Profile Path</strong> (the folder name at the end, e.g. <code>Default</code> or <code>Profile 1</code>), or click <strong>Import from Local State…</strong> and press <code>⌘⇧G</code> for <code>~/Library/Application Support/Google/Chrome/Local State</code>.</p>
         <details id="bp-advanced" class="org-details">
-          <summary><span>Config file &amp; macOS Full Disk Access</span><svg class="details-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="m3 4.5 3 3 3-3" /></svg></summary>
+          <summary><span id="bp-advanced-label">Config file &amp; macOS Full Disk Access</span><svg class="details-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="m3 4.5 3 3 3-3" /></svg></summary>
           <div class="bp-advanced-body">
             <div id="bp-config-path-wrap" hidden>
               <div class="field-label">Saved in config file</div>
@@ -689,7 +689,7 @@
                 </div>
               </div>
               <div id="vault-touchid-row" class="cred-kv-row" hidden>
-                <span class="cred-kv-label">Unlock with Touch ID or Apple Watch<small id="vault-touchid-note" class="vault-form-hint"></small></span>
+                <span class="cred-kv-label"><span id="vault-touchid-label">Unlock with Touch ID or Apple Watch</span><small id="vault-touchid-note" class="vault-form-hint"></small></span>
                 <div class="logins-actions-row">
                   <span id="vault-status-touchid" class="notes-meta-pill">Off</span>
                   <button id="vault-touchid-btn" type="button" class="button small">Turn on</button>

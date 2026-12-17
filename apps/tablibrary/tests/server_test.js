@@ -19,6 +19,7 @@ import {
   resolveOpenPlan,
   ValidationError,
 } from "../server.js";
+import { EXE_SUFFIX, IS_WINDOWS, programCommand } from "./platform.js";
 
 function fixture() {
   return {
@@ -76,7 +77,7 @@ Deno.test("a JSON export round-trips through normalized tables and edits persist
   await withLibrary(async ({ library, path, seed }) => {
     const state = library.read();
     assert.deepEqual(state.data, seed);
-    assert.equal((await stat(path)).mode & 0o777, 0o600);
+    if (!IS_WINDOWS) assert.equal((await stat(path)).mode & 0o777, 0o600);
     const sql = new DatabaseSync(path, { readOnly: true });
     assert.deepEqual(
       sql.prepare("SELECT tag FROM page_tags ORDER BY tag").all()
@@ -227,7 +228,10 @@ Deno.test("API requires a local origin and token and persists added and removed 
   });
 });
 
-Deno.test("the macOS launcher accepts no arguments under strict Bash", async () => {
+Deno.test({
+  name: "the macOS launcher accepts no arguments under strict Bash",
+  ignore: IS_WINDOWS,
+}, async () => {
   const directory = await Deno.makeTempDir({
     prefix: "tablibrary-launch-test-",
   });
@@ -441,8 +445,8 @@ Deno.test("multiple workspaces persist with colors, archived state, and validati
 async function findRustBinary() {
   for (
     const rel of [
-      "../target/release/tablibrary",
-      "../target/debug/tablibrary",
+      `../target/release/tablibrary${EXE_SUFFIX}`,
+      `../target/debug/tablibrary${EXE_SUFFIX}`,
     ]
   ) {
     const candidate = fileURLToPath(new URL(rel, import.meta.url));
@@ -459,8 +463,7 @@ async function findRustBinary() {
 }
 
 async function runRustCli(bin, args, homeDir) {
-  const result = await new Deno.Command("/bin/bash", {
-    args: ["-c", 'exec "$@"', "_", bin, ...args],
+  const result = await programCommand(bin, args, {
     // HOME also points at the temp dir so a binary that ignores
     // TABLIBRARY_HOME still cannot reach the real data folder.
     env: { TABLIBRARY_HOME: homeDir, HOME: homeDir },

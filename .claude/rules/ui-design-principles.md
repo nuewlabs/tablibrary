@@ -117,7 +117,7 @@ paths:
   uninitialized or an external password manager is active.
 - **Just-in-time unlock:** Regular browsing and Markdown notes operate while
   locked. Accessing a Login or Secure Note chip or tab prompts unlock in place
-  (Touch ID or passphrase).
+  (Touch ID, Windows Hello, or passphrase).
 - **Single top-right lock toggle (`⌘⇧L` / `Ctrl+Shift+L`):**
   - **Locked:** quiet monochrome closed-padlock icon with tooltip `Vault unlock
     · ⌘⇧L` for 1-click proactive unlock.

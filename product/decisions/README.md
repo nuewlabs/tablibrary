@@ -31,3 +31,4 @@ Files follow `<prefix>.<YYMMDD>.<slug>.md`:
 | [and.261202.profile-opening-ux.md](./and.261202.profile-opening-ux.md) | Profile Opening & Action Menu UX | Implemented | 2026-12-02 |
 | [and.261206.page-notes-and-credentials.md](./and.261206.page-notes-and-credentials.md) | Page Notes & Linked Login Credentials | Implemented | 2026-12-06 |
 | [and.261209.inline-page-ordering.md](./and.261209.inline-page-ordering.md) | Inline Category Page Ordering | Implemented | 2026-12-09 |
+| [and.261216.windows-platform-support.md](./and.261216.windows-platform-support.md) | Windows Platform Support | Implemented | 2026-12-16 |

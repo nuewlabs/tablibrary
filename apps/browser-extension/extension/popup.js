@@ -14,6 +14,16 @@ import {
 
 const $ = (id) => document.getElementById(id);
 
+/** The OS approval prompt the local vault host shows. */
+const PRESENCE_NAME = /Win/i.test(
+    navigator.platform || navigator.userAgent || "",
+  )
+  ? "Windows Hello"
+  : "Touch ID";
+$("quick-unlock-label").textContent = `Unlock with ${PRESENCE_NAME}`;
+$("unlock-hint").textContent =
+  `Leave the code empty to approve with ${PRESENCE_NAME}.`;
+
 /** Entry IDs created on an unsaved page, bound to it once TabLibrary saves it. */
 const PENDING_BINDS_KEY = "pendingPageBinds";
 
@@ -1150,9 +1160,9 @@ async function unlockWith(fields, { presence = false } = {}) {
   if (unlockInFlight) return;
   unlockInFlight = true;
   clearStatus();
-  // The Touch ID sheet can close the popup; the broker request keeps running in
+  // The OS approval sheet can close the popup; the broker request keeps running in
   // the service worker, so reopening shows the vault unlocked.
-  if (presence) showStatus("Approve with Touch ID…", { ok: true });
+  if (presence) showStatus(`Approve with ${PRESENCE_NAME}…`, { ok: true });
   try {
     await send({ type: "VAULT_UNLOCK", ...fields });
     $("unlock-pass").value = "";

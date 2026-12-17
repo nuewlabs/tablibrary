@@ -5,6 +5,7 @@ pub mod broker;
 pub mod browsers;
 pub mod extension;
 pub mod keychain;
+pub mod logfile;
 pub mod mcp;
 pub mod model;
 pub mod organizer;
@@ -15,3 +16,5 @@ pub mod server;
 pub mod service;
 pub mod storage;
 pub mod vault;
+#[cfg(windows)]
+pub mod win;

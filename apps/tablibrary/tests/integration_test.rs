@@ -7,7 +7,6 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpStream;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use tablibrary::extension::stage_extension;
@@ -22,7 +21,9 @@ use tablibrary::organizer::{
 };
 use tablibrary::query::{build_url_counts, parse_query, score_tab};
 use tablibrary::server::{ServerConfig, probe_health, start_server};
-use tablibrary::service::{build_open_url, migrate_db, render_launchd_plist};
+use tablibrary::service::{
+    build_open_url, migrate_db, render_launchd_plist, render_task_scheduler_xml,
+};
 use tablibrary::storage::Library;
 use tempfile::TempDir;
 
@@ -112,8 +113,12 @@ fn round_trip_wal_permissions_and_history() {
     let mut library =
         Library::open_with_seed(&db_path, None, None, || Ok(Some(seed.clone()))).unwrap();
 
-    let mode = fs::metadata(&db_path).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode, 0o600);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(&db_path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
 
     let journal: String = library
         .connection()
@@ -728,12 +733,35 @@ fn launchd_plist_and_open_url_formatting() {
     assert!(plist.contains("<string>8765</string>"));
     assert!(plist.contains("<key>TABLIBRARY_HOME</key>"));
     assert!(plist.contains("<string>/Users/me/Custom&amp;Home</string>"));
+    // The server rotates its own log, so launchd passes the path to it.
+    assert!(plist.contains(
+        "<string>--background-log</string>\n    <string>/Users/me/Library/Logs/TabLibrary/server.log</string>"
+    ));
+    assert!(plist.contains("<key>ExitTimeOut</key>"));
 
     assert_eq!(build_open_url(8765, None, None), "http://localhost:8765/");
     assert_eq!(
         build_open_url(8765, Some("client-a"), Some("tag:aws deploy")),
         "http://localhost:8765/ws/client-a?q=tag%3Aaws+deploy"
     );
+}
+
+#[test]
+fn task_scheduler_xml_quotes_and_escapes_arguments() {
+    let xml = render_task_scheduler_xml(
+        Path::new(r"C:\Program Files\TabLibrary\tablibrary.exe"),
+        8765,
+        Path::new(r"C:\Users\me\AppData\Local\TabLibrary\server.log"),
+        Some(Path::new(r"D:\Data & Notes\")),
+        r"PC\me",
+    );
+    assert!(xml.contains(r"<Command>C:\Program Files\TabLibrary\tablibrary.exe</Command>"));
+    assert!(xml.contains(
+        r#"<Arguments>serve --port 8765 --background-log &quot;C:\Users\me\AppData\Local\TabLibrary\server.log&quot; --home &quot;D:\Data &amp; Notes\\&quot;</Arguments>"#
+    ));
+    assert_eq!(xml.matches(r"<UserId>PC\me</UserId>").count(), 2);
+    assert!(xml.contains("<LogonType>InteractiveToken</LogonType>"));
+    assert!(xml.contains("<RestartOnFailure>"));
 }
 
 #[test]

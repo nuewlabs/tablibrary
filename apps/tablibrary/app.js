@@ -86,6 +86,14 @@ const IS_MAC = /Mac|iPhone|iPad|iPod/i.test(
   navigator.platform || navigator.userAgent || "",
 );
 const MOD_KEY = IS_MAC ? "⌘" : "Ctrl+";
+const IS_WINDOWS = /Win/i.test(
+  navigator.platform || navigator.userAgent || "",
+);
+// The OS approval prompt the local service shows.
+const PRESENCE_NAME = IS_WINDOWS ? "Windows Hello" : "Touch ID";
+const PRESENCE_METHODS = IS_WINDOWS
+  ? "Windows Hello"
+  : "Touch ID or Apple Watch";
 const state = {
   data: null,
   version: null,
@@ -6229,7 +6237,7 @@ function isoDateFromEpoch(seconds) {
 const VU_TOTP_HINT =
   "After your passphrase, enter the 6-digit code from your authenticator app. Unlocks when the 6th digit is entered.";
 const VU_TOUCHID_HINT =
-  "After your passphrase, approve with Touch ID or Apple Watch, or type the 6-digit code from your authenticator app.";
+  `After your passphrase, approve with ${PRESENCE_METHODS}, or type the 6-digit code from your authenticator app.`;
 
 function vaultUnlockUsesTouchId() {
   const mode = vaultUiState.unlockMode;
@@ -6249,7 +6257,7 @@ function updateVaultUnlockMode() {
   $("vu-quick-wrap").hidden = mode !== "quick";
   if (mode === "quick") {
     $("vu-quick-hint").textContent =
-      `Approve with Touch ID or Apple Watch. Your master passphrase is needed again after ${
+      `Approve with ${PRESENCE_METHODS}. Your master passphrase is needed again after ${
         isoDateFromEpoch(state.credStatus.quickUnlockExpiresAt)
       }.`;
   }
@@ -6265,7 +6273,7 @@ function updateVaultUnlockMode() {
     : "Authenticator code";
   $("vu-totp-hint").textContent = touchId ? VU_TOUCHID_HINT : VU_TOTP_HINT;
   $("vu-submit").textContent = vaultUnlockUsesTouchId()
-    ? "Unlock with Touch ID"
+    ? `Unlock with ${PRESENCE_NAME}`
     : "Unlock Vault";
 }
 
@@ -7927,7 +7935,7 @@ $("vu-unlock-form").addEventListener("submit", async (event) => {
   vuUnlockInFlight = true;
   if (useTouchId) {
     $("vu-submit").disabled = true;
-    $("vu-submit").textContent = "Approve with Touch ID…";
+    $("vu-submit").textContent = `Approve with ${PRESENCE_NAME}…`;
   }
   try {
     const payload = mode === "quick"
@@ -8269,7 +8277,9 @@ $("vault-touchid-btn").addEventListener("click", () => {
       );
       if (res?.status) state.credStatus = res.status;
       toast(
-        turnOn ? "Touch ID unlock turned on" : "Touch ID unlock turned off",
+        turnOn
+          ? `${PRESENCE_NAME} unlock turned on`
+          : `${PRESENCE_NAME} unlock turned off`,
       );
     } catch (error) {
       toast(error.message);
@@ -10158,9 +10168,48 @@ function syncBpAdvancedSection() {
   $("bp-config-path-wrap").hidden = !state.configPath;
   const exe = state.serviceExecutable || "";
   $("bp-exe").textContent = exe;
-  $("bp-fda-wrap").hidden = !exe;
+  // Full Disk Access only gates profile discovery on macOS.
+  $("bp-fda-wrap").hidden = !exe || !IS_MAC;
   $("bp-fda-status").hidden = true;
   $("bp-fda-status").textContent = "";
+}
+
+/** Replaces macOS-specific static copy with the current platform's wording. */
+function applyPlatformCopy() {
+  $("vault-touchid-label").textContent = `Unlock with ${PRESENCE_METHODS}`;
+  $("vu-quick-hint").textContent = `Approve with ${PRESENCE_METHODS}.`;
+  if (IS_MAC) return;
+  $("bp-desc").textContent =
+    "Configure browser profiles in TabLibrary's local config file so pages can open in specific profiles that automatic discovery misses.";
+  $("bp-advanced-label").textContent = "Config file";
+  if (IS_WINDOWS) {
+    const tip = $("bp-local-state-tip");
+    const code = (text) => {
+      const el = document.createElement("code");
+      el.textContent = text;
+      return el;
+    };
+    const strong = (text) => {
+      const el = document.createElement("strong");
+      el.textContent = text;
+      return el;
+    };
+    tip.replaceChildren(
+      "Tip: In Chrome, open ",
+      code("chrome://version"),
+      " and check ",
+      strong("Profile Path"),
+      " (the folder name at the end, e.g. ",
+      code("Default"),
+      " or ",
+      code("Profile 1"),
+      "), or click ",
+      strong("Import from Local State…"),
+      " and paste ",
+      code("%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Local State"),
+      " into the file name box.",
+    );
+  }
 }
 
 function syncOpenTargetDialogsAfterRefresh() {
@@ -12605,6 +12654,7 @@ try {
     initialRoute.view !== "workspace" || initialReviewPlan,
   );
   $("search-kbd").textContent = `${MOD_KEY}/`;
+  applyPlatformCopy();
   $("order-menu-btn").replaceChildren(iconSvg("order"));
   $("status-menu-btn").replaceChildren(moreVerticalIcon());
   await load();

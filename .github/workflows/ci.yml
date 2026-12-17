@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors
 # SPDX-License-Identifier: AGPL-3.0-only
-# Runs the checks in CONTRIBUTING.md. The job names are required status
-# checks in ops/github/rulesets/main.json; rename them in both places.
+# Runs the checks in CONTRIBUTING.md. The Test and Repository checks job
+# names are required status checks in ops/github/rulesets/main.json; rename
+# them in both places. Test (Windows) is not required yet.
 name: CI
 
 on:
@@ -24,8 +25,8 @@ env:
 jobs:
   test:
     name: Test
-    # macOS is the only supported platform; service and browser code is
-    # macOS-specific.
+    # Formatting, lint, and the staged-extension E2E run here; Windows runs
+    # its own platform-specific build and tests below.
     runs-on: macos-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -64,6 +65,53 @@ jobs:
       - run: deno test --allow-read --allow-write --allow-net=127.0.0.1 --allow-run=/bin/bash --allow-env apps/tablibrary/tests
       - run: deno test --allow-read --allow-write --allow-run=/bin/bash --allow-env apps/browser-extension/tests
       - run: deno test ops/github/tests
+
+  test-windows:
+    name: Test (Windows)
+    # Builds, lints, and tests the cfg(windows) code paths. Formatting and
+    # lint stay in Test: Windows checkouts use CRLF line endings.
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps/tablibrary
+      - run: rustup toolchain install 1.89.0 --profile minimal
+      - run: cargo +1.89.0 build --locked --release --manifest-path "$MANIFEST"
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: v2.x
+      - name: Install Chrome for Testing
+        shell: pwsh
+        env:
+          CHROME_VERSION: 156.0.8078.47
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP "tablibrary-chrome.zip"
+          Invoke-WebRequest -MaximumRetryCount 3 -OutFile $zip `
+            "https://storage.googleapis.com/chrome-for-testing-public/$env:CHROME_VERSION/win64/chrome-win64.zip"
+          Expand-Archive -Path $zip -DestinationPath $env:RUNNER_TEMP
+          "TABLIBRARY_CHROMIUM=$(Join-Path $env:RUNNER_TEMP 'chrome-win64\chrome.exe')" >> $env:GITHUB_ENV
+      # The vault locks when the session is not the active desktop session;
+      # this records the runner's session for diagnosing vault test failures.
+      - name: Show session
+        shell: pwsh
+        run: |
+          "Session ID: $([System.Diagnostics.Process]::GetCurrentProcess().SessionId)"
+          if (Get-Command query.exe -ErrorAction SilentlyContinue) { query.exe session }
+          exit 0
+      - run: cargo clippy --locked --manifest-path "$MANIFEST" --all-targets -- -D warnings
+      - run: cargo build --locked --release --manifest-path "$MANIFEST"
+      - run: cargo test --locked --manifest-path "$MANIFEST"
+      # Windows runs binaries directly instead of through /bin/bash.
+      - run: deno test --allow-read --allow-write --allow-net=127.0.0.1 --allow-run --allow-env apps/tablibrary/tests
+      - run: deno test --allow-read --allow-write --allow-run --allow-env apps/browser-extension/tests
 
   repository:
     name: Repository checks

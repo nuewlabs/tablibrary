@@ -1,15 +1,11 @@
 // SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use crate::extension::stage_extension;
 use crate::model::LibraryError;
 use crate::paths::{AppPaths, HOME_ENV, LAUNCHD_LABEL};
-use crate::server::probe_health;
 use crate::storage::{Library, create_private_file, ensure_private_dir};
-use std::env;
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 use url::Url;
 
 fn xml_escape(input: &str) -> String {
@@ -51,17 +47,116 @@ pub fn render_launchd_plist(
     <string>serve</string>
     <string>--port</string>
     <string>{port}</string>
+    <string>--background-log</string>
+    <string>{log}</string>
   </array>
 {env_section}  <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
   <true/>
+  <key>ExitTimeOut</key>
+  <integer>20</integer>
   <key>StandardOutPath</key>
   <string>{log}</string>
   <key>StandardErrorPath</key>
   <string>{log}</string>
 </dict>
 </plist>
+"#
+    )
+}
+
+/// Quotes one argument for the Windows command-line parser.
+fn quote_windows_arg(arg: &str) -> String {
+    let mut out = String::with_capacity(arg.len() + 2);
+    out.push('"');
+    let mut backslashes = 0usize;
+    for ch in arg.chars() {
+        if ch == '\\' {
+            backslashes += 1;
+            continue;
+        }
+        if ch == '"' {
+            out.extend(std::iter::repeat_n('\\', backslashes * 2 + 1));
+        } else {
+            out.extend(std::iter::repeat_n('\\', backslashes));
+        }
+        out.push(ch);
+        backslashes = 0;
+    }
+    out.extend(std::iter::repeat_n('\\', backslashes * 2));
+    out.push('"');
+    out
+}
+
+/// Renders a per-user Task Scheduler definition that starts the service at
+/// sign-in without a console window and restarts it if it stops unexpectedly.
+pub fn render_task_scheduler_xml(
+    bin_path: &Path,
+    port: u16,
+    log_path: &Path,
+    home_override: Option<&Path>,
+    user_id: &str,
+) -> String {
+    let command = xml_escape(&bin_path.display().to_string());
+    let mut args = format!(
+        "serve --port {port} --background-log {}",
+        quote_windows_arg(&log_path.display().to_string())
+    );
+    if let Some(home) = home_override {
+        args.push_str(" --home ");
+        args.push_str(&quote_windows_arg(&home.display().to_string()));
+    }
+    let args = xml_escape(&args);
+    let user = xml_escape(user_id);
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>TabLibrary local service ({LAUNCHD_LABEL})</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+      <UserId>{user}</UserId>
+    </LogonTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>{user}</UserId>
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <IdleSettings>
+      <StopOnIdleEnd>false</StopOnIdleEnd>
+      <RestartOnIdle>false</RestartOnIdle>
+    </IdleSettings>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>false</Hidden>
+    <RunOnlyIfIdle>false</RunOnlyIfIdle>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>7</Priority>
+    <RestartOnFailure>
+      <Interval>PT1M</Interval>
+      <Count>999</Count>
+    </RestartOnFailure>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>{command}</Command>
+      <Arguments>{args}</Arguments>
+    </Exec>
+  </Actions>
+</Task>
 "#
     )
 }
@@ -87,22 +182,30 @@ pub fn open_browser(
     query: Option<&str>,
 ) -> Result<(), LibraryError> {
     let url = build_open_url(port, workspace, query);
-    let cmd = if cfg!(target_os = "macos") {
-        "open"
-    } else if cfg!(target_os = "linux") {
-        "xdg-open"
-    } else {
-        return Err(LibraryError::Other(format!(
-            "Automatic browser opening is not supported on this OS. Open {url} manually."
-        )));
-    };
-    let status = Command::new(cmd).arg(&url).status()?;
-    if !status.success() {
-        return Err(LibraryError::Other(format!(
-            "Failed to open {url} via {cmd}."
-        )));
+    #[cfg(windows)]
+    {
+        crate::win::shell_open(&url)
+            .map_err(|err| LibraryError::Other(format!("Failed to open {url}: {err}")))
     }
-    Ok(())
+    #[cfg(not(windows))]
+    {
+        let cmd = if cfg!(target_os = "macos") {
+            "open"
+        } else if cfg!(target_os = "linux") {
+            "xdg-open"
+        } else {
+            return Err(LibraryError::Other(format!(
+                "Automatic browser opening is not supported on this OS. Open {url} manually."
+            )));
+        };
+        let status = std::process::Command::new(cmd).arg(&url).status()?;
+        if !status.success() {
+            return Err(LibraryError::Other(format!(
+                "Failed to open {url} via {cmd}."
+            )));
+        }
+        Ok(())
+    }
 }
 
 pub fn migrate_db(from: &Path, to: &Path, force: bool) -> Result<(), LibraryError> {
@@ -149,7 +252,7 @@ pub fn migrate_db(from: &Path, to: &Path, force: bool) -> Result<(), LibraryErro
 
 #[cfg(target_os = "macos")]
 fn launchd_domain() -> Result<String, LibraryError> {
-    let output = Command::new("id").arg("-u").output()?;
+    let output = std::process::Command::new("id").arg("-u").output()?;
     if !output.status.success() {
         return Err(LibraryError::Other("Unable to determine user UID.".into()));
     }
@@ -159,30 +262,138 @@ fn launchd_domain() -> Result<String, LibraryError> {
 
 #[cfg(target_os = "macos")]
 fn run_launchctl(args: &[&str]) -> Result<std::process::Output, LibraryError> {
-    Ok(Command::new("launchctl").args(args).output()?)
+    Ok(std::process::Command::new("launchctl")
+        .args(args)
+        .output()?)
 }
 
 pub fn service_command(action: &str, paths: &AppPaths, port: u16) -> Result<(), LibraryError> {
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (action, paths, port);
-        return Err(LibraryError::Other(
-            "Background service management currently supports macOS (launchd) only. Use `tablibrary serve` on this OS.".into(),
-        ));
+    if action == "logs" {
+        return print_service_logs(paths);
     }
+    platform_service_command(action, paths, port)
+}
 
-    #[cfg(target_os = "macos")]
+/// How long a clean shutdown may take before the service manager forces it.
+#[cfg(any(target_os = "macos", windows))]
+const STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+#[cfg(any(target_os = "macos", windows))]
+fn wait_until(timeout: std::time::Duration, mut done: impl FnMut() -> bool) -> bool {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        if done() {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+}
+
+#[cfg(any(target_os = "macos", windows))]
+fn wait_for_health(port: u16, up: bool, timeout: std::time::Duration) -> bool {
+    wait_until(timeout, || {
+        crate::server::probe_health(port).is_some() == up
+    })
+}
+
+/// The pid recorded in `runtime.json` for a server on `port`.
+#[cfg(any(target_os = "macos", windows))]
+fn runtime_pid(paths: &AppPaths, port: u16) -> Option<u32> {
+    let doc: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&paths.runtime_path).ok()?).ok()?;
+    (doc.get("port")?.as_u64()? == u64::from(port))
+        .then(|| doc.get("pid")?.as_u64()?.try_into().ok())
+        .flatten()
+}
+
+/// The pid of the TabLibrary server answering on `port`, confirmed by both
+/// its health response and `runtime.json`, so a stale file can never direct
+/// a stop request at an unrelated process.
+#[cfg(any(target_os = "macos", windows))]
+fn running_service_pid(paths: &AppPaths, port: u16) -> Option<u32> {
+    let health = crate::server::probe_health(port)?;
+    let pid: u32 = health.get("pid")?.as_u64()?.try_into().ok()?;
+    (runtime_pid(paths, port) == Some(pid)).then_some(pid)
+}
+
+#[cfg(any(target_os = "macos", windows))]
+fn signal_shutdown(pid: u32) -> bool {
+    #[cfg(windows)]
+    {
+        crate::win::request_shutdown(pid)
+    }
+    #[cfg(unix)]
+    {
+        let Ok(pid) = libc::pid_t::try_from(pid) else {
+            return false;
+        };
+        // SAFETY: kill only sends a signal; the pid was confirmed above.
+        unsafe { libc::kill(pid, libc::SIGTERM) == 0 }
+    }
+}
+
+/// Asks the running service to finish in-flight requests, close the
+/// database, and remove `runtime.json`. Returns true once it has exited;
+/// false when nothing confirmable is running or it did not exit in time.
+#[cfg(any(target_os = "macos", windows))]
+fn request_graceful_stop(paths: &AppPaths, port: u16) -> bool {
+    let Some(pid) = running_service_pid(paths, port) else {
+        return false;
+    };
+    if !signal_shutdown(pid) {
+        return false;
+    }
+    wait_until(STOP_TIMEOUT, || {
+        crate::server::probe_health(port).is_none() && runtime_pid(paths, port) != Some(pid)
+    })
+}
+
+fn print_service_logs(paths: &AppPaths) -> Result<(), LibraryError> {
+    let lines = crate::logfile::tail_lines(&paths.log_path, 80)?;
+    if lines.is_empty() {
+        if let Some(log_parent) = paths.log_path.parent() {
+            ensure_private_dir(log_parent)?;
+        }
+        create_private_file(&paths.log_path)?;
+        println!("No log output yet at {}", paths.log_path.display());
+        return Ok(());
+    }
+    for line in &lines {
+        println!("{line}");
+    }
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn platform_service_command(action: &str, paths: &AppPaths, port: u16) -> Result<(), LibraryError> {
+    let _ = (action, paths, port);
+    Err(LibraryError::Other(
+        "Background service management supports macOS (launchd) and Windows (Task Scheduler). Use `tablibrary serve` on this OS.".into(),
+    ))
+}
+
+#[cfg(target_os = "macos")]
+fn platform_service_command(action: &str, paths: &AppPaths, port: u16) -> Result<(), LibraryError> {
+    use crate::extension::stage_extension;
+    use crate::paths::{HOME_ENV, LAUNCHD_LABEL};
+    use crate::server::probe_health;
+    use std::env;
+    use std::path::PathBuf;
+
     {
         let domain = launchd_domain()?;
         let service_target = format!("{domain}/{LAUNCHD_LABEL}");
-        let plist_str = paths.plist_path.display().to_string();
+        let plist_str = paths.service_definition_path.display().to_string();
         let home_override = env::var_os(HOME_ENV)
             .filter(|v| !v.is_empty())
             .map(PathBuf::from);
 
         match action {
             "install" => {
-                if let Some(parent) = paths.plist_path.parent() {
+                if let Some(parent) = paths.service_definition_path.parent() {
                     fs::create_dir_all(parent)?;
                 }
                 ensure_private_dir(&paths.data_dir)?;
@@ -192,7 +403,7 @@ pub fn service_command(action: &str, paths: &AppPaths, port: u16) -> Result<(), 
                 let exe = env::current_exe()?;
                 let plist =
                     render_launchd_plist(&exe, port, &paths.log_path, home_override.as_deref());
-                fs::write(&paths.plist_path, plist)?;
+                fs::write(&paths.service_definition_path, plist)?;
                 let _ = run_launchctl(&["bootout", &service_target]);
                 let out = run_launchctl(&["bootstrap", &domain, &plist_str])?;
                 if !out.status.success() {
@@ -202,7 +413,7 @@ pub fn service_command(action: &str, paths: &AppPaths, port: u16) -> Result<(), 
                     )));
                 }
                 println!("Installed and started {LAUNCHD_LABEL}");
-                println!("Plist: {}", paths.plist_path.display());
+                println!("Plist: {}", paths.service_definition_path.display());
                 println!("Database: {}", paths.db_path.display());
                 println!("Logs: {}", paths.log_path.display());
                 if let Err(err) = stage_extension(&paths.extension_dir, port) {
@@ -213,8 +424,8 @@ pub fn service_command(action: &str, paths: &AppPaths, port: u16) -> Result<(), 
             }
             "uninstall" => {
                 let _ = run_launchctl(&["bootout", &service_target]);
-                if paths.plist_path.exists() {
-                    fs::remove_file(&paths.plist_path)?;
+                if paths.service_definition_path.exists() {
+                    fs::remove_file(&paths.service_definition_path)?;
                 }
                 println!("Uninstalled {LAUNCHD_LABEL}");
             }
@@ -223,7 +434,7 @@ pub fn service_command(action: &str, paths: &AppPaths, port: u16) -> Result<(), 
                     println!("TabLibrary is already running on http://127.0.0.1:{port} ({health})");
                     return Ok(());
                 }
-                if !paths.plist_path.exists() {
+                if !paths.service_definition_path.exists() {
                     return Err(LibraryError::Other(
                         "Service is not installed yet. Run `tablibrary service install` first."
                             .into(),
@@ -252,17 +463,23 @@ pub fn service_command(action: &str, paths: &AppPaths, port: u16) -> Result<(), 
                 println!("Stopped {LAUNCHD_LABEL}");
             }
             "restart" => {
-                let out = run_launchctl(&["kickstart", "-k", &service_target])?;
-                if !out.status.success() {
-                    return Err(LibraryError::Other(format!(
-                        "Could not restart service: {}",
-                        String::from_utf8_lossy(&out.stderr).trim()
-                    )));
+                // A clean exit lets launchd's KeepAlive relaunch the service;
+                // throttling can delay that by up to 10 seconds.
+                let relaunched = request_graceful_stop(paths, port)
+                    && wait_for_health(port, true, std::time::Duration::from_secs(15));
+                if !relaunched {
+                    let out = run_launchctl(&["kickstart", "-k", &service_target])?;
+                    if !out.status.success() {
+                        return Err(LibraryError::Other(format!(
+                            "Could not restart service: {}",
+                            String::from_utf8_lossy(&out.stderr).trim()
+                        )));
+                    }
                 }
                 println!("Restarted {LAUNCHD_LABEL}");
             }
             "status" => {
-                let installed = paths.plist_path.exists();
+                let installed = paths.service_definition_path.exists();
                 let loaded = run_launchctl(&["print", &service_target])
                     .map(|o| o.status.success())
                     .unwrap_or(false);
@@ -276,19 +493,6 @@ pub fn service_command(action: &str, paths: &AppPaths, port: u16) -> Result<(), 
                 println!("Database: {}", paths.db_path.display());
                 println!("Log: {}", paths.log_path.display());
             }
-            "logs" => {
-                if !paths.log_path.exists() {
-                    create_private_file(&paths.log_path)?;
-                    println!("No log output yet at {}", paths.log_path.display());
-                    return Ok(());
-                }
-                let content = fs::read_to_string(&paths.log_path)?;
-                let lines: Vec<&str> = content.lines().collect();
-                let start = lines.len().saturating_sub(80);
-                for line in &lines[start..] {
-                    println!("{line}");
-                }
-            }
             other => {
                 return Err(LibraryError::Other(format!(
                     "Unknown service action: {other}"
@@ -297,4 +501,203 @@ pub fn service_command(action: &str, paths: &AppPaths, port: u16) -> Result<(), 
         }
         Ok(())
     }
+}
+
+#[cfg(windows)]
+fn run_schtasks(args: &[&str]) -> Result<std::process::Output, LibraryError> {
+    Ok(std::process::Command::new("schtasks.exe")
+        .args(args)
+        .output()?)
+}
+
+#[cfg(windows)]
+fn schtasks_error(out: &std::process::Output) -> String {
+    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    if stderr.is_empty() {
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    } else {
+        stderr
+    }
+}
+
+#[cfg(windows)]
+fn current_windows_user() -> Result<String, LibraryError> {
+    let user = std::env::var("USERNAME")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| LibraryError::Other("Unable to determine the Windows user name.".into()))?;
+    Ok(
+        match std::env::var("USERDOMAIN").ok().filter(|v| !v.is_empty()) {
+            Some(domain) => format!("{domain}\\{user}"),
+            None => user,
+        },
+    )
+}
+
+/// Task Scheduler reads task XML most reliably as UTF-16 with a BOM.
+#[cfg(windows)]
+fn write_utf16_file(path: &Path, text: &str) -> Result<(), LibraryError> {
+    let mut bytes = vec![0xFF, 0xFE];
+    for unit in text.encode_utf16() {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    fs::write(path, bytes)?;
+    Ok(())
+}
+
+#[cfg(windows)]
+fn platform_service_command(action: &str, paths: &AppPaths, port: u16) -> Result<(), LibraryError> {
+    use crate::extension::stage_extension;
+    use crate::paths::WINDOWS_TASK_NAME;
+    use crate::server::probe_health;
+    use std::path::PathBuf;
+    use std::time::Duration;
+
+    let task = WINDOWS_TASK_NAME;
+    let installed = || {
+        run_schtasks(&["/Query", "/TN", task])
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    };
+    let run_task = || -> Result<(), LibraryError> {
+        let out = run_schtasks(&["/Run", "/TN", task])?;
+        if !out.status.success() {
+            return Err(LibraryError::Other(format!(
+                "Could not start the {task} scheduled task: {}",
+                schtasks_error(&out)
+            )));
+        }
+        if !wait_for_health(port, true, Duration::from_secs(10)) {
+            eprintln!(
+                "Warning: {task} did not answer on http://127.0.0.1:{port} yet. Check `tablibrary service logs`."
+            );
+        }
+        Ok(())
+    };
+    // `schtasks /End` terminates the process outright, so it is only the
+    // fallback when the server ignores a clean stop request.
+    let stop_service = || -> Result<(), LibraryError> {
+        if request_graceful_stop(paths, port) {
+            return Ok(());
+        }
+        let _ = run_schtasks(&["/End", "/TN", task])?;
+        if wait_for_health(port, false, Duration::from_secs(10)) {
+            Ok(())
+        } else {
+            Err(LibraryError::Other(format!(
+                "Could not stop TabLibrary on http://127.0.0.1:{port}."
+            )))
+        }
+    };
+
+    match action {
+        "install" => {
+            ensure_private_dir(&paths.data_dir)?;
+            if let Some(log_parent) = paths.log_path.parent() {
+                ensure_private_dir(log_parent)?;
+            }
+            let exe = std::env::current_exe()?;
+            let home_override = std::env::var_os(HOME_ENV)
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from);
+            let xml = render_task_scheduler_xml(
+                &exe,
+                port,
+                &paths.log_path,
+                home_override.as_deref(),
+                &current_windows_user()?,
+            );
+            write_utf16_file(&paths.service_definition_path, &xml)?;
+            if installed() {
+                stop_service()?;
+            }
+            let definition = paths.service_definition_path.display().to_string();
+            let out = run_schtasks(&["/Create", "/TN", task, "/XML", &definition, "/F"])?;
+            if !out.status.success() {
+                return Err(LibraryError::Other(format!(
+                    "Could not register the {task} scheduled task: {}",
+                    schtasks_error(&out)
+                )));
+            }
+            if probe_health(port).is_none() {
+                run_task()?;
+            }
+            println!("Installed and started the {task} scheduled task (runs at sign-in)");
+            println!("Task definition: {definition}");
+            println!("Database: {}", paths.db_path.display());
+            println!("Logs: {}", paths.log_path.display());
+            if let Err(err) = stage_extension(&paths.extension_dir, port) {
+                eprintln!("Warning: could not stage browser extension: {err}");
+            } else {
+                println!("Extension: {}", paths.extension_dir.display());
+            }
+        }
+        "uninstall" => {
+            if installed() {
+                stop_service()?;
+                let out = run_schtasks(&["/Delete", "/TN", task, "/F"])?;
+                if !out.status.success() {
+                    return Err(LibraryError::Other(format!(
+                        "Could not remove the {task} scheduled task: {}",
+                        schtasks_error(&out)
+                    )));
+                }
+            }
+            if paths.service_definition_path.exists() {
+                fs::remove_file(&paths.service_definition_path)?;
+            }
+            println!("Uninstalled the {task} scheduled task");
+        }
+        "start" => {
+            if let Some(health) = probe_health(port) {
+                println!("TabLibrary is already running on http://127.0.0.1:{port} ({health})");
+                return Ok(());
+            }
+            if !installed() {
+                return Err(LibraryError::Other(
+                    "Service is not installed yet. Run `tablibrary service install` first.".into(),
+                ));
+            }
+            run_task()?;
+            println!("Started the {task} scheduled task");
+        }
+        "stop" => {
+            if !installed() {
+                return Err(LibraryError::Other(
+                    "Service is not installed. Nothing to stop.".into(),
+                ));
+            }
+            stop_service()?;
+            println!("Stopped the {task} scheduled task");
+        }
+        "restart" => {
+            if !installed() {
+                return Err(LibraryError::Other(
+                    "Service is not installed yet. Run `tablibrary service install` first.".into(),
+                ));
+            }
+            stop_service()?;
+            run_task()?;
+            println!("Restarted the {task} scheduled task");
+        }
+        "status" => {
+            let health = probe_health(port);
+            println!(
+                "Installed (Task Scheduler): {}",
+                if installed() { "yes" } else { "no" }
+            );
+            match health {
+                Some(h) => println!("HTTP health (127.0.0.1:{port}): ok ({h})"),
+                None => println!("HTTP health (127.0.0.1:{port}): unreachable"),
+            }
+            println!("Database: {}", paths.db_path.display());
+            println!("Log: {}", paths.log_path.display());
+        }
+        other => {
+            return Err(LibraryError::Other(format!(
+                "Unknown service action: {other}"
+            )));
+        }
+    }
+    Ok(())
 }

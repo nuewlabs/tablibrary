@@ -25,14 +25,15 @@ leaves your computer.
   apart, and links open in the profile you are using.
 - **Private by design.** Runs on `127.0.0.1` only. No account, cloud, or
   telemetry, and no outbound requests. The database file is readable only by
-  you.
+  you (`0600` on macOS; your per-user `%LOCALAPPDATA%` folder on Windows).
 - **Your data stays open.** Plain SQLite you can query with `sqlite3`, Schema v1
   JSON export and import, and automatic snapshots with undo.
 
 ## Get Started
 
-Requires macOS, a [Rust toolchain](https://rustup.rs) (1.89+), and a Chromium
-browser. A signed Mac app and a Chrome Web Store extension are planned; see
+Requires macOS or Windows 10/11, a [Rust toolchain](https://rustup.rs)
+(1.89+), and a Chromium browser. A signed Mac app and a Chrome Web Store
+extension are planned; see
 [Release Distribution & Install Paths](product/decisions/and.261127.release-distribution.md).
 
 ```sh
@@ -40,10 +41,13 @@ git clone https://github.com/nuewlabs/tablibrary.git
 cd tablibrary
 cargo install --path apps/tablibrary --locked
 
-tablibrary service install                     # start at login on 127.0.0.1:8765
+tablibrary service install                     # start at sign-in on 127.0.0.1:8765
 tablibrary extension install --browser chrome  # or edge | brave | arc
 tablibrary open
 ```
+
+The service runs as a `launchd` agent on macOS and as a per-user Task
+Scheduler task on Windows; neither needs administrator rights.
 
 `extension install` opens the browser's extensions page and copies the
 extension folder path. Turn on **Developer mode**, click **Load unpacked**, and
@@ -54,8 +58,27 @@ To connect an AI agent, run `tablibrary mcp --print-config` and add the
 printed entry to your MCP client's config. The
 [User Guide](apps/tablibrary/USER_GUIDE.md) covers each client.
 
-Your library lives in `~/Library/Application Support/TabLibrary/`.
-Uninstalling the service with `tablibrary service uninstall` keeps it.
+Your library lives in `~/Library/Application Support/TabLibrary/` on macOS and
+`%LOCALAPPDATA%\TabLibrary\` on Windows. Uninstalling the service with
+`tablibrary service uninstall` keeps it.
+
+### Upgrade
+
+Stop the service, install the new build, and reinstall the service so it and
+the staged extension point at the new binary:
+
+```sh
+tablibrary service stop
+git pull
+cargo install --path apps/tablibrary --locked --force
+tablibrary service install
+tablibrary extension update   # then click Reload on the extension card
+```
+
+Stopping first matters on Windows, which refuses to replace a running
+`tablibrary.exe`; on macOS it makes sure the new binary is the one running.
+`service stop` lets TabLibrary finish open requests and close the database
+before it exits.
 
 ## Documentation
 

@@ -7,7 +7,11 @@
  * Run standalone for manual Chrome extension testing:
  *   deno run --allow-read --allow-write --allow-net=127.0.0.1 --allow-run=/bin/bash \
  *     apps/tablibrary/tests/mock_login_server.js
+ * On Windows, use `--allow-run` (needs `openssl` on PATH or Git for Windows).
  */
+
+import { join } from "node:path";
+import { opensslProgram, programCommand } from "./platform.js";
 
 function htmlPage(title, body) {
   return `<!doctype html>
@@ -208,16 +212,25 @@ function handleRequest(req) {
 }
 
 async function generateSelfSignedCert(dir) {
-  const keyPath = `${dir}/key.pem`;
-  const certPath = `${dir}/cert.pem`;
-  const cmd = new Deno.Command("/bin/bash", {
-    args: [
-      "-lc",
-      `openssl req -x509 -newkey rsa:2048 -nodes -keyout "$1" -out "$2" -days 1 -subj "/CN=127.0.0.1" -addext "subjectAltName=IP:127.0.0.1,DNS:localhost" 2>/dev/null`,
-      "--",
-      keyPath,
-      certPath,
-    ],
+  const keyPath = join(dir, "key.pem");
+  const certPath = join(dir, "cert.pem");
+  const cmd = programCommand(await opensslProgram(), [
+    "req",
+    "-x509",
+    "-newkey",
+    "rsa:2048",
+    "-nodes",
+    "-keyout",
+    keyPath,
+    "-out",
+    certPath,
+    "-days",
+    "1",
+    "-subj",
+    "/CN=127.0.0.1",
+    "-addext",
+    "subjectAltName=IP:127.0.0.1,DNS:localhost",
+  ], {
     stdout: "null",
     stderr: "piped",
   });

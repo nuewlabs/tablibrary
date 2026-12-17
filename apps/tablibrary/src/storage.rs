@@ -1522,6 +1522,9 @@ pub fn create_private_file(path: &Path) -> Result<bool, LibraryError> {
 }
 
 pub fn set_private_file_perms(path: &Path) -> Result<(), LibraryError> {
+    // Windows relies on the owner-only ACL inherited from %LOCALAPPDATA%.
+    #[cfg(not(unix))]
+    let _ = path;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

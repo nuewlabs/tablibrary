@@ -27,7 +27,20 @@ pub fn native_host_manifest_path(browser: BrowserTarget) -> Result<PathBuf, Libr
     let base = BaseDirs::new()
         .ok_or_else(|| LibraryError::Other("Unable to determine user home directory.".into()))?;
     let home = base.home_dir();
-    let dir = if cfg!(target_os = "macos") {
+    let dir = if cfg!(windows) {
+        // Windows browsers find the manifest through the registry key from
+        // `native_host_registry_key`, so it can live with TabLibrary's data.
+        let browser_dir = match browser {
+            BrowserTarget::Chrome => "chrome",
+            BrowserTarget::Edge => "edge",
+            BrowserTarget::Brave => "brave",
+            BrowserTarget::Arc => "arc",
+        };
+        base.data_local_dir()
+            .join("TabLibrary")
+            .join("NativeMessagingHosts")
+            .join(browser_dir)
+    } else if cfg!(target_os = "macos") {
         let app_support = home.join("Library").join("Application Support");
         match browser {
             BrowserTarget::Chrome => app_support.join("Google/Chrome/NativeMessagingHosts"),
@@ -49,6 +62,17 @@ pub fn native_host_manifest_path(browser: BrowserTarget) -> Result<PathBuf, Libr
     Ok(dir.join(format!("{NATIVE_HOST_NAME}.json")))
 }
 
+/// `HKEY_CURRENT_USER` key whose default value points Windows browsers at the
+/// native host manifest.
+pub fn native_host_registry_key(browser: BrowserTarget) -> String {
+    let vendor = match browser {
+        BrowserTarget::Chrome | BrowserTarget::Arc => r"Google\Chrome",
+        BrowserTarget::Edge => r"Microsoft\Edge",
+        BrowserTarget::Brave => r"BraveSoftware\Brave-Browser",
+    };
+    format!(r"Software\{vendor}\NativeMessagingHosts\{NATIVE_HOST_NAME}")
+}
+
 pub fn render_native_host_manifest(exe_path: &Path, extension_ids: &[&str]) -> Value {
     let allowed_origins: Vec<String> = extension_ids
         .iter()
@@ -63,6 +87,7 @@ pub fn render_native_host_manifest(exe_path: &Path, extension_ids: &[&str]) -> V
     })
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 fn shell_single_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
@@ -72,16 +97,27 @@ pub fn write_native_host_launcher(
     exe_path: &Path,
 ) -> Result<PathBuf, LibraryError> {
     fs::create_dir_all(data_dir)?;
-    let launcher = data_dir.join("vault-host.sh");
-    let quoted_exe = shell_single_quote(&exe_path.to_string_lossy());
-    let script = format!("#!/bin/sh\nexec {quoted_exe} vault-host\n");
-    fs::write(&launcher, script)?;
-    #[cfg(unix)]
+    #[cfg(windows)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700))?;
+        // Browsers pass the caller origin as arguments; the launcher drops them.
+        let launcher = data_dir.join("vault-host.cmd");
+        let exe = exe_path.to_string_lossy().replace('%', "%%");
+        fs::write(&launcher, format!("@echo off\r\n\"{exe}\" vault-host\r\n"))?;
+        Ok(launcher)
     }
-    Ok(launcher)
+    #[cfg(not(windows))]
+    {
+        let launcher = data_dir.join("vault-host.sh");
+        let quoted_exe = shell_single_quote(&exe_path.to_string_lossy());
+        let script = format!("#!/bin/sh\nexec {quoted_exe} vault-host\n");
+        fs::write(&launcher, script)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700))?;
+        }
+        Ok(launcher)
+    }
 }
 
 pub fn install_native_host_manifest(
@@ -96,7 +132,28 @@ pub fn install_native_host_manifest(
     }
     let manifest = render_native_host_manifest(&launcher, &[DEFAULT_EXTENSION_ID]);
     fs::write(&dest, serde_json::to_vec_pretty(&manifest)?)?;
+    #[cfg(windows)]
+    crate::win::reg_set_default_string(
+        &native_host_registry_key(browser),
+        &dest.to_string_lossy(),
+    )?;
     Ok(dest)
+}
+
+fn native_host_installed(browser: BrowserTarget) -> bool {
+    #[cfg(windows)]
+    {
+        crate::win::reg_get_string(
+            crate::win::RegRoot::CurrentUser,
+            &native_host_registry_key(browser),
+            None,
+        )
+        .is_some_and(|path| Path::new(&path).is_file())
+    }
+    #[cfg(not(windows))]
+    {
+        native_host_manifest_path(browser).is_ok_and(|p| p.is_file())
+    }
 }
 
 pub fn is_any_native_host_installed() -> bool {
@@ -106,8 +163,8 @@ pub fn is_any_native_host_installed() -> bool {
         BrowserTarget::Brave,
         BrowserTarget::Arc,
     ]
-    .iter()
-    .any(|b| native_host_manifest_path(*b).is_ok_and(|p| p.is_file()))
+    .into_iter()
+    .any(native_host_installed)
 }
 
 /// Reads a single length-prefixed Chrome native messaging JSON frame.
@@ -1140,10 +1197,19 @@ mod tests {
     #[test]
     fn native_host_launcher_and_manifest_pin_exact_extension_id() {
         let dir = TempDir::new().unwrap();
-        let fake_exe = Path::new("/Applications/My Apps/tablibrary");
+        #[cfg(not(windows))]
+        let (fake_exe, expected) = (
+            Path::new("/Applications/My Apps/tablibrary"),
+            "'/Applications/My Apps/tablibrary' vault-host",
+        );
+        #[cfg(windows)]
+        let (fake_exe, expected) = (
+            Path::new(r"C:\Program Files\100%\tablibrary.exe"),
+            "\"C:\\Program Files\\100%%\\tablibrary.exe\" vault-host\r\n",
+        );
         let launcher = write_native_host_launcher(dir.path(), fake_exe).unwrap();
         let script = fs::read_to_string(&launcher).unwrap();
-        assert!(script.contains("'/Applications/My Apps/tablibrary' vault-host"));
+        assert!(script.contains(expected), "{script}");
 
         let manifest = render_native_host_manifest(&launcher, &[DEFAULT_EXTENSION_ID]);
         assert_eq!(manifest["name"], NATIVE_HOST_NAME);

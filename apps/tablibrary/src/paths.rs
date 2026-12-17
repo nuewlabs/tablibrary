@@ -13,6 +13,7 @@ pub const DEFAULT_LIVE_PORT: u16 = 8765;
 pub const DEFAULT_DEV_PORT: u16 = 8766;
 pub const DEFAULT_BACKUP_RETENTION: usize = 14;
 pub const LAUNCHD_LABEL: &str = "com.nuewlabs.tablibrary";
+pub const WINDOWS_TASK_NAME: &str = "TabLibrary";
 pub const DB_FILE_NAME: &str = "tablibrary.db";
 pub const HOME_ENV: &str = "TABLIBRARY_HOME";
 
@@ -35,7 +36,8 @@ pub struct AppPaths {
     pub config_path: PathBuf,
     pub runtime_path: PathBuf,
     pub log_path: PathBuf,
-    pub plist_path: PathBuf,
+    /// launchd plist on macOS; Task Scheduler definition on Windows.
+    pub service_definition_path: PathBuf,
     pub extension_dir: PathBuf,
     pub dev_assets_dir: Option<PathBuf>,
 }
@@ -69,12 +71,16 @@ impl AppPaths {
         let backups_dir = data_dir.join("backups");
         let config_path = data_dir.join("config.json");
         let runtime_path = data_dir.join("runtime.json");
-        let plist_path = home_dir
-            .as_deref()
-            .unwrap_or(data_dir.as_path())
-            .join("Library")
-            .join("LaunchAgents")
-            .join(format!("{LAUNCHD_LABEL}.plist"));
+        let service_definition_path = if cfg!(windows) {
+            data_dir.join(format!("{WINDOWS_TASK_NAME}.task.xml"))
+        } else {
+            home_dir
+                .as_deref()
+                .unwrap_or(data_dir.as_path())
+                .join("Library")
+                .join("LaunchAgents")
+                .join(format!("{LAUNCHD_LABEL}.plist"))
+        };
         let extension_dir = data_dir.join("extension");
         let dev_assets_dir = if dev { find_dev_assets_dir(&cwd) } else { None };
 
@@ -85,7 +91,7 @@ impl AppPaths {
             config_path,
             runtime_path,
             log_path,
-            plist_path,
+            service_definition_path,
             extension_dir,
             dev_assets_dir,
         })

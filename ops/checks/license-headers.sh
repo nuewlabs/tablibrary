@@ -12,7 +12,7 @@ while IFS= read -r file; do
     missing+=("$file")
   fi
 done < <(git ls-files --cached --others --exclude-standard -- \
-  '*.rs' '*.js' '*.css' '*.html' '*.sh')
+  '*.rs' '*.js' '*.css' '*.html' '*.sh' '*.ps1')
 
 if (( ${#missing[@]} )); then
   echo "Missing SPDX header (see CONTRIBUTING.md):" >&2

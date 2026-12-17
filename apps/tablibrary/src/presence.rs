@@ -1,12 +1,19 @@
 // SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! OS user-presence approval (macOS Touch ID or Apple Watch).
+//! OS user-presence approval (macOS Touch ID or Apple Watch, Windows Hello).
 //!
 //! Approval is an authorization check only; it never releases or derives key
 //! material.
 
 use crate::model::LibraryError;
+
+/// User-facing name of the platform approval method.
+pub const PRESENCE_NAME: &str = if cfg!(windows) {
+    "Windows Hello"
+} else {
+    "Touch ID"
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SessionEnvironment {
@@ -16,14 +23,14 @@ pub(crate) struct SessionEnvironment {
 
 impl SessionEnvironment {
     pub(crate) fn capture() -> Self {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         {
             Self {
                 sleep: imp::last_sleep(),
                 inactive: imp::screen_inactive(),
             }
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", windows)))]
         {
             Self {
                 sleep: None,
@@ -159,7 +166,174 @@ mod imp {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+mod imp {
+    use super::LibraryError;
+    use std::sync::mpsc;
+    use std::time::Duration;
+    use windows::Security::Credentials::UI::{
+        UserConsentVerificationResult, UserConsentVerifier, UserConsentVerifierAvailability,
+    };
+    use windows::Win32::System::WinRT::IUserConsentVerifierInterop;
+    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    use windows::core::HSTRING;
+    use windows_future::IAsyncOperation;
+    use windows_sys::Win32::System::RemoteDesktop::{
+        WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTS_SESSIONSTATE_LOCK, WTSActive,
+        WTSFreeMemory, WTSINFOEXW, WTSQuerySessionInformationW, WTSSessionInfoEx,
+    };
+    use windows_sys::Win32::System::WindowsProgramming::{
+        QueryInterruptTime, QueryUnbiasedInterruptTime,
+    };
+
+    const APPROVAL_TIMEOUT: Duration = Duration::from_secs(120);
+    const TICKS_PER_SECOND: u64 = 10_000_000;
+
+    /// Total time spent asleep or hibernated since boot, in whole seconds.
+    /// Interrupt time includes sleep; unbiased interrupt time excludes it.
+    pub fn last_sleep() -> Option<(i64, i32)> {
+        let mut unbiased = 0u64;
+        let mut biased = 0u64;
+        // SAFETY: both calls write one u64 into live locals.
+        unsafe {
+            if QueryUnbiasedInterruptTime(&mut unbiased) == 0 {
+                return None;
+            }
+            QueryInterruptTime(&mut biased);
+        }
+        let asleep = biased.saturating_sub(unbiased) / TICKS_PER_SECOND;
+        Some((asleep as i64, 0))
+    }
+
+    /// True while the workstation is locked or the session is not the active
+    /// one, for example after switching users.
+    pub fn screen_inactive() -> bool {
+        let mut buffer = std::ptr::null_mut();
+        let mut bytes = 0u32;
+        // SAFETY: on success the API allocates a WTSINFOEXW released with
+        // WTSFreeMemory.
+        let ok = unsafe {
+            WTSQuerySessionInformationW(
+                WTS_CURRENT_SERVER_HANDLE,
+                WTS_CURRENT_SESSION,
+                WTSSessionInfoEx,
+                &mut buffer,
+                &mut bytes,
+            )
+        };
+        if ok == 0 || buffer.is_null() {
+            return false;
+        }
+        let inactive = unsafe {
+            let info = &*(buffer as *const WTSINFOEXW);
+            let level1 = info.Data.WTSInfoExLevel1;
+            info.Level == 1
+                && (level1.SessionFlags == WTS_SESSIONSTATE_LOCK as i32
+                    || level1.SessionState != WTSActive)
+        };
+        unsafe { WTSFreeMemory(buffer.cast()) };
+        inactive
+    }
+
+    pub fn available() -> bool {
+        UserConsentVerifier::CheckAvailabilityAsync()
+            .and_then(|op| op.join())
+            .is_ok_and(|a| a == UserConsentVerifierAvailability::Available)
+    }
+
+    fn request(
+        reason: &HSTRING,
+    ) -> windows::core::Result<IAsyncOperation<UserConsentVerificationResult>> {
+        // Parent the prompt to the window the user just clicked in (the
+        // dashboard or extension popup) so it opens in front of it.
+        let hwnd = unsafe { GetForegroundWindow() };
+        if !hwnd.is_invalid()
+            && let Ok(interop) =
+                windows::core::factory::<UserConsentVerifier, IUserConsentVerifierInterop>()
+            && let Ok(op) = unsafe { interop.RequestVerificationForWindowAsync(hwnd, reason) }
+        {
+            return Ok(op);
+        }
+        UserConsentVerifier::RequestVerificationAsync(reason)
+    }
+
+    pub fn approve(reason: &str) -> Result<(), LibraryError> {
+        let availability = UserConsentVerifier::CheckAvailabilityAsync()
+            .and_then(|op| op.join())
+            .map_err(|_| unavailable())?;
+        if availability != UserConsentVerifierAvailability::Available {
+            return Err(map_availability(availability));
+        }
+        let reason = HSTRING::from(format!("TabLibrary is trying to {reason}."));
+        let op = request(&reason).map_err(|_| unavailable())?;
+        let (tx, rx) = mpsc::channel();
+        let waiter = op.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(waiter.join());
+        });
+        match rx.recv_timeout(APPROVAL_TIMEOUT) {
+            Ok(Ok(result)) => map_result(result),
+            Ok(Err(_)) => Err(LibraryError::Validation(
+                "Windows Hello approval failed.".into(),
+            )),
+            Err(_) => {
+                let _ = op.Cancel();
+                Err(LibraryError::Validation(
+                    "Windows Hello approval timed out.".into(),
+                ))
+            }
+        }
+    }
+
+    fn unavailable() -> LibraryError {
+        LibraryError::Validation(
+            "Windows Hello isn't available right now. Use your master passphrase.".into(),
+        )
+    }
+
+    fn map_availability(value: UserConsentVerifierAvailability) -> LibraryError {
+        let msg = match value {
+            UserConsentVerifierAvailability::DeviceNotPresent
+            | UserConsentVerifierAvailability::NotConfiguredForUser => {
+                "Windows Hello is not set up on this PC."
+            }
+            UserConsentVerifierAvailability::DisabledByPolicy => {
+                "Windows Hello is turned off by your organization's policy."
+            }
+            UserConsentVerifierAvailability::DeviceBusy => {
+                "Windows Hello is busy. Try again or use your master passphrase."
+            }
+            _ => "Windows Hello isn't available right now. Use your master passphrase.",
+        };
+        LibraryError::Validation(msg.into())
+    }
+
+    fn map_result(value: UserConsentVerificationResult) -> Result<(), LibraryError> {
+        let msg = match value {
+            UserConsentVerificationResult::Verified => return Ok(()),
+            UserConsentVerificationResult::Canceled => {
+                "Windows Hello approval was cancelled. Try again or use your master passphrase."
+            }
+            UserConsentVerificationResult::DeviceNotPresent
+            | UserConsentVerificationResult::NotConfiguredForUser => {
+                "Windows Hello is not set up on this PC."
+            }
+            UserConsentVerificationResult::DisabledByPolicy => {
+                "Windows Hello is turned off by your organization's policy."
+            }
+            UserConsentVerificationResult::DeviceBusy => {
+                "Windows Hello is busy. Try again or use your master passphrase."
+            }
+            UserConsentVerificationResult::RetriesExhausted => {
+                "Too many Windows Hello attempts. Use your master passphrase."
+            }
+            _ => "Windows Hello approval failed.",
+        };
+        Err(LibraryError::Validation(msg.into()))
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 mod imp {
     use super::LibraryError;
 
@@ -169,12 +343,13 @@ mod imp {
 
     pub fn approve(_reason: &str) -> Result<(), LibraryError> {
         Err(LibraryError::Validation(
-            "Touch ID approval is available on macOS only.".into(),
+            "Quick approval is available on macOS and Windows only.".into(),
         ))
     }
 }
 
-/// Whether this device can show a Touch ID or Apple Watch approval prompt.
+/// Whether this device can show a Touch ID, Apple Watch, or Windows Hello
+/// approval prompt.
 pub fn user_presence_available() -> bool {
     imp::available()
 }

@@ -110,13 +110,15 @@ embedded in and staged by `tablibrary extension install`:
 
 ### `apps/tablibrary`
 A standalone Rust background service, CLI, and local web dashboard:
-- **Always-on local runtime & Live/Dev isolation:** Runs as a macOS `launchd`
-  user agent on `127.0.0.1:8765` backed by OS-standard paths
-  (`~/Library/Application Support/TabLibrary/`, WAL mode, `0600` permissions,
-  rotated + pre-migration backups), while `--dev` runs isolated on
+- **Always-on local runtime & Live/Dev isolation:** Runs as a per-user
+  background service on `127.0.0.1:8765` (a `launchd` agent on macOS, a
+  sign-in Task Scheduler task on Windows) backed by OS-standard paths
+  (`~/Library/Application Support/TabLibrary/` or `%LOCALAPPDATA%\TabLibrary\`,
+  WAL mode, owner-only access, rotated + pre-migration backups), while `--dev`
+  runs isolated on
   `127.0.0.1:8766` serving disk assets. Exposes `GET /api/health`, a web app
   manifest (`manifest.webmanifest`) for per-profile PWA installation, and
-  `http://localhost:8765/ws/<handle>?q=<query>` deep links for macOS launchers.
+  `http://localhost:8765/ws/<handle>?q=<query>` deep links for OS launchers.
 - **Single-tier Workspaces:** Organize curated pages into distinct workspaces
   (e.g., *Personal*, *Client A*, *Client B*) inspired by Chrome Profiles and
   Edge Workspaces. Each workspace has a switcher entry, editable URL handle

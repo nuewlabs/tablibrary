@@ -38,8 +38,9 @@ Chrome, Microsoft Edge, Brave, Arc, Vivaldi) supporting the local
 ## Install via `tablibrary` Binary (Recommended)
 
 `tablibrary` embeds the extension bundle and stages it into a permanent OS
-directory (`~/Library/Application Support/TabLibrary/extension/` on macOS), so
-moving or cleaning the git checkout never breaks loaded profiles:
+directory (`~/Library/Application Support/TabLibrary/extension/` on macOS,
+`%LOCALAPPDATA%\TabLibrary\extension\` on Windows), so moving or cleaning the
+git checkout never breaks loaded profiles:
 
 ```sh
 ./apps/tablibrary/target/release/tablibrary extension install --browser chrome
@@ -53,7 +54,13 @@ page, and prints the 3-step Load Unpacked guide:
 1. Switch to the browser profile you want to connect.
 2. Enable **Developer mode**, then click **Load unpacked**.
 3. Press **Command-Shift-G**, paste the copied path (**Command-V**), press
-   **Return**, and click **Open**.
+   **Return**, and click **Open**. On Windows, press **Ctrl+L**, paste the
+   path (**Ctrl+V**), press **Enter**, and click **Select Folder**.
+
+For Local Vault, `tablibrary vault install-host --browser <browser>` registers
+the native messaging host. On Windows it writes the manifest to
+`%LOCALAPPDATA%\TabLibrary\NativeMessagingHosts\` and points the browser's
+`HKEY_CURRENT_USER\Software\…\NativeMessagingHosts` key at it.
 
 After upgrading `tablibrary`, run `tablibrary extension update` (also run
 automatically during `tablibrary service install`) and click Reload on the
@@ -69,8 +76,9 @@ extension card.
   `scripting` to communicate with the local `com.nuewlabs.tablibrary.vault`
   native broker, inspect the active HTTPS tab on click (detecting login forms
   and typed credentials to offer saving), and perform one-shot filling when you
-  click **Fill**. When Touch ID unlock is on in TabLibrary, the popup offers
-  **Unlock with Touch ID**. Never auto-submits forms and never accepts vault messages
+  click **Fill**. When quick unlock is on in TabLibrary, the popup offers
+  **Unlock with Touch ID** (macOS) or **Unlock with Windows Hello** (Windows).
+  Never auto-submits forms and never accepts vault messages
   from `externally_connectable`.
 - **Opt-in Auto-detect login forms (`optional_host_permissions: ["https://*/*"]`):**
   Off by default. Turning on **Settings → Detect sign-ins**
@@ -105,3 +113,6 @@ downgrade pages):
 deno run --allow-read --allow-write --allow-net=127.0.0.1 --allow-run=/bin/bash \
   apps/tablibrary/tests/mock_login_server.js
 ```
+
+On Windows, replace `--allow-run=/bin/bash` with `--allow-run`; the mock server
+needs `openssl` on `PATH` or from Git for Windows.

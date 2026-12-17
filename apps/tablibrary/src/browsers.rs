@@ -64,6 +64,10 @@ struct BrowserSpec {
     name: &'static str,
     app_bundle: &'static str,
     user_data_rel: Option<&'static str>,
+    /// Executable relative to `%LOCALAPPDATA%` or a Program Files folder.
+    windows_exe_rel: Option<&'static str>,
+    /// User data folder relative to `%LOCALAPPDATA%`.
+    windows_user_data_rel: Option<&'static str>,
     has_edge_workspaces: bool,
 }
 
@@ -73,6 +77,8 @@ const SUPPORTED_BROWSERS: &[BrowserSpec] = &[
         name: "Google Chrome",
         app_bundle: "Google Chrome.app",
         user_data_rel: Some("Google/Chrome"),
+        windows_exe_rel: Some(r"Google\Chrome\Application\chrome.exe"),
+        windows_user_data_rel: Some(r"Google\Chrome\User Data"),
         has_edge_workspaces: false,
     },
     BrowserSpec {
@@ -80,6 +86,8 @@ const SUPPORTED_BROWSERS: &[BrowserSpec] = &[
         name: "Microsoft Edge",
         app_bundle: "Microsoft Edge.app",
         user_data_rel: Some("Microsoft Edge"),
+        windows_exe_rel: Some(r"Microsoft\Edge\Application\msedge.exe"),
+        windows_user_data_rel: Some(r"Microsoft\Edge\User Data"),
         has_edge_workspaces: true,
     },
     BrowserSpec {
@@ -87,6 +95,8 @@ const SUPPORTED_BROWSERS: &[BrowserSpec] = &[
         name: "Safari",
         app_bundle: "Safari.app",
         user_data_rel: None,
+        windows_exe_rel: None,
+        windows_user_data_rel: None,
         has_edge_workspaces: false,
     },
 ];
@@ -234,6 +244,41 @@ pub fn discover_browsers_with_roots(app_dirs: &[PathBuf], app_support: &Path) ->
         };
         let (profiles, permission_denied) = match spec.user_data_rel {
             Some(rel) => parse_chromium_profiles(&app_support.join(rel), spec.has_edge_workspaces),
+            None => (Vec::new(), false),
+        };
+        out.push(BrowserInfo {
+            id: spec.id.to_string(),
+            name: spec.name.to_string(),
+            profiles,
+            permission_denied,
+            app_path: app_path.to_string_lossy().to_string(),
+        });
+    }
+    out
+}
+
+/// Windows layout: executables under `%LOCALAPPDATA%` or Program Files and
+/// profiles in `%LOCALAPPDATA%\<vendor>\User Data`.
+pub fn discover_windows_browsers_with_roots(
+    program_roots: &[PathBuf],
+    local_app_data: &Path,
+) -> Vec<BrowserInfo> {
+    let mut out = Vec::new();
+    for spec in SUPPORTED_BROWSERS {
+        let Some(exe_rel) = spec.windows_exe_rel else {
+            continue;
+        };
+        let Some(app_path) = program_roots
+            .iter()
+            .map(|dir| dir.join(exe_rel))
+            .find(|candidate| candidate.is_file())
+        else {
+            continue;
+        };
+        let (profiles, permission_denied) = match spec.windows_user_data_rel {
+            Some(rel) => {
+                parse_chromium_profiles(&local_app_data.join(rel), spec.has_edge_workspaces)
+            }
             None => (Vec::new(), false),
         };
         out.push(BrowserInfo {
@@ -579,20 +624,31 @@ pub fn merge_configured_profiles(
 }
 
 pub fn discover_browsers() -> Vec<BrowserInfo> {
-    if !cfg!(target_os = "macos") {
-        return Vec::new();
+    #[cfg(windows)]
+    {
+        let local_app_data = env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .or_else(|| BaseDirs::new().map(|b| b.data_local_dir().to_path_buf()))
+            .unwrap_or_default();
+        discover_windows_browsers_with_roots(&crate::win::program_roots(), &local_app_data)
     }
-    let home = BaseDirs::new()
-        .map(|b| b.home_dir().to_path_buf())
-        .or_else(|| env::var_os("HOME").map(PathBuf::from));
-    let mut app_dirs = vec![PathBuf::from("/Applications")];
-    if let Some(ref home_dir) = home {
-        app_dirs.push(home_dir.join("Applications"));
+    #[cfg(not(windows))]
+    {
+        if !cfg!(target_os = "macos") {
+            return Vec::new();
+        }
+        let home = BaseDirs::new()
+            .map(|b| b.home_dir().to_path_buf())
+            .or_else(|| env::var_os("HOME").map(PathBuf::from));
+        let mut app_dirs = vec![PathBuf::from("/Applications")];
+        if let Some(ref home_dir) = home {
+            app_dirs.push(home_dir.join("Applications"));
+        }
+        let app_support = home
+            .map(|h| h.join("Library").join("Application Support"))
+            .unwrap_or_default();
+        discover_browsers_with_roots(&app_dirs, &app_support)
     }
-    let app_support = home
-        .map(|h| h.join("Library").join("Application Support"))
-        .unwrap_or_default();
-    discover_browsers_with_roots(&app_dirs, &app_support)
 }
 
 pub fn discover_browsers_with_config(config_path: Option<&Path>) -> Vec<BrowserInfo> {
@@ -800,6 +856,10 @@ fn supports_new_window_flag(app_path: &str) -> bool {
 }
 
 fn launch_default_browser(urls: &[String], new_window: bool) -> Result<bool, (StatusCode, String)> {
+    #[cfg(windows)]
+    if cfg!(windows) {
+        return launch_default_browser_windows(urls, new_window);
+    }
     if cfg!(target_os = "macos") {
         let mut opened_in_new_window = false;
         if new_window
@@ -861,15 +921,147 @@ pub fn launch_urls_with_target(
     let Some(target) = target else {
         return launch_default_browser(urls, new_window);
     };
-    if !cfg!(target_os = "macos") {
+    if !cfg!(any(target_os = "macos", windows)) {
         return Err((
             StatusCode::NOT_IMPLEMENTED,
-            "Targeted browser, profile, and workspace launching is currently only supported on macOS.".into(),
+            "Targeted browser, profile, and workspace launching is currently only supported on macOS and Windows.".into(),
         ));
     }
 
     let discovered = discover_browsers_with_config(config_path);
     let plan = resolve_open_plan(target, &discovered)?;
+    #[cfg(windows)]
+    {
+        launch_plan_windows(plan, urls, new_window)
+    }
+    #[cfg(not(windows))]
+    {
+        launch_plan_macos(plan, urls, new_window)
+    }
+}
+
+/// Starts a browser without waiting for it: on Windows the first launch
+/// becomes the long-lived browser process.
+#[cfg(windows)]
+fn spawn_detached(exe: &Path, args: &[String]) -> Result<(), (StatusCode, String)> {
+    use std::process::Stdio;
+    Command::new(exe)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|err| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("Failed to launch browser: {err}"),
+            )
+        })
+}
+
+#[cfg(windows)]
+fn windows_supports_new_window_flag(exe: &Path) -> bool {
+    let base = exe
+        .file_name()
+        .map(|n| n.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    matches!(
+        base.as_str(),
+        "chrome.exe"
+            | "msedge.exe"
+            | "brave.exe"
+            | "chromium.exe"
+            | "vivaldi.exe"
+            | "firefox.exe"
+            | "zen.exe"
+    )
+}
+
+#[cfg(windows)]
+fn launch_default_browser_windows(
+    urls: &[String],
+    new_window: bool,
+) -> Result<bool, (StatusCode, String)> {
+    if new_window
+        && let Some(exe) = crate::win::default_https_browser_exe()
+        && exe.is_file()
+        && windows_supports_new_window_flag(&exe)
+    {
+        let mut args = vec!["--new-window".to_string()];
+        args.extend(urls.iter().cloned());
+        if spawn_detached(&exe, &args).is_ok() {
+            return Ok(true);
+        }
+    }
+    for url in urls {
+        crate::win::shell_open(url).map_err(|err| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("Failed to launch browser: {err}"),
+            )
+        })?;
+    }
+    Ok(false)
+}
+
+#[cfg(windows)]
+fn launch_plan_windows(
+    plan: OpenExecutionPlan,
+    urls: &[String],
+    new_window: bool,
+) -> Result<bool, (StatusCode, String)> {
+    match plan {
+        OpenExecutionPlan::Safari { .. } => Err((
+            StatusCode::BAD_REQUEST,
+            "Safari is not available on Windows.".into(),
+        )),
+        OpenExecutionPlan::Chromium {
+            app_path,
+            profile_id,
+        } => {
+            let mut args = Vec::new();
+            if let Some(pid) = profile_id {
+                args.push(format!("--profile-directory={pid}"));
+            }
+            if new_window {
+                args.push("--new-window".into());
+            }
+            args.extend(urls.iter().cloned());
+            spawn_detached(Path::new(&app_path), &args)?;
+            Ok(new_window)
+        }
+        OpenExecutionPlan::EdgeWorkspace {
+            app_path,
+            profile_id,
+            workspace_id,
+        } => {
+            let exe = Path::new(&app_path);
+            let profile_arg = format!("--profile-directory={profile_id}");
+            spawn_detached(
+                exe,
+                &[
+                    profile_arg.clone(),
+                    format!("--launch-workspace={workspace_id}"),
+                ],
+            )?;
+            // Edge adds later tabs to the profile's last active window, so let
+            // the workspace window open and take focus first.
+            thread::sleep(Duration::from_millis(1500));
+            let mut args = vec![profile_arg];
+            args.extend(urls.iter().cloned());
+            spawn_detached(exe, &args)?;
+            Ok(false)
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn launch_plan_macos(
+    plan: OpenExecutionPlan,
+    urls: &[String],
+    new_window: bool,
+) -> Result<bool, (StatusCode, String)> {
     match plan {
         OpenExecutionPlan::Safari { app_path } => {
             let status = Command::new("open")
@@ -1150,6 +1342,44 @@ mod tests {
             })))
             .is_err()
         );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn discovers_windows_layout_and_skips_safari() {
+        let root = make_temp_dir("tab-lib-browsers-win");
+        let program_files = root.join("Program Files");
+        let local = root.join("Local");
+        let chrome_exe = program_files.join(r"Google\Chrome\Application\chrome.exe");
+        let edge_exe = local.join(r"Microsoft\Edge\Application\msedge.exe");
+        for exe in [&chrome_exe, &edge_exe] {
+            fs::create_dir_all(exe.parent().unwrap()).unwrap();
+            fs::write(exe, b"").unwrap();
+        }
+        let chrome_data = local.join(r"Google\Chrome\User Data");
+        fs::create_dir_all(&chrome_data).unwrap();
+        fs::write(
+            chrome_data.join("Local State"),
+            serde_json::to_vec(&json!({
+                "profile": { "info_cache": {
+                    "Profile 1": { "name": "Work" },
+                    "Default": { "name": "Personal" }
+                } }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let browsers =
+            discover_windows_browsers_with_roots(&[local.clone(), program_files], &local);
+        let ids: Vec<&str> = browsers.iter().map(|b| b.id.as_str()).collect();
+        assert_eq!(ids, ["chrome", "edge"]);
+        assert_eq!(browsers[0].app_path, chrome_exe.to_string_lossy());
+        assert_eq!(browsers[0].profiles[0].id, "Default");
+        assert_eq!(browsers[0].profiles[1].id, "Profile 1");
+        assert_eq!(browsers[1].app_path, edge_exe.to_string_lossy());
+        assert!(browsers[1].profiles.is_empty());
 
         let _ = fs::remove_dir_all(&root);
     }

@@ -71,6 +71,12 @@ ops/checks/name-check.sh
 ops/checks/license-headers.sh
 ```
 
+On Windows, run the Deno suites with `--allow-run` instead of
+`--allow-run=/bin/bash`; they start binaries directly there. Chromium tests find
+Chrome or Edge automatically, and the mock login server uses `openssl` from
+`PATH` or Git for Windows. The staged-extension test is skipped on Windows
+because browsers find native hosts only through the real per-user registry.
+
 A new dependency must use a license on the allow list in
 `apps/tablibrary/deny.toml`; adding a license to that list needs a decision
 record.

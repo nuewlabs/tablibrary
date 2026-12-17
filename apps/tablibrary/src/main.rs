@@ -46,8 +46,15 @@ enum Commands {
         import: Option<PathBuf>,
         #[arg(long)]
         dev: bool,
+        /// Rotate and append output to this file, detaching from the console
+        /// on Windows (used by the background service)
+        #[arg(long, hide = true)]
+        background_log: Option<PathBuf>,
+        /// Data directory override, equivalent to TABLIBRARY_HOME
+        #[arg(long, hide = true)]
+        home: Option<PathBuf>,
     },
-    /// Manage the macOS launchd background service
+    /// Manage the background service (macOS launchd or Windows Task Scheduler)
     Service {
         #[arg(value_enum)]
         action: ServiceAction,
@@ -279,6 +286,8 @@ fn run() -> Result<(), LibraryError> {
         seed: None,
         import: None,
         dev: false,
+        background_log: None,
+        home: None,
     });
 
     match command {
@@ -288,7 +297,16 @@ fn run() -> Result<(), LibraryError> {
             seed,
             import,
             dev,
+            background_log,
+            home,
         } => {
+            if let Some(home) = home.filter(|h| !h.as_os_str().is_empty()) {
+                // SAFETY: no other threads exist yet.
+                unsafe { std::env::set_var(tablibrary::paths::HOME_ENV, home) };
+            }
+            if let Some(log) = background_log {
+                tablibrary::logfile::start_background_log(&log)?;
+            }
             let paths = AppPaths::resolve(dev, db)?;
             let config = paths.load_config();
             let chosen_port = port.unwrap_or_else(|| {

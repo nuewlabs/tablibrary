@@ -8,7 +8,7 @@ use crate::model::{
     is_pinned_tab, new_page_record, normalize_tags_array, validate_note_markdown,
     validate_site_icons, workspace_groups, workspace_tabs,
 };
-use crate::presence::{request_user_presence, user_presence_available};
+use crate::presence::{PRESENCE_NAME, request_user_presence, user_presence_available};
 use crate::query::{build_url_counts, parse_query, score_tab_with_workspaces};
 use crate::storage::{Library, RestoreOptions, StagedPlan, now_iso_utc, set_private_file_perms};
 use crate::vault::{
@@ -466,6 +466,7 @@ async fn get_health(State(state): State<AppState>) -> Response {
         json!({
             "ok": true,
             "version": env!("CARGO_PKG_VERSION"),
+            "pid": std::process::id(),
             "uptimeSeconds": state.started.elapsed().as_secs()
         }),
     )
@@ -2119,10 +2120,39 @@ pub fn wait_for_shutdown_signal() {
             }
             #[cfg(not(unix))]
             {
-                let _ = tokio::signal::ctrl_c().await;
+                tokio::select! {
+                    // Without a console, registration can fail; keep running.
+                    result = tokio::signal::ctrl_c() => {
+                        if result.is_err() {
+                            std::future::pending::<()>().await;
+                        }
+                    }
+                    _ = stop_requested() => {}
+                }
             }
         });
     }
+}
+
+/// Resolves when `tablibrary service stop` asks this process to exit.
+#[cfg(windows)]
+async fn stop_requested() {
+    let Ok(event) = crate::win::ShutdownEvent::create() else {
+        return std::future::pending().await;
+    };
+    let (tx, rx) = oneshot::channel();
+    thread::spawn(move || {
+        event.wait();
+        let _ = tx.send(());
+    });
+    if rx.await.is_err() {
+        std::future::pending::<()>().await;
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+async fn stop_requested() {
+    std::future::pending().await
 }
 
 fn credential_store_for(state: &AppState) -> Result<CredentialStore, Box<Response>> {
@@ -3082,9 +3112,11 @@ async fn post_vault_touchid_enable(State(state): State<AppState>, headers: Heade
         return *resp;
     }
     if let Err(err) = tokio::task::block_in_place(|| {
-        request_user_presence("turn on Touch ID unlock for your TabLibrary Local Vault")
+        request_user_presence(&format!(
+            "turn on {PRESENCE_NAME} unlock for your TabLibrary Local Vault"
+        ))
     }) {
-        return map_library_error("Touch ID approval failed", err);
+        return map_library_error(&format!("{PRESENCE_NAME} approval failed"), err);
     }
     let result = with_unlocked_vault_session(&state, &headers, |session| {
         store.enable_user_presence_unlock(session, || Ok(()))?;

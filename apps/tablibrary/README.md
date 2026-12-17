@@ -7,7 +7,7 @@ development server.
 
 > **New:** Looking for a walkthrough of AI organization, MCP setup, and snapshots? See the [User Guide](./USER_GUIDE.md).
 
-## Run (Standalone Rust Service — Recommended on macOS)
+## Run (Standalone Rust Service — Recommended on macOS and Windows)
 
 Build the standalone binary (requires Rust / Cargo):
 
@@ -17,19 +17,40 @@ cargo build --locked --release --manifest-path apps/tablibrary/Cargo.toml
 
 ### Live background service (`127.0.0.1:8765`)
 
-Live data is stored outside the git repo in the OS-standard directory:
-`~/Library/Application Support/TabLibrary/` (`tablibrary.db`, `backups/`,
-`config.json`, `runtime.json`) and logs in `~/Library/Logs/TabLibrary/server.log`
-(overrideable via `TABLIBRARY_HOME` or `--db`).
+Live data is stored outside the git repo in the OS-standard directory
+(`tablibrary.db`, `backups/`, `config.json`, `runtime.json`), overrideable via
+`TABLIBRARY_HOME` or `--db`:
 
-If you have an existing repo-root `tablibrary.db`, migrate it once and install
-the `launchd` user service:
+| | Data | Log | Service |
+| :--- | :--- | :--- | :--- |
+| macOS | `~/Library/Application Support/TabLibrary/` | `~/Library/Logs/TabLibrary/server.log` | `launchd` agent (`~/Library/LaunchAgents/com.nuewlabs.tablibrary.plist`) |
+| Windows | `%LOCALAPPDATA%\TabLibrary\` | `%LOCALAPPDATA%\TabLibrary\server.log` | Task Scheduler task `TabLibrary` (runs at sign-in, no console window, restarts after a crash) |
+
+Neither service needs administrator rights. If you have an existing repo-root
+`tablibrary.db`, migrate it once and install the user service:
 
 ```sh
 ./apps/tablibrary/target/release/tablibrary migrate-db
 ./apps/tablibrary/target/release/tablibrary service install
 ./apps/tablibrary/target/release/tablibrary service status
 ```
+
+The service runs whichever binary installed it, so install it from a stable
+location such as `cargo install`'s `~/.cargo/bin` rather than a build or
+temporary folder. On Windows, Microsoft Defender can flag an unsigned binary
+in a temporary folder that registers a sign-in task.
+
+- **Stopping:** `service stop`, `restart`, and `uninstall` ask the server to
+  shut down cleanly: it finishes open requests, closes the database, and
+  removes `runtime.json`. macOS sends `SIGTERM` (`launchd` force-quits after
+  20 seconds); Windows sets a per-process stop event and ends the task only if
+  the server has not exited after 15 seconds.
+- **Logs:** the server writes its own log and rotates it at 5 MiB, keeping
+  `server.log.1` through `server.log.3`. `service logs` shows the last 80
+  lines across the current and previous file.
+- **Upgrading:** run `service stop`, install the new binary, then
+  `service install` and `extension update`. Windows cannot replace a running
+  `tablibrary.exe`.
 
 Other CLI commands:
 
@@ -60,6 +81,12 @@ Or use the Deno helper in the foreground (defaults to repo-root `tablibrary.db`)
 ./apps/tablibrary/start.sh --seed /path/to/export.json
 ./apps/tablibrary/start.sh --import /path/to/export.json
 ./apps/tablibrary/start.sh --history | --restore 12
+```
+
+On Windows, use the PowerShell helper with the same options:
+
+```powershell
+.\apps\tablibrary\start.ps1 --db C:\path\to\other.db --port 8766
 ```
 
 A new database starts empty. Fill it from the browser extension, **Import
@@ -183,21 +210,20 @@ hidden until you ask for it.
 - **Vault unlock steps:** the master passphrase decrypts the vault. After
   **Authenticator app** setup (scan the QR code or enter the setup key), unlock
   also asks for the 6-digit code.
-  - **Unlock with Touch ID or Apple Watch** in Vault settings (macOS) lets an
-    approval alone unlock the vault for 30 days after your last passphrase
-    unlock. The unlock dialog asks for the approval first; **Use master
-    passphrase** switches back.
+  - **Unlock with Touch ID or Apple Watch** (macOS) or **Unlock with Windows
+    Hello** (Windows) in Vault settings lets an approval alone unlock the vault
+    for 30 days after your last passphrase unlock. The unlock dialog asks for
+    the approval first; **Use master passphrase** switches back.
   - During a passphrase unlock, the approval can also stand in for the code.
-  - The extension popup offers the same Touch ID unlock.
-  - macOS cancels the approval when you press Cancel, when the prompt is
-    dismissed, or when Touch ID is unavailable, such as with the Mac lid
-    closed. The setting stays on; open the lid and try again, or use the
-    master passphrase.
-  - The quick-unlock key lives in the login Keychain; turning the setting off
-    deletes it.
-  - The app and extension lock separately. Inactivity, macOS sleep, and an
-    inactive macOS session end the unlock. Automatic locking clears revealed
-    secrets and any unsaved secure-note text.
+  - The extension popup offers the same quick unlock.
+  - The OS cancels the approval when you press Cancel, when the prompt is
+    dismissed, or when the sensor is unavailable, such as with the Mac lid
+    closed. The setting stays on; try again, or use the master passphrase.
+  - The quick-unlock key lives in the login Keychain on macOS and in Windows
+    Credential Manager on Windows; turning the setting off deletes it.
+  - The app and extension lock separately. Inactivity, sleep, a locked screen,
+    and switching to another user session end the unlock. Automatic locking
+    clears revealed secrets and any unsaved secure-note text.
 - **Page & category actions:** clicking a page title switches to the page's
   tab when it is already open in the connected browser profile; otherwise it
   opens the page in its resolved browser profile (inheriting
@@ -254,6 +280,8 @@ query it safely with `sqlite3` even while the background service is running:
 sqlite3 "$HOME/Library/Application Support/TabLibrary/tablibrary.db" "SELECT workspace_id, category, count(*) FROM pages GROUP BY 1, 2 ORDER BY 3 DESC"
 ```
 
+On Windows, the database is `%LOCALAPPDATA%\TabLibrary\tablibrary.db`.
+
 - **History & snapshots:** before every save, the previous library is kept in
   the `history` table with optional labels (last 100 versions). Manage
   snapshots in the **Snapshots & history…** UI (`/api/history`,
@@ -266,7 +294,9 @@ sqlite3 "$HOME/Library/Application Support/TabLibrary/tablibrary.db" "SELECT wor
   changes; reload before retrying.
 - **Portability:** **Export JSON** in the dashboard produces the same format the
   extension exports, which `import` and **Import JSON** accept.
-- The database file is created with owner-only (`0600`) permissions. Original
+- The database file is created with owner-only (`0600`) permissions on macOS.
+  On Windows it inherits the owner-only access of `%LOCALAPPDATA%`; keep a
+  custom `TABLIBRARY_HOME` in a folder only you can read. Original
   Chrome metadata and group records are preserved; each page has a stable
   `libraryId`.
 
@@ -276,7 +306,7 @@ sqlite3 "$HOME/Library/Application Support/TabLibrary/tablibrary.db" "SELECT wor
    Keep both files. The SQLite backup contains pages and ordinary notes in
    plaintext; the vault backup contains encrypted credentials, secure notes,
    and the links between them and saved pages.
-2. On the receiving Mac, close the extension and stop the app service before
+2. On the receiving computer, close the extension and stop the app service before
    restoring. Run `tablibrary migrate-db --from /path/to/library-backup.db`.
    If a database exists, review it before using `--force`.
 3. Run `tablibrary vault restore /path/to/vault.backup` and enter the backup's
@@ -284,10 +314,10 @@ sqlite3 "$HOME/Library/Application Support/TabLibrary/tablibrary.db" "SELECT wor
    you have backed up separately. If the matching SQLite backup is missing,
    `--entries-only` restores secrets without page links.
 4. Open TabLibrary, unlock the restored vault, and verify a login and a secure
-   note on their saved pages. Touch ID quick unlock must be configured on the
-   receiving Mac. Pairings do not travel with the backup. Create a new pair of
-   backups on the receiving Mac; its vault links use the receiving library's
-   identity.
+   note on their saved pages. Quick unlock (Touch ID or Windows Hello) must be
+   configured on the receiving computer. Pairings do not travel with the
+   backup. Create a new pair of backups on the receiving computer; its vault
+   links use the receiving library's identity.
 
 Restore authenticates every encrypted entry, page link, and TOTP seed. The
 master passphrase cannot verify the separate recovery-key envelope; keep the
@@ -350,3 +380,5 @@ cargo test --locked --manifest-path apps/tablibrary/Cargo.toml
 deno test --allow-read --allow-write --allow-net=127.0.0.1 --allow-run=/bin/bash --allow-env apps/tablibrary/tests
 deno test --allow-read --allow-write --allow-run=/bin/bash --allow-env apps/browser-extension/tests
 ```
+
+On Windows, use `--allow-run` instead of `--allow-run=/bin/bash`.
