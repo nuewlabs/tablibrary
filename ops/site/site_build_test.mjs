@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import assert from "node:assert/strict";
-import { dirname, extname, join, relative, resolve } from "node:path";
+import { dirname, extname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -94,14 +94,39 @@ assert(!locations.some((url) => url.endsWith("/sitemap.xml")));
 
 const builtFiles = await filesUnder(output);
 const pages = builtFiles.filter((path) => extname(path) === ".html");
+const mainNavRoutes = new Set([
+  "/getting-started/",
+  "/guide/",
+  "/reference/",
+  "/privacy/",
+]);
 for (const path of pages) {
   const html = await Deno.readTextFile(path);
   assert.doesNotMatch(html, /\{\{|\{%/, `Unrendered template in ${path}.`);
+  const route = `/${relative(output, path).split(sep).join("/")}`
+    .replace(/index\.html$/, "");
+  const currentLinks = [...html.matchAll(
+    /<a\s+href="([^"]+)"\s+aria-current="page">/g,
+  )].map(([, href]) => href);
+  assert.deepEqual(
+    currentLinks,
+    mainNavRoutes.has(route) ? [`${basePath}${route}`] : [],
+    `Current navigation link for ${route}`,
+  );
+  const ids = new Set(
+    [...html.matchAll(/\sid="([^"]+)"/g)].map(([, id]) => id),
+  );
   for (const match of html.matchAll(/\b(?:href|src)="([^"]+)"/g)) {
     const reference = match[1];
+    if (reference.startsWith("#")) {
+      assert(
+        ids.has(decodeURIComponent(reference.slice(1))),
+        `No anchor for ${reference} on ${route}.`,
+      );
+      continue;
+    }
     if (
-      !reference || reference.startsWith("#") ||
-      /^(?:https?:|mailto:|data:|tel:)/i.test(reference)
+      !reference || /^(?:https?:|mailto:|data:|tel:)/i.test(reference)
     ) continue;
     const url = new URL(reference, canonicalBase);
     if (url.origin !== siteOrigin) continue;
