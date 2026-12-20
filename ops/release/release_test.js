@@ -162,3 +162,100 @@ Deno.test("Homebrew proposal uses verified universal artifacts without a source 
     await Deno.remove(temp, { recursive: true });
   }
 });
+
+async function signingFolder(temp) {
+  const dir = join(temp, "cert");
+  await Deno.mkdir(dir, { mode: 0o700 });
+  await Deno.writeTextFile(join(dir, "developer.p12"), "p12-bytes", {
+    mode: 0o600,
+  });
+  await Deno.writeTextFile(join(dir, "AuthKey_AB12CD34EF.p8"), "p8-bytes", {
+    mode: 0o600,
+  });
+  await Deno.writeTextFile(
+    join(dir, "release.env"),
+    "NOTARY_ISSUER_ID=12345678-abcd-4ef0-9876-0123456789ab\n" +
+      "SIGNING_IDENTITY='Developer ID Application: Example, Inc. (TEAM123456)'\n",
+    { mode: 0o600 },
+  );
+  return dir;
+}
+
+Deno.test("signing setup refuses certificate files other users can read", async () => {
+  const temp = await Deno.makeTempDir({ prefix: "tablibrary-signing-test-" });
+  try {
+    const dir = await signingFolder(temp);
+    await Deno.chmod(join(dir, "developer.p12"), 0o644);
+    const result = await run("signing.sh", ["check"], { CERT_DIR: dir });
+    assert(!result.success);
+    assert.match(decoder.decode(result.stderr), /accessible to other users/);
+  } finally {
+    await Deno.remove(temp, { recursive: true });
+  }
+});
+
+Deno.test("signing setup configures the release environment from the signing folder", async () => {
+  const temp = await Deno.makeTempDir({ prefix: "tablibrary-signing-test-" });
+  try {
+    const dir = await signingFolder(temp);
+    const bin = join(temp, "bin");
+    const log = join(temp, "gh.log");
+    await Deno.mkdir(bin);
+    await Deno.writeTextFile(
+      join(bin, "gh"),
+      `#!/bin/bash
+input=""
+if [[ "$1 $2" == "secret set" || "$*" == *"--input -"* ]]; then input="$(cat)"; fi
+printf '%s|%s\\n' "$*" "$input" >> "${log}"
+case "$*" in
+  "api user --jq .id") echo 42 ;;
+  *deployment-branch-policies\\ --jq*) echo "branch:main" ;;
+esac
+`,
+      { mode: 0o755 },
+    );
+    const result = await run("signing.sh", ["github"], {
+      CERT_DIR: dir,
+      PATH: `${bin}:/usr/bin:/bin`,
+    });
+    assert(result.success, decoder.decode(result.stderr));
+    const stdout = decoder.decode(result.stdout);
+    assert.match(stdout, /Notary key ID: +AB12CD34EF/);
+    assert.doesNotMatch(stdout, /p12-bytes|p8-bytes/);
+
+    const calls = (await Deno.readTextFile(log)).trim().split("\n");
+    const secret = (name) =>
+      calls.find((call) =>
+        call.startsWith(
+          `secret set ${name} --repo nuewlabs/tablibrary --env macos-release`,
+        )
+      );
+    assert(
+      secret("MACOS_CERTIFICATE_P12_BASE64").endsWith(`|${btoa("p12-bytes")}`),
+    );
+    assert(
+      secret("MACOS_NOTARY_KEY_P8_BASE64").endsWith(`|${btoa("p8-bytes")}`),
+    );
+    assert(secret("MACOS_NOTARY_KEY_ID").includes("--body AB12CD34EF"));
+    assert(
+      secret("MACOS_NOTARY_ISSUER_ID").includes(
+        "--body 12345678-abcd-4ef0-9876-0123456789ab",
+      ),
+    );
+    assert(
+      secret("MACOS_SIGNING_IDENTITY").includes(
+        "--body Developer ID Application: Example, Inc. (TEAM123456)",
+      ),
+    );
+    assert(secret("MACOS_CERTIFICATE_PASSWORD"));
+    assert(calls.some((call) => call.includes('"id": 42')));
+    const policies = calls.filter((call) =>
+      call.startsWith("api -X POST") &&
+      call.includes("deployment-branch-policies")
+    );
+    assert.deepEqual(policies.length, 1);
+    assert.match(policies[0], /name=v\* -f type=tag/);
+  } finally {
+    await Deno.remove(temp, { recursive: true });
+  }
+});
