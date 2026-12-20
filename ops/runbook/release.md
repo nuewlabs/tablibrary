@@ -43,24 +43,115 @@ the service, open the app, or use the owner's library.
 
 ## Apple credentials
 
-An Apple Developer account alone does not supply a signing identity. Create a
-**Developer ID Application** certificate with its private key, then export a
-password-protected `.p12`. An Apple Development certificate or Developer ID
-Installer certificate is not a substitute.
+An Apple Developer account alone does not supply a signing identity. Signing
+requires a paid Apple Developer Program membership and a **Developer ID
+Application** certificate with its private key. An Apple Development certificate
+or Developer ID Installer certificate is not a substitute. For an organization
+membership, only the Account Holder can create a Developer ID certificate.
 
-Create an App Store Connect API key that is allowed to use notarization. Keep
-the `.p8`, Key ID, and Issuer ID private. Do not put credentials in this
-repository, a chat message, or a release artifact.
+### Create the Developer ID Application certificate
 
-For a local signed build, import the certificate into Keychain Access and create
-a `notarytool` keychain profile using Apple's credential flow.
+Use Xcode on the release Mac. It creates the private key and certificate in one
+step:
+
+1. Open Xcode → **Settings…** → **Accounts**, and sign in with the Apple ID that
+   holds the developer membership.
+2. Select the team, then click **Manage Certificates…**.
+3. Click **+** and choose **Developer ID Application**.
+4. Confirm the identity is installed:
+
+   ```sh
+   security find-identity -v -p codesigning
+   ```
+
+   The output includes `"Developer ID Application: <legal name> (<team ID>)"`.
+   That full quoted string is the signing identity.
+
+Without Xcode, create the certificate through the Apple Developer website:
+
+1. Open **Keychain Access** → **Keychain Access** menu → **Certificate
+   Assistant** → **Request a Certificate From a Certificate Authority…**.
+2. Enter your email and a common name such as `TabLibrary Developer ID`, leave
+   CA Email empty, choose **Saved to disk**, and save the `.certSigningRequest`
+   file. Keychain Access keeps the matching private key.
+3. Go to <https://developer.apple.com/account/resources/certificates/list>,
+   click **+**, select **Developer ID Application**, and click **Continue**.
+4. Select the **G2 Sub-CA** profile type, upload the request file, click
+   **Continue**, and download the `.cer` file.
+5. Double-click the `.cer` file to install it in the **login** keychain, then
+   run the `security find-identity` check above.
+
+### Signing folder
+
+Keep every signing file in one owner-only folder on the release Mac. The
+`ops/release/signing.sh` script reads only from that folder, so local builds and
+GitHub setup use the same files:
+
+```text
+~/.nuewlabs/cert/              mode 700
+  <name>.p12                   Developer ID Application certificate and key
+  AuthKey_<key ID>.p8          notarization API key
+  release.env                  non-secret IDs
+```
+
+`release.env` holds the issuer ID and, when the keychain has more than one
+Developer ID Application identity, the identity to use:
 
 ```sh
-security find-identity -v -p codesigning
-SIGNING_IDENTITY='Developer ID Application: <legal name> (<team ID>)' \
-NOTARY_PROFILE='tablibrary-release' \
-bash ops/release/dist-macos.sh --sign --notarize --output /path/to/empty-directory
+NOTARY_ISSUER_ID=<issuer UUID>
+SIGNING_IDENTITY='Developer ID Application: <legal name> (<team ID>)'
 ```
+
+The folder holds exactly one `.p12` and one `AuthKey_*.p8`. Set `CERT_DIR` to
+use a different folder. The script refuses to run when the folder or any file in
+it is readable by other users:
+
+```sh
+chmod 700 ~/.nuewlabs/cert && chmod 600 ~/.nuewlabs/cert/*
+bash ops/release/signing.sh check
+```
+
+`check` prints the certificate file name, signing identity, key ID, and issuer
+ID. It never prints file contents or the certificate password.
+
+### Export the certificate
+
+1. In Keychain Access, select the **login** keychain and the **My Certificates**
+   tab.
+2. Expand **Developer ID Application: …** and confirm a private key appears
+   under it. A certificate without its key cannot sign.
+3. Right-click the certificate → **Export…** → file format **Personal
+   Information Exchange (.p12)**, set a strong export password, and save it in
+   the signing folder.
+
+Store the `.p12` password in a password manager. The signing folder never holds
+it.
+
+### Create the notarization API key
+
+1. Go to <https://appstoreconnect.apple.com/access/integrations/api> (**Users
+   and Access** → **Integrations** → **App Store Connect API**).
+2. Under **Team Keys**, click **+**, name the key `TabLibrary notarization`,
+   choose the **Developer** role, and click **Generate**.
+3. Download `AuthKey_<key ID>.p8` into the signing folder without renaming it.
+   Apple allows one download. The script reads the key ID from the file name.
+4. Copy the **Issuer ID** shown above the key list into `release.env`.
+
+Keep the `.p8` and issuer ID private. Do not put credentials in this repository,
+a chat message, or a release artifact.
+
+### Sign locally
+
+Store the notarization key in the `tablibrary-release` notarytool keychain
+profile once, then build, sign, and notarize:
+
+```sh
+bash ops/release/signing.sh notary-profile
+bash ops/release/signing.sh build /path/to/empty-directory
+```
+
+`build` runs `dist-macos.sh --sign --notarize` with the identity from the
+signing folder.
 
 The script signs the app and CLI with Hardened Runtime, notarizes both
 executables, staples the app, signs and notarizes the DMG, and staples the DMG.
@@ -85,17 +176,40 @@ Configure the `macos-release` environment before supplying credentials:
    repository. Require owner approval and restrict deployment to release tags
    and reviewed branches. If the plan does not support this gate, use the local
    signing path or enable it after the approved public flip.
-2. Add these environment secrets through GitHub's secret UI:
-   - `MACOS_CERTIFICATE_P12_BASE64`
-   - `MACOS_CERTIFICATE_PASSWORD`
-   - `MACOS_SIGNING_IDENTITY`
-   - `MACOS_NOTARY_KEY_P8_BASE64`
-   - `MACOS_NOTARY_KEY_ID`
-   - `MACOS_NOTARY_ISSUER_ID`
+2. Configure the environment, its deployment rules, and its secrets from the
+   signing folder:
+
+   ```sh
+   bash ops/release/signing.sh github
+   ```
+
+   The script makes the signed-in `gh` user the required reviewer, limits
+   deployments to `v*` tags and `main`, and sets these environment secrets:
+   - `MACOS_CERTIFICATE_P12_BASE64` and `MACOS_NOTARY_KEY_P8_BASE64`, piped from
+     the folder's files
+   - `MACOS_SIGNING_IDENTITY`, `MACOS_NOTARY_KEY_ID`, and
+     `MACOS_NOTARY_ISSUER_ID`, from the derived values
+   - `MACOS_CERTIFICATE_PASSWORD`, entered at a hidden prompt
+
+   It ends with `gh secret list`, which shows names and update times, never
+   values. Run it again to rotate credentials; existing deployment rules are
+   kept.
 3. Keep signing secrets out of repository-level secrets and pull-request jobs.
 
-The workflow creates a temporary runner keychain and removes the certificate,
-API key, and keychain in its cleanup step.
+The signing folder exists only on the release Mac. Hosted runners never see it;
+the `macos-release` environment secrets carry the same values. The `signed` job:
+
+1. Waits for owner approval, then receives the environment secrets.
+2. Decodes the `.p12` and `.p8` into `$RUNNER_TEMP` with owner-only permissions.
+3. Imports the certificate into a new keychain with a random password and stores
+   the `tablibrary-release` notarytool profile in that keychain.
+4. Runs `dist-macos.sh --sign --notarize`, the same build `signing.sh build`
+   runs locally.
+5. Deletes the decoded files and the keychain, even when an earlier step fails.
+
+Secrets are never written to the repository, workflow logs, or uploaded
+artifacts. Rotating a credential means replacing the file in the signing folder
+and running `signing.sh github` again.
 
 - Pull requests affecting packaging run an unsigned rehearsal.
 - Manual dispatch defaults to unsigned; selecting `sign` requests an
