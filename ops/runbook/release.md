@@ -163,10 +163,11 @@ in the tar archive.
 bash ops/release/verify-macos.sh /path/to/artifacts --signed
 ```
 
-Signed verification requires Developer ID signatures, Hardened Runtime,
-Gatekeeper acceptance, and stapled app/DMG tickets. A rejected or incomplete
-notarization fails the build and leaves no finished artifacts in the output
-directory.
+Signed verification checks Developer ID signatures and Hardened Runtime on the
+app and CLI, Gatekeeper acceptance for the app and DMG, and stapled app/DMG
+tickets. The CLI's notarization ticket is checked online because Apple cannot
+staple a bare executable or tar archive. A rejected or incomplete notarization
+fails the build and leaves no finished artifacts in the output directory.
 
 ## GitHub Actions
 

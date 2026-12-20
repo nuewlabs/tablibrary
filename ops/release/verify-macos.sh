@@ -96,8 +96,8 @@ if $SIGNED; then
        ! printf '%s\n' "$details" | grep -q 'flags=.*runtime'; then
       echo "Missing Developer ID signature or Hardened Runtime: $code" >&2; exit 1
     fi
-    spctl --assess --type execute --verbose=2 "$code"
   done
+  spctl --assess --type execute --verbose=2 "$APP"
   codesign --verify --strict "$DMG"
   spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
   xcrun stapler validate "$APP"
