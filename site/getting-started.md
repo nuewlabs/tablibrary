@@ -7,10 +7,25 @@ permalink: /getting-started/
 
 # Get started
 
-TabLibrary is a local service, a browser dashboard, and a Chromium extension.
-The signed macOS app, prebuilt CLI, and store listing are being prepared for the
-first public release. The no-build steps below apply once those artifacts are
-published.
+Set up the local app or CLI, connect the Chromium extension, and import your
+open tabs.
+{: .content-lead}
+
+**Release status.** The signed macOS app, prebuilt CLI, and Chrome Web Store
+listing are in preparation. The no-build steps apply once they are published.
+{: .release-note}
+
+<nav class="page-jump" aria-labelledby="on-this-page">
+  <p id="on-this-page">On this page</p>
+  <ul>
+    <li><a href="#macos-app">macOS app</a></li>
+    <li><a href="#macos-cli-prebuilt">macOS CLI</a></li>
+    <li><a href="#connect-an-ai-assistant">AI assistant</a></li>
+    <li><a href="#build-from-source">Build from source</a></li>
+    <li><a href="#windows-and-linux">Windows &amp; Linux</a></li>
+    <li><a href="#uninstall-and-local-data">Uninstall &amp; data</a></li>
+  </ul>
+</nav>
 
 ## macOS app
 
