@@ -683,9 +683,8 @@ async function launchHeadlessChrome(
   };
   const close = async () => {
     for (const ws of sockets) ws.close();
-    // Killing the Windows browser process leaves helper processes holding
-    // the profile; Browser.close shuts them all down.
-    if (IS_WINDOWS) await closeBrowserViaDevTools(devTools);
+    // Close Chromium cleanly so helper processes release the profile.
+    await closeBrowserViaDevTools(devTools);
     try {
       child.kill("SIGTERM");
     } catch {
