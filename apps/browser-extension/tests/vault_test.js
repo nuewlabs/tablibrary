@@ -196,7 +196,7 @@ Deno.test("vault-bridge handles opt-in permissions, pairing, unlock, activeTab f
 
   const chrome = {
     runtime: {
-      id: "knamkfagnbeolkffeiphkomdbkncoebe",
+      id: "ppmheabhkegcboehdbhmcdcjbinklkfo",
       connectNative(_name) {
         return {
           onMessage: {
@@ -475,7 +475,7 @@ Deno.test("Option B capture suppresses unchanged password and flags UPD on passw
   ]);
   const chrome = {
     runtime: {
-      id: "knamkfagnbeolkffeiphkomdbkncoebe",
+      id: "ppmheabhkegcboehdbhmcdcjbinklkfo",
       connectNative() {
         let messageListener = null;
         return {
@@ -830,7 +830,7 @@ Deno.test("external dashboard messages cannot invoke VAULT_* operations", async 
   const externalListeners = [];
   const chrome = {
     runtime: {
-      id: "knamkfagnbeolkffeiphkomdbkncoebe",
+      id: "ppmheabhkegcboehdbhmcdcjbinklkfo",
       onMessageExternal: {
         addListener(fn) {
           externalListeners.push(fn);

@@ -190,9 +190,14 @@ host permission:
 
 ### 4.5 One extension ID for store and unpacked installs
 
+- The Chrome Web Store item ID `ppmheabhkegcboehdbhmcdcjbinklkfo` is the
+  canonical ID for packaged and unpacked Chrome builds.
 - The unpacked `manifest.json` `key` is the Chrome Web Store item's public key,
   so unpacked installs and store installs share one extension ID.
 - The store package omits `key`.
+- The native messaging host allows the store ID and the prior development ID
+  `knamkfagnbeolkffeiphkomdbkncoebe` so existing extension installs retain
+  vault access. The dashboard resolves the prior default ID to the store ID.
 - The Edge Add-ons listing has its own ID. The dashboard tries, in order: the
   ID saved in `localStorage`, the Chrome Web Store ID, the Edge Add-ons ID.
 - A new `TAB_LIBRARY_PING` message returns `{ ok, version }`. The dashboard

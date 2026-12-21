@@ -4,7 +4,7 @@
   "description": "Save this page or all open pages to TabLibrary, and open saved collections in the browser.",
   "version": "2.1.1",
   "minimum_chrome_version": "104",
-  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApVsxdRCMIVtS0+/a8uT1TtGP4ILbTF7UsS+lE2i/VBjmACQyx14/O7hNMF1CrWw5h+wKazHp6wMX51tIj3iuYg1htZHxW+jqUQZkS5V28+/PTUksgv4w8ARthxS1sg9XLNbAMLvNT31BWvDzdFItzzfnb49m7HCsX7Uqi1nE6cBxMRUrF1rAauKhMJddT4g6Y589tsOjt+B6QmQy8iu5KJdFeZ8B3MWbhrfkLGGVYhXWTGJu6OZQXySVGSOsBzYc2POA14rND0f4coZYoZhtcz7//x+ba77aQ8QDlw/65gq/ZXBoJ4s4EUfcUe7xp9Df+RmnMNvQ1UyV3e+Z2xQsdQIDAQAB",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAw783vvm/adQoHwnGyfY/i/tI19yksWw1bVJSkwdlMBxD65hQbZ54FzWZeAmzNIYypecHY+xoqkbrspdhOktJQaYFGIPO16oFPDdGvB93CUjpOCiS0/2uxerHGcosP+BltH9P3fOu+G/QvmWerp/8VNls5Hi9k3Lopo3PX3uLbVCnP2igLUG+QEvMI9GiRPY/HhefEWdCCpjdtCqWHglRSq8rVe/O46bFTqBe39uBXudCTe/BbCjTm8bBVMkbD8pRSwRdZppt9VRyN8mgIS3rVJsMWqDVGCUkj8eVHC2OG0/6dJ99iKjj5fnYMf1Pgr0WRbqcDy3OuNUtENyO7Kl3JwIDAQAB",
   "icons": {
     "16": "icons/icon-16.png",
     "32": "icons/icon-32.png",

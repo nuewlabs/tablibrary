@@ -16,9 +16,9 @@ let onCommand;
 function createFakeChrome() {
   return {
     runtime: {
-      id: "knamkfagnbeolkffeiphkomdbkncoebe",
+      id: "ppmheabhkegcboehdbhmcdcjbinklkfo",
       getURL(path) {
-        return `chrome-extension://knamkfagnbeolkffeiphkomdbkncoebe${path}`;
+        return `chrome-extension://ppmheabhkegcboehdbhmcdcjbinklkfo${path}`;
       },
       onMessageExternal: {
         addListener(listener) {
@@ -406,7 +406,7 @@ Deno.test("popup actions and keyboard commands focus TabLibrary, import, save ac
   assert.equal(importUrl.searchParams.get("import"), "chrome");
   assert.equal(
     importUrl.searchParams.get("ext"),
-    "knamkfagnbeolkffeiphkomdbkncoebe",
+    "ppmheabhkegcboehdbhmcdcjbinklkfo",
   );
   assert.deepEqual(state.windowUpdates, [{ id: 10, props: { focused: true } }]);
 
