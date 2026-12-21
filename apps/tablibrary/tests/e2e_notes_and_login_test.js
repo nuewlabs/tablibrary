@@ -173,7 +173,7 @@ Deno.test("E2E: real tablibrary vault-host binary + vault-bridge.js + exact HTTP
     // 2. Wire vault-bridge.js to the REAL `tablibrary vault-host` stdio process.
     const chrome = {
       runtime: {
-        id: "knamkfagnbeolkffeiphkomdbkncoebe",
+        id: "ppmheabhkegcboehdbhmcdcjbinklkfo",
         connectNative() {
           const port = spawnNativeHostPort(homeDir);
           spawnedPorts.push(port);
@@ -1976,7 +1976,7 @@ Deno.test({
   await using stack = new AsyncDisposableStack();
   const { homeDir, profileDir, mockServers, appServer, chromePath } =
     await fixture(stack, true);
-  const extensionId = "knamkfagnbeolkffeiphkomdbkncoebe";
+  const extensionId = "ppmheabhkegcboehdbhmcdcjbinklkfo";
   const passphrase = "synthetic extension master passphrase";
   const init = await runTablibrary(["vault", "init"], {
     homeDir,

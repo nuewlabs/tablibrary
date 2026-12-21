@@ -19,7 +19,8 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 pub const NATIVE_HOST_NAME: &str = "com.nuewlabs.tablibrary.vault";
-pub const DEFAULT_EXTENSION_ID: &str = "knamkfagnbeolkffeiphkomdbkncoebe";
+pub const DEFAULT_EXTENSION_ID: &str = "ppmheabhkegcboehdbhmcdcjbinklkfo";
+pub const LEGACY_EXTENSION_ID: &str = "knamkfagnbeolkffeiphkomdbkncoebe";
 pub const MAX_NATIVE_MESSAGE_BYTES: usize = 1024 * 1024;
 const TOUCH_ID_UNLOCK_REASON: &str = "unlock your TabLibrary Local Vault";
 
@@ -130,7 +131,8 @@ pub fn install_native_host_manifest(
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)?;
     }
-    let manifest = render_native_host_manifest(&launcher, &[DEFAULT_EXTENSION_ID]);
+    let manifest =
+        render_native_host_manifest(&launcher, &[DEFAULT_EXTENSION_ID, LEGACY_EXTENSION_ID]);
     fs::write(&dest, serde_json::to_vec_pretty(&manifest)?)?;
     #[cfg(windows)]
     crate::win::reg_set_default_string(
@@ -1215,12 +1217,16 @@ mod tests {
         let script = fs::read_to_string(&launcher).unwrap();
         assert!(script.contains(expected), "{script}");
 
-        let manifest = render_native_host_manifest(&launcher, &[DEFAULT_EXTENSION_ID]);
+        let manifest =
+            render_native_host_manifest(&launcher, &[DEFAULT_EXTENSION_ID, LEGACY_EXTENSION_ID]);
         assert_eq!(manifest["name"], NATIVE_HOST_NAME);
         assert_eq!(manifest["type"], "stdio");
         assert_eq!(
             manifest["allowed_origins"],
-            json!([format!("chrome-extension://{DEFAULT_EXTENSION_ID}/")])
+            json!([
+                format!("chrome-extension://{DEFAULT_EXTENSION_ID}/"),
+                format!("chrome-extension://{LEGACY_EXTENSION_ID}/")
+            ])
         );
     }
 

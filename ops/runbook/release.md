@@ -223,8 +223,8 @@ and running `signing.sh github` again.
   artifacts.
 
 Do not push a release tag until the reviewed release commit passes hosted CI.
-The first public release target is `v0.3.0`; the current Cargo version remains
-the development version until the release commit.
+`v0.3.0` is the first public release. Each later release tag must match the
+Cargo package version in its reviewed release commit.
 
 ## Homebrew proposal
 
@@ -258,8 +258,9 @@ the TabLibrary item in the
 The store package omits the development `key`. Before submitting for review,
 compare **Package → View public key** and the item ID with the unpacked
 manifest key and the ID shown at `chrome://extensions`. A mismatch requires
-aligning the unpacked key, dashboard default, and native messaging allowlist
-with the store item and testing the app and extension together.
+aligning the unpacked key and dashboard default with the store item, allowing
+the store ID and any supported legacy ID in the native messaging allowlist,
+and testing the app and extension together.
 
 Use the [public privacy policy](https://nuewlabs.github.io/tablibrary/privacy/)
 and [store media](../store/README.md). Tell reviewers how to install the local

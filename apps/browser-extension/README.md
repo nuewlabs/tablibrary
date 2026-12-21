@@ -92,7 +92,7 @@ extension card.
   are accepted strictly from
   `http://localhost:<port>` and `http://127.0.0.1:<port>` (`/` or `/index.html`).
 - **Deterministic unpacked ID:** `manifest.json` includes a public `"key"` so
-  unpacked installs get the same 32-character ID (`knamkfagnbeolkffeiphkomdbkncoebe`)
+  unpacked installs get the same 32-character ID (`ppmheabhkegcboehdbhmcdcjbinklkfo`)
   across profiles and machines. *(Omit `"key"` if packaging for store upload.)*
 - To include incognito windows in snapshots, enable **Allow in incognito** in
   the extension's details.

@@ -18,6 +18,11 @@ import {
   SYSTEM_TARGET_VALUE,
   targetKey,
 } from "../open-targets.js";
+import {
+  DEFAULT_EXTENSION_ID,
+  EXTENSION_KEY,
+  resolveExtensionId,
+} from "./extension-id.js";
 import { applyBrowsersPayload } from "./browser-profiles.js";
 import { isPinnedTab } from "./categories.js";
 import { apiRequest, handleForm, showDialog } from "./data.js";
@@ -29,9 +34,7 @@ import { activeScopeSummary } from "./palette.js";
 import { $, state } from "./state.js";
 import { currentWorkspace, workspaceById } from "./workspaces.js";
 
-export const EXTENSION_KEY = "tab-library-extension-id";
-
-const DEFAULT_EXTENSION_ID = "knamkfagnbeolkffeiphkomdbkncoebe";
+export { EXTENSION_KEY };
 
 export const MAX_OPEN_TABS = 50;
 
@@ -435,7 +438,7 @@ export async function openBackgroundTab(tab) {
 
 export function savedExtensionId() {
   try {
-    return localStorage.getItem(EXTENSION_KEY) || DEFAULT_EXTENSION_ID;
+    return resolveExtensionId(localStorage.getItem(EXTENSION_KEY));
   } catch (error) {
     console.error(error);
     return DEFAULT_EXTENSION_ID;

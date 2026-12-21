@@ -1,7 +1,7 @@
 # Privacy Policy
 
 **Effective:** 2026-11-27\
-**Last updated:** 2026-12-06
+**Last updated:** 2026-12-20
 
 This policy covers the TabLibrary app and the TabLibrary browser extension.
 They are made by NuewLabs, Inc., a Texas corporation ("NuewLabs"),
@@ -58,15 +58,16 @@ computer:
   to save the login locally. Nothing ever leaves your computer.
 
 Incognito tabs are included only if you allow the extension in incognito.
-The extension stores only its port setting and device-local vault pairing
-credential in browser storage.
+The extension stores its port setting and device-local vault pairing
+credential in browser storage. Session storage keeps pending links between
+vault entries and unsaved pages.
 
 | Permission | Why |
 | :--- | :--- |
 | `tabs` | Read the titles and URLs of open tabs, and open saved pages. |
 | `tabGroups` | Keep tab groups when saving, and group pages when opening a set. |
 | `downloads` | Save a JSON export of your open tabs when you ask for one. |
-| `storage` | Remember the port setting and device-local vault pairing credential (never vault keys or passwords). |
+| `storage` | Remember the port setting, device-local vault pairing credential, and temporary links between vault entries and unsaved pages (never vault keys or passwords). |
 | `favicon` | Read site icons from the browser's local icon cache. |
 | `activeTab` | Temporary access to the current tab only when you click the extension icon (zero install warning), used by opt-in Local Vault to verify exact HTTPS origins and fill on click. |
 | `nativeMessaging` *(optional)* | Opt-in only: communicate with the local `tablibrary vault-host` broker when Local Vault is enabled. |

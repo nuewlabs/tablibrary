@@ -37,6 +37,7 @@ const EMBED_NOTES_JS: &[u8] = include_bytes!("../../notes.js");
 const EMBED_ORGANIZER_JS: &[u8] = include_bytes!("../../organizer.js");
 const EMBED_PAGE_SIGNALS_JS: &[u8] = include_bytes!("../../page-signals.js");
 const EMBED_OPEN_TARGETS_JS: &[u8] = include_bytes!("../../open-targets.js");
+const EMBED_EXTENSION_ID_JS: &[u8] = include_bytes!("../../ui/extension-id.js");
 const EMBED_STYLES_CSS: &[u8] = include_bytes!("../../styles.css");
 const EMBED_MANIFEST: &[u8] = include_bytes!("../../manifest.webmanifest");
 const EMBED_ICON_SVG: &[u8] = include_bytes!("../../icon.svg");
@@ -208,6 +209,7 @@ const STATIC_ASSETS: &[(&str, &str, &[u8])] = &[
     ("organizer.js", JS_MIME, EMBED_ORGANIZER_JS),
     ("page-signals.js", JS_MIME, EMBED_PAGE_SIGNALS_JS),
     ("open-targets.js", JS_MIME, EMBED_OPEN_TARGETS_JS),
+    ("ui/extension-id.js", JS_MIME, EMBED_EXTENSION_ID_JS),
     (
         "design-tokens.css",
         "text/css; charset=utf-8",
