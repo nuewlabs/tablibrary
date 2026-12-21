@@ -215,16 +215,24 @@ and running `signing.sh github` again.
 - Pull requests affecting packaging run an unsigned rehearsal.
 - Manual dispatch defaults to unsigned; selecting `sign` requests an
   environment-approved signed/notarized rehearsal without creating a release.
-- A `v*` tag must match the Cargo package version. It builds signed artifacts,
-  adds GitHub build-provenance attestations, and creates a **draft** GitHub
-  Release. Nothing is automatically made public.
+- A `v*` tag must match the Cargo package version. The release workflow checks
+  that the most recent `main` push CI run for the tagged commit passed before
+  requesting signing approval. It builds signed artifacts, adds GitHub
+  build-provenance attestations, and creates a **draft** GitHub Release.
 - Attestations depend on the repository's GitHub plan while it is private. A
   missing entitlement must not be worked around by publishing unattested
   artifacts.
 
-Do not push a release tag until the reviewed release commit passes hosted CI.
-`v0.3.0` is the first public release. Each later release tag must match the
-Cargo package version in its reviewed release commit.
+Push a new release tag only after the reviewed commit passes hosted CI on
+`main`. The [release tag ruleset](../github/rulesets/release-tags.json) blocks
+moving or deleting `v*` tags. Release immutability locks assets when a release
+is published. If CI has not finished, wait for it to pass and rerun the release
+workflow. If the tag points to the wrong commit, fix it in the next version.
+
+Point public install instructions to the
+[latest GitHub release](https://github.com/nuewlabs/tablibrary/releases/latest).
+Use versioned URLs for release-specific files such as Homebrew formula assets,
+not for general installation guides.
 
 ## Homebrew proposal
 
@@ -287,7 +295,9 @@ listing.
       private vulnerability reporting after the public flip.
 - [ ] Publish the reviewed GitHub draft and tap, enable Pages, and verify the
       public privacy URL before store submission.
-- [ ] Replace pre-release site guidance with working download and store links.
+- [ ] Confirm the latest release link opens the published release and lists
+      the expected downloads. Link to the Chrome Web Store only after the
+      listing is live and a store-installed copy passes a smoke test.
 - [ ] Close the pending sprint gates with evidence, then publish launch posts.
 
 The release workflow does not change repository visibility, upload to browser

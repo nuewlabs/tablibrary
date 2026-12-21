@@ -17,21 +17,21 @@ Organizing dozens or hundreds of saved browser tabs by hand gets tiring fast. Ta
 
 ## Install on macOS
 
-The signed app, prebuilt CLI, Homebrew tap, and Chrome Web Store listing are
-being prepared for the first public release. The steps below apply after those
-downloads are published; a source build remains the available install path.
+Install the signed macOS app or CLI from the
+[latest GitHub release](https://github.com/nuewlabs/tablibrary/releases/latest)
+or use the [NuewLabs Homebrew tap](https://github.com/nuewlabs/homebrew-tap).
 
 ### App
 
 Download the signed `TabLibrary-<version>.dmg` from
-[GitHub Releases](https://github.com/nuewlabs/tablibrary/releases), drag
-TabLibrary to Applications, then open it. The app starts the local service and
-opens the dashboard. Install the companion extension from its store listing
+[the latest GitHub release](https://github.com/nuewlabs/tablibrary/releases/latest).
+Drag TabLibrary to Applications, then open it. The app starts the local service
+and opens the dashboard. Install the companion extension from its store listing
 when available. No Rust toolchain or Terminal is needed for this path.
 
 ### Prebuilt CLI
 
-After the tap is public, Homebrew installs the compiled binary:
+Homebrew installs the compiled binary:
 
 ```sh
 brew install nuewlabs/tap/tablibrary
@@ -40,13 +40,27 @@ tablibrary open
 ```
 
 For a direct install, download the universal CLI archive and `SHA256SUMS` from
-the same signed release. In that download directory, replace the version below
-with the published release version:
+the [latest GitHub release](https://github.com/nuewlabs/tablibrary/releases/latest).
+In the download directory, replace `<version>` with the version in the archive
+filename and verify its checksum:
 
 ```sh
-VERSION=0.3.0
-grep "  ./tablibrary-${VERSION}-macos-universal.tar.gz$" SHA256SUMS \
+VERSION='<version>'
+awk -v file="./tablibrary-${VERSION}-macos-universal.tar.gz" '$2 == file' SHA256SUMS \
   | shasum -a 256 -c -
+```
+
+Stop if checksum verification fails. If GitHub CLI is installed, also verify
+build provenance before extracting:
+
+```sh
+gh attestation verify "tablibrary-${VERSION}-macos-universal.tar.gz" \
+  --repo nuewlabs/tablibrary
+```
+
+Extract and install the verified binary:
+
+```sh
 mkdir "tablibrary-${VERSION}"
 tar -xzf "tablibrary-${VERSION}-macos-universal.tar.gz" \
   -C "tablibrary-${VERSION}"
@@ -56,16 +70,8 @@ install -m 755 "tablibrary-${VERSION}/tablibrary" "$HOME/.local/bin/tablibrary"
 "$HOME/.local/bin/tablibrary" open
 ```
 
-Stop if checksum verification fails. Keep the archive's license and
-third-party notices. Add `~/.local/bin` to your shell's `PATH` if you want to
-type `tablibrary` without its full path.
-
-If GitHub CLI is installed, verify build provenance before extracting:
-
-```sh
-gh attestation verify "tablibrary-${VERSION}-macos-universal.tar.gz" \
-  --repo nuewlabs/tablibrary
-```
+Keep the archive's license and third-party notices. Add `~/.local/bin` to your
+shell's `PATH` if you want to type `tablibrary` without its full path.
 
 Both install paths use `~/Library/Application Support/TabLibrary/`. Removing
 the service or app keeps your library and encrypted vault.

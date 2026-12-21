@@ -19,7 +19,7 @@ permissions:
 
 concurrency:
   group: cla-signatures
-  cancel-in-progress: false
+  queue: max
 
 jobs:
   cla:

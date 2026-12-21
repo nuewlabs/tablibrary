@@ -45,8 +45,27 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+  preflight:
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.sign)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'push'
+        with:
+          persist-credentials: false
+      - name: Require successful CI for the tagged commit
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash ops/release/check-release-ci.sh
+
   signed:
     if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.sign)
+    needs: preflight
     environment: macos-release
     runs-on: macos-15
     permissions:

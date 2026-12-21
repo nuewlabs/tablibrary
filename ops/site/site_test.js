@@ -44,6 +44,24 @@ permalink: /privacy/
   assert.equal(published, `${frontMatter}${source}`);
 });
 
+Deno.test("installation guides link to the latest release instead of pinned downloads", async () => {
+  for (
+    const guide of [
+      "site/getting-started.md",
+      "apps/tablibrary/USER_GUIDE.md",
+    ]
+  ) {
+    const text = await Deno.readTextFile(join(ROOT, guide));
+    const releases = text.match(
+      /https:\/\/github\.com\/nuewlabs\/tablibrary\/releases[^\s)>\]]*/g,
+    ) ?? [];
+    assert(
+      releases.length > 0 && releases.every((url) => url.endsWith("/latest")),
+      `${guide} must link to the latest release, not to a versioned asset.`,
+    );
+  }
+});
+
 Deno.test("site social preview uses the prepared Open Graph image", async () => {
   const layout = await Deno.readTextFile(
     join(ROOT, "site/_layouts/default.html"),
