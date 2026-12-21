@@ -56,38 +56,38 @@ Deno.test("store package omits the unpacked key and preserves runtime files", as
     }).output();
     assert(extracted.success, decoder.decode(extracted.stderr));
     const source = join(root, "apps/browser-extension/extension");
+    const packaged = join(temp, "extension");
     const manifest = JSON.parse(
       await Deno.readTextFile(join(source, "manifest.json")),
     );
     delete manifest.key;
     assert.deepEqual(
-      JSON.parse(
-        await Deno.readTextFile(join(temp, "extension/manifest.json")),
-      ),
+      JSON.parse(await Deno.readTextFile(join(packaged, "manifest.json"))),
       manifest,
     );
-    for (
-      const file of [
-        "background.js",
-        "config.js",
-        "autofill.js",
-        "vault-bridge.js",
-        "content-monitor.js",
-        "popup.html",
-        "popup.css",
-        "popup.js",
-        "icons/icon-16.png",
-        "icons/icon-32.png",
-        "icons/icon-48.png",
-        "icons/icon-128.png",
-      ]
-    ) {
+    const runtimeFiles = [
+      "popup.html",
+      "popup.css",
+      ...Object.values(manifest.icons),
+    ];
+    for (const folder of [".", "popup"]) {
+      for await (const entry of Deno.readDir(join(source, folder))) {
+        if (entry.isFile && entry.name.endsWith(".js")) {
+          runtimeFiles.push(join(folder, entry.name));
+        }
+      }
+    }
+    for (const file of runtimeFiles) {
       assert.deepEqual(
-        await Deno.readFile(join(temp, "extension", file)),
+        await Deno.readFile(join(packaged, file)),
         await Deno.readFile(join(source, file)),
         file,
       );
     }
+    assert.deepEqual(
+      await Deno.readFile(join(packaged, "design-tokens.css")),
+      await Deno.readFile(join(root, "apps/tablibrary/design-tokens.css")),
+    );
     const duplicate = await run("package-extension.sh", [zip]);
     assert(!duplicate.success);
     assert.match(decoder.decode(duplicate.stderr), /already exists/);

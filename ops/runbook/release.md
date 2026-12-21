@@ -241,6 +241,32 @@ Verify `brew install nuewlabs/tap/tablibrary` and the optional
 `brew install --cask nuewlabs/tap/tablibrary` on a clean Mac. Tap creation,
 publication, and end-user installation are owner gates.
 
+## Chrome Web Store submission
+
+The extension version in
+[manifest.json](../../apps/browser-extension/extension/manifest.json) is
+independent of the app version. To package a reviewed extension update
+without rebuilding the macOS app and CLI, run:
+
+```sh
+bash ops/release/package-extension.sh
+```
+
+Upload the resulting `dist/tablibrary-extension-<extension-version>.zip` to
+the TabLibrary item in the
+[Chrome Web Store Developer Dashboard](https://chrome.google.com/webstore/devconsole).
+The store package omits the development `key`. Before submitting for review,
+compare **Package → View public key** and the item ID with the unpacked
+manifest key and the ID shown at `chrome://extensions`. A mismatch requires
+aligning the unpacked key, dashboard default, and native messaging allowlist
+with the store item and testing the app and extension together.
+
+Use the [public privacy policy](https://nuewlabs.github.io/tablibrary/privacy/)
+and [store media](../store/README.md). Tell reviewers how to install the local
+app and save test pages, and disclose local data handling and the optional
+vault permissions. Verify a store-installed copy before linking to the public
+listing.
+
 ## Public-release checklist
 
 - [ ] Counsel approves founder IP assignment and the contributor agreements.

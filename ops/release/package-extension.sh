@@ -16,12 +16,11 @@ fi
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/tablibrary-extension.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 STAGE="$WORK/extension"
-mkdir -p "$STAGE/icons"
-for name in manifest.json config.js background.js autofill.js vault-bridge.js \
-  content-monitor.js popup.html popup.css popup.js \
-  icons/icon-16.png icons/icon-32.png icons/icon-48.png icons/icon-128.png; do
-  cp "$SOURCE/$name" "$STAGE/$name"
-done
+mkdir -p "$STAGE/icons" "$STAGE/popup"
+cp "$SOURCE/manifest.json" "$SOURCE"/popup.{html,css} "$SOURCE"/*.js "$STAGE/"
+cp "$SOURCE"/popup/*.js "$STAGE/popup/"
+cp "$SOURCE"/icons/icon-{16,32,48,128}.png "$STAGE/icons/"
+cp "$ROOT/apps/tablibrary/design-tokens.css" "$STAGE/"
 python3 - "$STAGE/manifest.json" <<'PY'
 import json, sys
 path = sys.argv[1]
