@@ -11,9 +11,9 @@ Set up the local app or CLI, connect the Chromium extension, and import your
 open tabs.
 {: .content-lead}
 
-**TabLibrary 0.3.0 is available for macOS.** Install the signed app or CLI
-with Homebrew, or download them from
-[GitHub Releases](https://github.com/nuewlabs/tablibrary/releases/tag/v0.3.0).
+**TabLibrary is available for macOS.** Install the signed app or CLI with
+Homebrew, or download them from the
+[latest GitHub release](https://github.com/nuewlabs/tablibrary/releases/latest).
 The Chrome Web Store listing is not available yet, so browser capture requires
 manual extension installation using the CLI.
 {: .release-note}
@@ -39,10 +39,10 @@ Install the signed app with Homebrew:
 brew install --cask nuewlabs/tap/tablibrary
 ```
 
-Or download the
-[universal macOS DMG](https://github.com/nuewlabs/tablibrary/releases/download/v0.3.0/TabLibrary-0.3.0.dmg),
-drag **TabLibrary** into **Applications**, and open it. The app starts the
-local service and opens the dashboard.
+Or download the universal macOS DMG from the
+[latest GitHub release](https://github.com/nuewlabs/tablibrary/releases/latest).
+Drag **TabLibrary** into **Applications**, then open it. The app starts the local
+service and opens the dashboard.
 
 The app and service run locally. The library is stored in
 `~/Library/Application Support/TabLibrary/`.
@@ -58,11 +58,10 @@ tablibrary service install
 tablibrary open
 ```
 
-Or download the
-[universal CLI archive](https://github.com/nuewlabs/tablibrary/releases/download/v0.3.0/tablibrary-0.3.0-macos-universal.tar.gz)
-and [SHA256SUMS](https://github.com/nuewlabs/tablibrary/releases/download/v0.3.0/SHA256SUMS)
-from the release. Verify the archive checksum before extracting the
-`tablibrary` binary to a directory on your `PATH`.
+Or download the universal CLI archive and `SHA256SUMS` from the
+[latest GitHub release](https://github.com/nuewlabs/tablibrary/releases/latest).
+Verify the archive checksum before extracting the `tablibrary` binary to a
+directory on your `PATH`.
 
 ## Install the browser extension
 

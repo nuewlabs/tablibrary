@@ -111,6 +111,41 @@ Deno.test("signed release requires an explicit identity before building", async 
   assert.match(decoder.decode(result.stderr), /Set SIGNING_IDENTITY/);
 });
 
+Deno.test("release gate requires successful main push CI for the exact tagged commit", async () => {
+  const temp = await Deno.makeTempDir({ prefix: "tablibrary-ci-check-test-" });
+  try {
+    const sha = "0123456789abcdef0123456789abcdef01234567";
+    await Deno.writeTextFile(
+      join(temp, "gh"),
+      `#!/bin/bash
+expected="api --method GET repos/example/tablibrary/actions/workflows/ci.yml/runs -f branch=main -f event=push -f head_sha=${sha} -F per_page=1"
+if [[ "$*" != "$expected --jq "* ]]; then
+  printf 'Unexpected CI query: %s\\n' "$*" >&2
+  exit 2
+fi
+printf '%s\\n' "$CI_RESULT"
+`,
+      { mode: 0o755 },
+    );
+    for (const state of ["success", "failure", "in_progress", "not found"]) {
+      const result = await run("check-release-ci.sh", [], {
+        GITHUB_REPOSITORY: "example/tablibrary",
+        GITHUB_SHA: sha,
+        CI_RESULT: state,
+        PATH: `${temp}:/usr/bin:/bin`,
+      });
+      if (state === "success") {
+        assert(result.success, decoder.decode(result.stderr));
+      } else {
+        assert(!result.success, state);
+        assert(decoder.decode(result.stderr).includes(`latest: ${state}`));
+      }
+    }
+  } finally {
+    await Deno.remove(temp, { recursive: true });
+  }
+});
+
 Deno.test("verification rejects a checksum index that omits release assets", async () => {
   const temp = await Deno.makeTempDir({ prefix: "tablibrary-checksum-test-" });
   try {
