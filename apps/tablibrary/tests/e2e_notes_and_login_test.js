@@ -514,6 +514,22 @@ async function launchHeadlessChrome(
     ...(extension ? [`--load-extension=${extension}`] : []),
     "about:blank",
   ];
+  // Windows resolves Downloads from the user's known folder, not HOME, so
+  // pin downloads inside the throwaway profile.
+  const prefsPath = join(profileDir, "Default", "Preferences");
+  const hasPrefs = await Deno.stat(prefsPath).then(() => true, () => false);
+  if (!hasPrefs) {
+    await Deno.mkdir(join(profileDir, "Default"), { recursive: true });
+    await Deno.writeTextFile(
+      prefsPath,
+      JSON.stringify({
+        download: {
+          default_directory: join(profileDir, "Downloads"),
+          prompt_for_download: false,
+        },
+      }),
+    );
+  }
   const cmd = programCommand(chromePath, args, {
     env: isolatedEnv(homeDir),
     stdin: "null",
