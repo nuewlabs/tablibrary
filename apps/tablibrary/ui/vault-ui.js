@@ -15,6 +15,11 @@ import { openTargetLabelText } from "./menus.js";
 import { activeNoteTab } from "./notes-ui.js";
 import { notesState } from "./page-editor.js";
 import {
+  loadPasskeySites,
+  passkeyHintText,
+  passkeySupportFor,
+} from "./passkeys.js";
+import {
   loadCredentialStatus,
   loadPageExternalLinks,
   loginProfileTargetState,
@@ -824,6 +829,19 @@ export function openVaultSettingsDialog() {
   if (!dlg.open) dlg.showModal();
 }
 
+async function renderPasskeyHint(tab) {
+  const hint = $("logins-passkey-hint");
+  const support = passkeySupportFor(tab.url, await loadPasskeySites());
+  if (activeNoteTab()?.libraryId !== tab.libraryId) return;
+  hint.hidden = !support;
+  if (!support) return;
+  $("logins-passkey-text").textContent = passkeyHintText(support);
+  const docs = $("logins-passkey-docs");
+  docs.hidden = !support.docs;
+  if (support.docs) docs.href = support.docs;
+  else docs.removeAttribute("href");
+}
+
 export function renderPageCredentialPanels() {
   const tab = activeNoteTab();
   if (!tab) return;
@@ -860,6 +878,7 @@ export function renderPageCredentialPanels() {
   $("logins-builtin-view").hidden = !isBuiltIn;
   $("logins-external-view").hidden = isBuiltIn;
   $("vault-setup-banner").hidden = true;
+  renderPasskeyHint(tab);
 
   const { intended, available } = loginProfileTargetState(tab);
   const profileDisplay = openTargetLabelText(intended);

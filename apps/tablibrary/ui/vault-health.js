@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Password health: weak, reused, and missing one-time codes, computed by the
-// server in the unlocked session and grouped here by library.
+// server in the unlocked session and grouped here by library, plus logins on
+// sites that accept a passkey instead.
 
 import { el, toast } from "./dom.js";
 import { iconSvg } from "./icons.js";
+import { loadPasskeySites, passkeySupportFor } from "./passkeys.js";
 import { $, state } from "./state.js";
 import {
   ensureVaultUnlockedThen,
@@ -19,6 +21,7 @@ const ISSUES = [
   { id: "weak", label: "Weak" },
   { id: "reused", label: "Reused" },
   { id: "totp", label: "No one-time code" },
+  { id: "passkey", label: "Passkey available" },
 ];
 
 const healthState = {
@@ -34,6 +37,9 @@ function issuesOf(finding) {
   if (finding.kind === "login" && finding.strength && !finding.hasTotp) {
     issues.push("totp");
   }
+  if (finding.kind === "login" && finding.passkey?.signIn) {
+    issues.push("passkey");
+  }
   return issues;
 }
 
@@ -47,19 +53,22 @@ function workspaceIdsFor(entry) {
 }
 
 async function loadFindings() {
-  const [health] = await Promise.all([
+  const [health, , passkeySites] = await Promise.all([
     vaultApi("/api/vault/health", {}),
     refreshVaultEntriesInApp(),
+    loadPasskeySites(),
   ]);
   const byId = new Map(vaultUiState.entries.map((e) => [e.id, e]));
   healthState.findings = (health?.entries || []).map((finding) => {
     const entry = byId.get(finding.id);
+    const url = entry?.loginUrl || entry?.approvedOrigins?.[0] || "";
     return {
       ...finding,
       kind: entry?.kind || "login",
       label: entry?.label || "",
       username: entry?.username || "",
-      host: hostOf(entry?.loginUrl || entry?.approvedOrigins?.[0] || ""),
+      host: hostOf(url),
+      passkey: passkeySupportFor(url, passkeySites),
       workspaceIds: workspaceIdsFor(entry),
       issues: [],
     };
@@ -135,9 +144,7 @@ function buildRow(finding) {
   );
   meta.append(title);
   const sub = [
-    finding.username && finding.label !== finding.username
-      ? finding.label
-      : "",
+    finding.username && finding.label !== finding.username ? finding.label : "",
     finding.host,
   ].filter(Boolean).join(" · ");
   if (sub) meta.append(el("span", "login-card-sub", sub));
@@ -162,6 +169,12 @@ function buildRow(finding) {
   if (finding.issues.includes("totp")) {
     pills.append(el("span", "notes-meta-pill", "No one-time code"));
   }
+  if (finding.issues.includes("passkey")) {
+    const pill = el("span", "notes-meta-pill", "Passkey available");
+    pill.dataset.tip =
+      `${finding.passkey.domain} lets you sign in with a passkey instead of this password`;
+    pills.append(pill);
+  }
   meta.append(pills);
 
   const edit = el("button", "app-pw-icon");
@@ -169,8 +182,9 @@ function buildRow(finding) {
   edit.dataset.tip = "Edit login";
   edit.setAttribute("aria-label", "Edit login");
   edit.append(iconSvg("edit"));
-  edit.addEventListener("click", () =>
-    openVaultEntryDialog({ kind: finding.kind, entryId: finding.id })
+  edit.addEventListener(
+    "click",
+    () => openVaultEntryDialog({ kind: finding.kind, entryId: finding.id }),
   );
   row.append(meta, edit);
   return row;

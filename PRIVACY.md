@@ -127,6 +127,10 @@ Google handles installs from the Chrome Web Store, Microsoft handles installs
 from Edge Add-ons, and GitHub serves release downloads. Their own privacy
 policies apply.
 
+The list of sites that support passkeys ships inside the app, from the
+Passkeys Directory. Checking a page against it sends nothing; a site's setup
+guide opens only when you click its link.
+
 ## Selling and children
 
 NuewLabs does not sell or share personal information. TabLibrary is not

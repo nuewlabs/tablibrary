@@ -229,7 +229,8 @@ On startup, `apps/tablibrary` initializes the library:
   API tokens and SSH keys live with their pages, and `tablibrary run` hands
   them to one command after the same approval. An emergency kit gives a
   trusted person every entry in one encrypted HTML file that opens offline
-  with its own passphrase, with a printable recovery sheet.
+  with its own passphrase, with a printable recovery sheet. Pages and logins
+  on sites that accept passkeys say so, from a list bundled with each release.
   Credentials stay outside
   `notesMarkdown`, library exports, snapshots, and MCP responses; see
   [Credential Roadmap](./decisions/and.261229.credential-roadmap.md).
