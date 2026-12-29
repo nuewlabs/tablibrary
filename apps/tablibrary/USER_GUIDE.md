@@ -178,6 +178,16 @@ When your AI finishes staging a plan, it gives you a `reviewUrl` link (`http://l
 
 If you trust your assistant to apply changes without the extra browser confirmation click, change `"args"` to `["mcp", "--allow-writes"]`. This unlocks `apply_organization_plan` and `add_page`. Every write still creates a labeled rollback snapshot (`Before MCP organize · <Workspace>`) automatically.
 
+### Optional: Let Agents Sign In (`sign_in_to_page`)
+
+Your assistant can sign in to a saved page using the login linked to it, without ever seeing the username or password. It needs Touch ID or Windows Hello.
+
+1. In the extension, turn on Local Vault, pair this browser, and turn on **Settings → Detect sign-ins** (agent sign-in uses its `https://*/*` access).
+2. In the dashboard, open **Vault settings** and check each library agents may sign in to under **Agent sign-in**.
+3. Ask your assistant, for example: *"Sign me in to the Acme portal page."*
+
+TabLibrary opens the page in the browser it normally opens in, and asks you to approve with Touch ID or Windows Hello, naming the assistant, page, and login. If the vault is locked and Touch ID / Windows Hello unlock is on, that approval also unlocks it. The extension then fills and submits the form, including username-first forms, and the assistant hears only whether it worked. Each approval covers one sign-in and expires after two minutes.
+
 ---
 
 ## How Smart Categorization Works

@@ -667,6 +667,39 @@ export function renderVaultSettingsDialog() {
     ? "Installed"
     : "Not installed yet";
   hostPill.classList.toggle("is-ok", Boolean(status.nativeHostInstalled));
+  renderAgentSignInLibraries(status);
+}
+
+/**
+ * Per-library switches letting AI agents sign in through TabLibrary's MCP
+ * server. Each sign-in still needs the user's approval with the platform's
+ * presence check, so the row only appears where that check exists.
+ */
+function renderAgentSignInLibraries(status) {
+  const row = $("vault-agent-row");
+  row.hidden = !status.vaultInitialized || !status.touchIdAvailable;
+  if (row.hidden) return;
+  $("vault-agent-note").textContent =
+    `Each sign-in asks for ${PRESENCE_NAME} in the browser. Agents never see the password.`;
+  const enabled = new Set(status.agentSignInWorkspaces || []);
+  const list = $("vault-agent-libraries");
+  list.replaceChildren();
+  const libraries = state.workspaces.filter((ws) =>
+    !ws.archived || enabled.has(ws.id)
+  );
+  if (!libraries.length) {
+    list.append(el("span", "vault-form-hint", "No libraries yet"));
+    return;
+  }
+  for (const ws of libraries) {
+    const label = el("label", "agent-library-option");
+    const box = el("input");
+    box.type = "checkbox";
+    box.value = ws.id;
+    box.checked = enabled.has(ws.id);
+    label.append(box, el("span", "", ws.name || "Untitled library"));
+    list.append(label);
+  }
 }
 
 function shortHostDisplay(rawUrl) {

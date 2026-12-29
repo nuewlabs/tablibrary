@@ -12,7 +12,9 @@ leaves your computer.
 
 - **Memory your AI agents can use.** Claude, Cursor, Gemini CLI, and other
   agents connect through a local MCP server to search your library, summarize a
-  workspace, and propose a cleanup. Every change waits for your review. No MCP
+  workspace, and propose a cleanup. Every change waits for your review. They
+  can also sign in to a saved page after you approve with Touch ID or Windows
+  Hello, without ever seeing the password. No MCP
   app? Organize with any LLM by copy and paste.
 - **Clear out hundreds of tabs at once.** Save every window and tab group in
   one pass. Duplicates and already-saved pages are caught, and nothing closes

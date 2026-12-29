@@ -280,7 +280,8 @@ export function findMatchingLoginForCapture(
  * - Re-checks exact HTTPS origin inside the live top-level document (navigation race guard).
  * - Fills only visible, enabled, non-readonly top-level inputs.
  * - Refuses ambiguous forms (e.g. multiple visible password fields).
- * - Never auto-submits the form and never echoes secret values back.
+ * - Never submits the form and never echoes secret values back; agent
+ *   sign-in submits separately with `submitLoginFormInDocument`.
  */
 export function fillCredentialsInDocument(
   expectedOrigin,
@@ -498,6 +499,107 @@ export function fillCredentialsInDocument(
     filledUsername,
     filledPassword,
   };
+}
+
+/**
+ * Self-contained submit step for agent sign-in, injected right after
+ * `fillCredentialsInDocument` once the user approved the request. Re-checks
+ * the origin, then submits the form holding the focused field: its submit
+ * button, else `requestSubmit()`. Outside a form it clicks the one visible
+ * sign-in or next button.
+ */
+export function submitLoginFormInDocument(expectedOrigin, page = globalThis) {
+  let parsed;
+  try {
+    parsed = new URL(String(page.location?.href || ""));
+  } catch {
+    return { ok: false, reason: "Invalid page URL." };
+  }
+  const port = parsed.port && parsed.port !== "443" ? `:${parsed.port}` : "";
+  if (
+    parsed.protocol !== "https:" ||
+    `https://${parsed.hostname.toLowerCase()}${port}` !== expectedOrigin
+  ) {
+    return {
+      ok: false,
+      reason: "Navigation race: current origin does not match approved origin.",
+    };
+  }
+  const doc = page.document;
+  if (!doc) return { ok: false, reason: "Document unavailable." };
+
+  const isVisible = (el) => {
+    if (!el || el.disabled || el.hidden) return false;
+    if (typeof page.getComputedStyle === "function") {
+      const style = page.getComputedStyle(el);
+      if (
+        style && (style.display === "none" || style.visibility === "hidden")
+      ) {
+        return false;
+      }
+    }
+    if (typeof el.getBoundingClientRect === "function") {
+      const rect = el.getBoundingClientRect();
+      if (rect && (rect.width <= 0 || rect.height <= 0)) return false;
+    }
+    return true;
+  };
+  const isSubmitControl = (el) => {
+    const tag = String(el.tagName || "").toLowerCase();
+    const type = String(el.getAttribute?.("type") || el.type || "")
+      .toLowerCase();
+    return (tag === "button" && (type === "" || type === "submit")) ||
+      (tag === "input" && (type === "submit" || type === "image"));
+  };
+
+  let active = doc.activeElement;
+  while (active?.shadowRoot?.activeElement) {
+    active = active.shadowRoot.activeElement;
+  }
+  const form = active?.form || null;
+  if (form) {
+    const submitter = Array.from(form.querySelectorAll("button, input"))
+      .find((el) => isSubmitControl(el) && isVisible(el));
+    if (submitter) {
+      submitter.click();
+    } else if (typeof form.requestSubmit === "function") {
+      form.requestSubmit();
+    } else {
+      return { ok: false, reason: "The sign-in form has no submit button." };
+    }
+    return { ok: true };
+  }
+
+  const labelRe = /^\s*(sign ?in|log ?in|next|continue|submit)\b/i;
+  const buttons = [];
+  const walk = (root) => {
+    if (!root || typeof root.querySelectorAll !== "function") return;
+    for (const el of root.querySelectorAll("button, input, [role='button']")) {
+      buttons.push(el);
+    }
+    for (const el of root.querySelectorAll("*")) {
+      if (el.shadowRoot) walk(el.shadowRoot);
+    }
+  };
+  walk(doc);
+  const matches = buttons.filter((el) =>
+    isVisible(el) &&
+    labelRe.test(
+      String(
+        el.textContent || el.value || el.getAttribute?.("aria-label") || "",
+      ),
+    )
+  );
+  if (matches.length !== 1) {
+    return {
+      ok: false,
+      reason: matches.length
+        ? "Several sign-in buttons are on this page."
+        : "No sign-in button found on this page.",
+    };
+  }
+  matches[0].click();
+  return { ok: true };
 }
 
 /**

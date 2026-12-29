@@ -8,6 +8,7 @@ import {
   findMatchingLoginForCapture,
   normalizeHttpsOrigin,
   registrableDomain,
+  submitLoginFormInDocument,
 } from "./autofill.js";
 
 const NATIVE_HOST_NAME = "com.nuewlabs.tablibrary.vault";
@@ -17,18 +18,29 @@ const CONTENT_MONITOR_SCRIPT_ID = "tablibrary-login-monitor";
 export const STORAGE_PAIRING_KEY = "tabLibraryVaultPairing";
 const PENDING_CAPTURE_TTL_MS = 120_000;
 const KEEPALIVE_INTERVAL_MS = 20_000;
+const AGENT_SIGN_IN_MARKER = /#tablibrary-sign-in=([0-9a-f]{8,64})$/i;
+const AGENT_SIGN_IN_TTL_MS = 120_000;
+const AGENT_FORM_POLLS = 20;
+const AGENT_FORM_POLL_MS = 500;
+const AGENT_NEXT_STEP_MS = 1_500;
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * Creates the vault bridge for one extension instance: the native host
  * connection, pending broker requests, and pending login captures live inside
  * the returned bridge rather than in module state.
  */
-export function createVaultBridge({ chrome }) {
+export function createVaultBridge({ chrome, sleep = wait }) {
   let nativePort = null;
   const pendingQueue = [];
   let keepaliveTimer = null;
   // Strictly in-memory pending save prompts (auto-expiring, never written to disk).
   const pendingCapturesByTab = new Map();
+  // Agent sign-in requests by tab, keyed from the URL marker the app opened.
+  const agentSignInsByTab = new Map();
+  // Finished request ids, so a reload of the marked URL does not restart one.
+  const finishedAgentSignIns = new Set();
 
   function stopVaultKeepalive() {
     if (keepaliveTimer !== null) {
@@ -263,6 +275,156 @@ export function createVaultBridge({ chrome }) {
   function handleTabRemovedForVault(tabId) {
     if (tabId !== undefined && tabId !== null) {
       pendingCapturesByTab.delete(tabId);
+      agentSignInsByTab.delete(tabId);
+    }
+  }
+
+  async function injectInto(tabId, func, args) {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId, frameIds: [0] },
+      func,
+      args,
+    });
+    return results?.[0]?.result || null;
+  }
+
+  /**
+   * Notes an agent sign-in when the app opens a page carrying its marker.
+   * The request stays with the tab through redirects until it finishes.
+   */
+  function trackAgentSignIn(tabId, url) {
+    const match = AGENT_SIGN_IN_MARKER.exec(String(url || ""));
+    if (!match) return;
+    const requestId = match[1].toLowerCase();
+    if (finishedAgentSignIns.has(requestId)) return;
+    if (agentSignInsByTab.get(tabId)?.requestId === requestId) return;
+    agentSignInsByTab.set(tabId, {
+      requestId,
+      expiresAt: Date.now() + AGENT_SIGN_IN_TTL_MS,
+      awaitingPassword: false,
+      running: false,
+      rerun: false,
+    });
+  }
+
+  async function driveAgentSignIn(tabId) {
+    const job = agentSignInsByTab.get(tabId);
+    if (!job) return;
+    if (job.running) {
+      job.rerun = true;
+      return;
+    }
+    job.running = true;
+    try {
+      do {
+        job.rerun = false;
+        await agentSignInStep(tabId, job);
+      } while (job.rerun && agentSignInsByTab.get(tabId) === job);
+    } finally {
+      job.running = false;
+    }
+  }
+
+  /**
+   * Waits for a sign-in form, asks the broker (which prompts the user on
+   * the first fill), then fills and submits. A username-only step is
+   * submitted and the loop waits for the password step that follows.
+   */
+  async function agentSignInStep(tabId, job) {
+    const current = () =>
+      agentSignInsByTab.get(tabId) === job && Date.now() <= job.expiresAt;
+    if (!current()) {
+      if (agentSignInsByTab.get(tabId) === job) agentSignInsByTab.delete(tabId);
+      return;
+    }
+    let auth;
+    try {
+      auth = await pairedAuthFields();
+    } catch {
+      agentSignInsByTab.delete(tabId);
+      return;
+    }
+    const finish = async (ok, reason = null) => {
+      agentSignInsByTab.delete(tabId);
+      finishedAgentSignIns.add(job.requestId);
+      if (finishedAgentSignIns.size > 50) {
+        finishedAgentSignIns.delete(finishedAgentSignIns.values().next().value);
+      }
+      await sendBrokerMessage({
+        op: "agent_sign_in_result",
+        ...auth,
+        requestId: job.requestId,
+        ok,
+        reason,
+      }).catch(() => {});
+    };
+    if (
+      !chrome.scripting?.executeScript || !(await hasAutoMonitorPermission())
+    ) {
+      await finish(
+        false,
+        "Turn on Detect sign-ins in the TabLibrary extension to let agents sign in.",
+      );
+      return;
+    }
+
+    for (let poll = 0; poll < AGENT_FORM_POLLS; poll++) {
+      if (!current()) return;
+      const tab = await chrome.tabs?.get?.(tabId).catch(() => null);
+      const pageUrl = String(tab?.url || "");
+      const origin = normalizeHttpsOrigin(pageUrl);
+      if (!origin) return;
+      const form = await injectInto(tabId, detectLoginFormInDocument, [origin])
+        .catch(() => null);
+      const formReady = form?.ok && !form.ambiguous &&
+        (job.awaitingPassword ? form.hasPasswordField : form.hasLoginForm);
+      if (!formReady) {
+        await sleep(AGENT_FORM_POLL_MS);
+        continue;
+      }
+
+      let secret;
+      try {
+        secret = await sendBrokerMessage({
+          op: "agent_sign_in",
+          ...auth,
+          requestId: job.requestId,
+          pageUrl,
+        });
+      } catch (error) {
+        await finish(false, error?.message || "The vault refused the sign-in.");
+        return;
+      }
+      if (!secret?.ready) return;
+
+      const filled = await injectInto(tabId, fillCredentialsInDocument, [
+        secret.origin,
+        secret.username || "",
+        secret.password || "",
+      ]).catch(() => null);
+      if (!filled?.ok) {
+        await finish(
+          false,
+          filled?.reason || "Could not fill the sign-in form.",
+        );
+        return;
+      }
+      const submitted = await injectInto(tabId, submitLoginFormInDocument, [
+        secret.origin,
+      ]).catch(() => null);
+      if (!submitted?.ok) {
+        await finish(
+          false,
+          submitted?.reason || "Could not submit the sign-in form.",
+        );
+        return;
+      }
+      if (filled.filledPassword) {
+        await finish(true);
+        return;
+      }
+      job.awaitingPassword = true;
+      await sleep(AGENT_NEXT_STEP_MS);
     }
   }
 
@@ -289,6 +451,10 @@ export function createVaultBridge({ chrome }) {
     if (tabId === undefined || tabId === null) return;
     if (changeInfo?.status !== "complete" && !changeInfo?.url) return;
     const tabUrl = changeInfo?.url || tab?.url || "";
+    trackAgentSignIn(tabId, tabUrl);
+    if (changeInfo?.status === "complete" && agentSignInsByTab.has(tabId)) {
+      await driveAgentSignIn(tabId).catch(() => {});
+    }
     const liveOrigin = normalizeHttpsOrigin(tabUrl);
     const pending = getValidPendingCapture(tabId);
 

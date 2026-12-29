@@ -5,9 +5,10 @@ use crate::extension::BrowserTarget;
 use crate::model::{LibraryError, validate_note_markdown};
 use crate::organizer::canonical_url_key;
 use crate::paths::DB_FILE_NAME;
-use crate::presence::{request_user_presence, user_presence_available};
+use crate::presence::{PRESENCE_NAME, request_user_presence, user_presence_available};
 use crate::storage::{Library, now_iso_utc};
 use crate::vault::{
+    AGENT_SIGN_IN_MAX_FILLS, AgentSignInRequest, AgentSignInStatus, AgentSignInTarget,
     CredentialStore, EntryKind, EntryUpsert, GeneratorPolicy, VaultSession, generate_secret,
     normalize_https_origin, origin_matches_approved, path_matches_prefix,
 };
@@ -209,6 +210,7 @@ pub fn write_native_frame<W: Write>(writer: &mut W, value: &Value) -> Result<(),
 pub struct VaultBroker {
     store: CredentialStore,
     session: Option<VaultSession>,
+    approve: fn(&str) -> Result<(), LibraryError>,
 }
 
 impl VaultBroker {
@@ -216,7 +218,14 @@ impl VaultBroker {
         Self {
             store,
             session: None,
+            approve: request_user_presence,
         }
+    }
+
+    /// Replaces the OS presence prompt used to approve agent sign-ins.
+    pub fn with_approval(mut self, approve: fn(&str) -> Result<(), LibraryError>) -> Self {
+        self.approve = approve;
+        self
     }
 
     pub fn lock(&mut self) {
@@ -279,6 +288,8 @@ impl VaultBroker {
             "bind_page" => self.op_bind_page(req),
             "unbind_page" => self.op_unbind_page(req),
             "get_sensitive_note" => self.op_get_sensitive_note(req),
+            "agent_sign_in" => self.op_agent_sign_in(req),
+            "agent_sign_in_result" => self.op_agent_sign_in_result(req),
             _ => Err(LibraryError::Validation(format!(
                 "Unsupported broker operation '{op}'."
             ))),
@@ -643,6 +654,18 @@ impl VaultBroker {
             .get("entryId")
             .and_then(Value::as_str)
             .ok_or_else(|| LibraryError::Validation("entryId is required.".into()))?;
+        let page_url = req.get("pageUrl").and_then(Value::as_str);
+        self.fill_secret(entry_id, origin_url, page_url)
+    }
+
+    /// Username and password for `entry_id`, released only to its approved
+    /// HTTPS origins and path.
+    fn fill_secret(
+        &mut self,
+        entry_id: &str,
+        origin_url: &str,
+        page_url: Option<&str>,
+    ) -> Result<Value, LibraryError> {
         let normalized = normalize_https_origin(origin_url)?;
         let session = self
             .session
@@ -659,10 +682,7 @@ impl VaultBroker {
                     .into(),
             ));
         }
-        let target_url = req
-            .get("pageUrl")
-            .and_then(Value::as_str)
-            .unwrap_or(origin_url);
+        let target_url = page_url.unwrap_or(origin_url);
         if !path_matches_prefix(target_url, entry.match_path_prefix.as_deref()) {
             return Err(LibraryError::Validation(
                 "Refused secret release: current path does not match entry path prefix.".into(),
@@ -674,6 +694,105 @@ impl VaultBroker {
             "username": entry.username,
             "password": entry.password
         }))
+    }
+
+    /// Fills an agent's sign-in request on the page the extension reports.
+    /// The first fill asks the user through the OS presence prompt (which also
+    /// unlocks the vault when quick unlock is on); a few later fills reuse that
+    /// approval for logins split across pages. Returns `ready: false` without
+    /// prompting while the tab is on a page the login does not belong to.
+    fn op_agent_sign_in(&mut self, req: &Value) -> Result<Value, LibraryError> {
+        self.require_paired(req)?;
+        let id = required_str(req, "requestId")?;
+        let page_url = required_str(req, "pageUrl")?;
+        let mut request = self.store.load_agent_sign_in(id)?;
+        if request.is_finished() {
+            return Err(LibraryError::Validation(
+                "This sign-in request has already finished.".into(),
+            ));
+        }
+        let fail = |store: &CredentialStore, err: LibraryError| {
+            let _ = store.finish_agent_sign_in(id, false, Some(&err.to_string()));
+            err
+        };
+        if request.is_expired_now() {
+            return Err(fail(
+                &self.store,
+                LibraryError::Validation("The sign-in request expired.".into()),
+            ));
+        }
+        let target = self
+            .agent_sign_in_target_for(&request)
+            .map_err(|err| fail(&self.store, err))?;
+        if !target.fills_at(page_url) {
+            return Ok(json!({ "ready": false }));
+        }
+        if request.status == AgentSignInStatus::Pending {
+            self.approve_agent_sign_in(&request.approval_reason())
+                .map_err(|err| fail(&self.store, err))?;
+            request.status = AgentSignInStatus::Approved;
+        }
+        if request.fills >= AGENT_SIGN_IN_MAX_FILLS {
+            return Err(fail(
+                &self.store,
+                LibraryError::Validation("The sign-in did not finish after several tries.".into()),
+            ));
+        }
+        request.fills += 1;
+        self.store.save_agent_sign_in(&request)?;
+        let mut secret = self
+            .fill_secret(&request.entry_id, page_url, Some(page_url))
+            .map_err(|err| fail(&self.store, err))?;
+        secret["ready"] = json!(true);
+        Ok(secret)
+    }
+
+    fn op_agent_sign_in_result(&mut self, req: &Value) -> Result<Value, LibraryError> {
+        self.require_paired(req)?;
+        let id = required_str(req, "requestId")?;
+        let signed_in = req.get("ok").and_then(Value::as_bool) == Some(true);
+        let request = self.store.load_agent_sign_in(id)?;
+        if signed_in && request.status != AgentSignInStatus::Approved {
+            return Err(LibraryError::Validation(
+                "This sign-in was never approved.".into(),
+            ));
+        }
+        let reason = req.get("reason").and_then(Value::as_str);
+        let finished = self.store.finish_agent_sign_in(id, signed_in, reason)?;
+        Ok(json!({ "status": finished.status }))
+    }
+
+    /// Re-checks the request against current settings and page links, since
+    /// the request file is only as trustworthy as the process that wrote it.
+    fn agent_sign_in_target_for(
+        &self,
+        request: &AgentSignInRequest,
+    ) -> Result<AgentSignInTarget, LibraryError> {
+        let db_path = self.store.data_dir().join(DB_FILE_NAME);
+        let conn = Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let workspace_id: String = conn
+            .query_row(
+                "SELECT workspace_id FROM pages WHERE library_id = ?1",
+                [&request.page_id],
+                |row| row.get(0),
+            )
+            .map_err(|_| LibraryError::NotFound("The saved page no longer exists.".into()))?;
+        self.store
+            .agent_sign_in_target(&workspace_id, &request.page_id, Some(&request.entry_id))
+    }
+
+    fn approve_agent_sign_in(&mut self, reason: &str) -> Result<(), LibraryError> {
+        let approve = self.approve;
+        if self.is_unlocked() {
+            return approve(reason);
+        }
+        if !self.store.has_user_presence_unlock()? {
+            return Err(LibraryError::Validation(format!(
+                "Unlock the vault first: agent sign-in can unlock it only when {PRESENCE_NAME} unlock is on."
+            )));
+        }
+        self.session = Some(self.store.unlock_with_quick_unlock(|| approve(reason))?);
+        Ok(())
     }
 
     fn op_upsert_entry(&mut self, req: &Value) -> Result<Value, LibraryError> {
@@ -806,6 +925,14 @@ impl VaultBroker {
             )),
         }
     }
+}
+
+fn required_str<'a>(req: &'a Value, field: &str) -> Result<&'a str, LibraryError> {
+    req.get(field)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| LibraryError::Validation(format!("{field} is required.")))
 }
 
 pub fn run_native_messaging_loop(store: CredentialStore) -> Result<(), LibraryError> {
@@ -1253,5 +1380,198 @@ mod tests {
         let read_back = read_native_frame(&mut cursor).unwrap().unwrap();
         assert_eq!(read_back, msg);
         assert!(read_native_frame(&mut cursor).unwrap().is_none());
+    }
+
+    fn approve_ok(_reason: &str) -> Result<(), LibraryError> {
+        Ok(())
+    }
+
+    fn approve_declined(_reason: &str) -> Result<(), LibraryError> {
+        Err(LibraryError::Validation("Approval was cancelled.".into()))
+    }
+
+    #[test]
+    fn agent_sign_in_needs_approval_fills_only_its_origin_and_records_the_outcome() {
+        use crate::vault::{AgentSignInStatus, MemoryQuickUnlockKeys, NewAgentSignIn};
+        use std::sync::Arc;
+
+        let dir = TempDir::new().unwrap();
+        let keys = Arc::new(MemoryQuickUnlockKeys::default());
+        let store = CredentialStore::with_test_kdf(dir.path()).with_quick_unlock_keys(keys.clone());
+        let (_, mut session) = store
+            .init_vault(
+                "agent-broker-passphrase",
+                KdfParams {
+                    memory_kib: 1024,
+                    iterations: 1,
+                    parallelism: 1,
+                },
+            )
+            .unwrap();
+        let entry = store
+            .upsert_entry_with_binding(
+                &mut session,
+                CredentialEntry {
+                    id: String::new(),
+                    kind: EntryKind::Login,
+                    label: "Ops".into(),
+                    username: Some("ops@acme.example".into()),
+                    password: Some("canary-agent-fill-77".into()),
+                    pending_password: None,
+                    login_url: Some("https://login.acme.example/sign-in".into()),
+                    approved_origins: vec![],
+                    match_path_prefix: None,
+                    tenant_hint: None,
+                    secure_note: None,
+                    totp: None,
+                    created_at: String::new(),
+                    updated_at: String::new(),
+                },
+                Some(("page-agent", false)),
+            )
+            .unwrap();
+        session.lock();
+        Library::open(
+            &dir.path().join(DB_FILE_NAME),
+            Some(seed_document(json!({
+                "schemaVersion": 1,
+                "workspaces": [{ "id": "work", "name": "Work", "archived": false }],
+                "groups": [],
+                "tabs": [{
+                    "libraryId": "page-agent",
+                    "workspaceId": "work",
+                    "title": "Acme",
+                    "url": "https://login.acme.example/",
+                    "category": "Ops",
+                    "groupId": -1,
+                    "tags": []
+                }]
+            }))),
+            None,
+        )
+        .unwrap();
+        let mut settings = store.load_or_create_settings().unwrap();
+        settings.agent_sign_in_workspaces = vec!["work".into()];
+        store.save_settings(&settings).unwrap();
+        let target = store
+            .agent_sign_in_target("work", "page-agent", None)
+            .unwrap();
+        let new_request = || {
+            store
+                .create_agent_sign_in(NewAgentSignIn {
+                    agent: "Claude",
+                    page_id: "page-agent",
+                    page_title: "Acme",
+                    target: &target,
+                    url: "https://login.acme.example/sign-in",
+                })
+                .unwrap()
+                .id
+        };
+
+        let mut broker = VaultBroker::new(
+            CredentialStore::with_test_kdf(dir.path()).with_quick_unlock_keys(keys.clone()),
+        )
+        .with_approval(approve_ok);
+        let paired = broker.handle_message(&json!({ "op": "pair" }));
+        let auth = |op: &str, id: &str, page_url: &str| {
+            json!({
+                "op": op,
+                "pairingId": paired["data"]["pairingId"],
+                "pairingToken": paired["data"]["pairingToken"],
+                "requestId": id,
+                "pageUrl": page_url
+            })
+        };
+        let login_url = "https://login.acme.example/sign-in";
+
+        // Locked without quick unlock: refuses and records the failure.
+        let locked_id = new_request();
+        let locked = broker.handle_message(&auth("agent_sign_in", &locked_id, login_url));
+        assert_eq!(locked["ok"], false);
+        assert!(
+            locked["error"]
+                .as_str()
+                .unwrap()
+                .contains("Unlock the vault")
+        );
+        assert_eq!(
+            store.load_agent_sign_in(&locked_id).unwrap().status,
+            AgentSignInStatus::Failed
+        );
+
+        // With quick unlock on, one approval unlocks and fills; other origins wait.
+        let mut owner = store
+            .unlock_with_passphrase("agent-broker-passphrase", None)
+            .unwrap();
+        store
+            .enable_user_presence_unlock(&mut owner, || Ok(()))
+            .unwrap();
+        owner.lock();
+        let id = new_request();
+        let elsewhere = broker.handle_message(&auth(
+            "agent_sign_in",
+            &id,
+            "https://sso.other.example/auth",
+        ));
+        assert_eq!(elsewhere["data"]["ready"], false);
+        assert_eq!(
+            store.load_agent_sign_in(&id).unwrap().status,
+            AgentSignInStatus::Pending
+        );
+        let filled = broker.handle_message(&auth("agent_sign_in", &id, login_url));
+        assert_eq!(filled["ok"], true, "{filled}");
+        assert_eq!(filled["data"]["ready"], true);
+        assert_eq!(filled["data"]["password"], "canary-agent-fill-77");
+        assert_eq!(filled["data"]["entryId"], entry.id);
+        let mut done = auth("agent_sign_in_result", &id, login_url);
+        done["ok"] = json!(true);
+        assert_eq!(broker.handle_message(&done)["data"]["status"], "signed-in");
+        let after = broker.handle_message(&auth("agent_sign_in", &id, login_url));
+        assert_eq!(after["ok"], false);
+        assert!(
+            !fs::read_to_string(
+                store
+                    .data_dir()
+                    .join("agent-sign-in")
+                    .join(format!("{id}.json"))
+            )
+            .unwrap()
+            .contains("canary-agent-fill-77")
+        );
+
+        // One approval covers a few fills, then stops.
+        let multi = new_request();
+        for _ in 0..AGENT_SIGN_IN_MAX_FILLS {
+            let fill = broker.handle_message(&auth("agent_sign_in", &multi, login_url));
+            assert_eq!(fill["data"]["ready"], true);
+        }
+        assert_eq!(
+            broker.handle_message(&auth("agent_sign_in", &multi, login_url))["ok"],
+            false
+        );
+
+        // A declined prompt fails the request and cannot be reported as signed in.
+        broker.approve = approve_declined;
+        let declined = new_request();
+        assert_eq!(
+            broker.handle_message(&auth("agent_sign_in", &declined, login_url))["ok"],
+            false
+        );
+        let mut claim = auth("agent_sign_in_result", &declined, login_url);
+        claim["ok"] = json!(true);
+        assert_eq!(broker.handle_message(&claim)["ok"], false);
+        assert_eq!(
+            store.load_agent_sign_in(&declined).unwrap().status,
+            AgentSignInStatus::Failed
+        );
+
+        // Turning the library off stops pending requests.
+        broker.approve = approve_ok;
+        let pending = new_request();
+        settings.agent_sign_in_workspaces.clear();
+        store.save_settings(&settings).unwrap();
+        let off = broker.handle_message(&auth("agent_sign_in", &pending, login_url));
+        assert!(off["error"].as_str().unwrap().contains("off for this page"));
     }
 }
