@@ -78,12 +78,18 @@ extension card.
   and typed credentials to offer saving), and perform one-shot filling when you
   click **Fill**. When quick unlock is on in TabLibrary, the popup offers
   **Unlock with Touch ID** (macOS) or **Unlock with Windows Hello** (Windows).
-  Never auto-submits forms and never accepts vault messages
+  Never submits forms on its own (agent sign-in below submits only after a
+  presence approval) and never accepts vault messages
   from `externally_connectable`.
 - **Opt-in Auto-detect login forms (`optional_host_permissions: ["https://*/*"]`):**
   Off by default. Turning on **Settings → Detect sign-ins**
   registers a local-only `content-monitor.js` script on HTTPS sites so sign-in
   submits badge the toolbar icon (`SAVE`) and offer to save credentials locally.
+- **Agent sign-in:** When an MCP agent calls `sign_in_to_page`, the app opens
+  the page with a `#tablibrary-sign-in=<id>` marker. The extension follows that
+  tab, asks the native host (which shows the Touch ID / Windows Hello prompt),
+  then fills and submits the form and reports only success or failure. Needs
+  the `https://*/*` access from **Detect sign-ins**.
 - **Site icons from the local cache:** Live snapshots include one icon per
   site, read from the browser's own favicon cache (`_favicon`). No site or icon
   service is contacted. Requires Chrome 104 or later.

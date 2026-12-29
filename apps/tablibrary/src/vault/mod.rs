@@ -12,6 +12,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+mod agent_sign_in;
 mod backup;
 mod crypto;
 mod entries;
@@ -39,6 +40,10 @@ use self::crypto::{
 };
 use self::entries::rebuild_page_counts;
 
+pub use self::agent_sign_in::{
+    AGENT_SIGN_IN_MAX_FILLS, AGENT_SIGN_IN_TTL_SECONDS, AGENT_SIGN_IN_URL_MARKER,
+    AgentSignInRequest, AgentSignInStatus, AgentSignInTarget, NewAgentSignIn,
+};
 pub use self::export::{ExportFormat, LoginExport};
 use self::files::{
     check_vault_size, now_unix_seconds, read_bounded_file, sha256_hex, write_atomic_private,

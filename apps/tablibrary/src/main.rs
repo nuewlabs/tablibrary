@@ -9,7 +9,7 @@ use tablibrary::broker::{
 };
 use tablibrary::browsers::open_dashboard;
 use tablibrary::extension::{BrowserTarget, extension_command};
-use tablibrary::mcp::{McpServer, render_mcp_config_snippet, run_stdio_loop};
+use tablibrary::mcp::{AgentSignIn, McpServer, render_mcp_config_snippet, run_stdio_loop};
 use tablibrary::model::{DEFAULT_CATEGORY, LibraryError, load_seed_library, read_json_library};
 use tablibrary::paths::{
     AppConfig, AppPaths, DEFAULT_BACKUP_RETENTION, DEFAULT_DEV_PORT, DEFAULT_LIVE_PORT,
@@ -513,7 +513,12 @@ fn run() -> Result<(), LibraryError> {
             let paths = location.paths(db)?;
             let chosen_port = location.port(port, &paths.load_config());
             let library = open_library(&paths, None, None)?;
-            let mut mcp = McpServer::new(library, chosen_port, allow_writes);
+            let agent_sign_in = AgentSignIn::new(
+                CredentialStore::new(&paths.data_dir),
+                Some(paths.config_path.clone()),
+            );
+            let mut mcp = McpServer::new(library, chosen_port, allow_writes)
+                .with_agent_sign_in(agent_sign_in);
             run_stdio_loop(&mut mcp)
         }
         Commands::Vault { action, location } => {

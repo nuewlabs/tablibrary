@@ -11,6 +11,7 @@ import {
   normalizePathPrefix,
   pathMatchesPrefix,
   registrableDomain,
+  submitLoginFormInDocument,
 } from "../extension/autofill.js";
 import { startBackground } from "../extension/background-service.js";
 import {
@@ -863,6 +864,190 @@ Deno.test("external dashboard messages cannot invoke VAULT_* operations", async 
     });
     assert.equal(reply.ok, false);
     assert.match(reply.error, /Unsupported request/);
+  } finally {
+    vault.disconnectVaultPort();
+  }
+});
+
+function fakeButton(label, onClick) {
+  return {
+    tagName: "BUTTON",
+    type: "submit",
+    textContent: label,
+    getAttribute: () => "",
+    getBoundingClientRect: () => ({ width: 80, height: 32 }),
+    click: onClick,
+  };
+}
+
+/** A two-step sign-in page: username + Next, then password + Sign in. */
+function twoStepSignInPage(href) {
+  const doc = { activeElement: null };
+  const page = fakePage(href, doc);
+  const state = { step: 1, signInClicks: 0 };
+  const focusable = (input) =>
+    Object.assign(input, {
+      focus() {
+        doc.activeElement = input;
+      },
+    });
+  const userInput = focusable(
+    makeFakeInput({ type: "email", name: "email", autocomplete: "username" }),
+  );
+  const passInput = focusable(
+    makeFakeInput({ type: "password", name: "password" }),
+  );
+  const formWith = (input, button) => {
+    const form = {
+      querySelectorAll: (sel) =>
+        sel === "button, input"
+          ? [input, button]
+          : sel === "input"
+          ? [input]
+          : [],
+    };
+    input.form = form;
+    return form;
+  };
+  formWith(userInput, fakeButton("Next", () => (state.step = 2)));
+  formWith(passInput, fakeButton("Sign in", () => state.signInClicks++));
+  doc.querySelectorAll = (sel) =>
+    sel === "input" ? [state.step === 1 ? userInput : passInput] : [];
+  return { page, state, userInput, passInput };
+}
+
+Deno.test("submitLoginFormInDocument submits the focused form and refuses other origins", () => {
+  const { page, state, passInput } = twoStepSignInPage(
+    "https://login.acme.example/sign-in",
+  );
+  state.step = 2;
+  passInput.focus();
+  assert.equal(
+    submitLoginFormInDocument("https://evil.example", page).ok,
+    false,
+  );
+  assert.equal(state.signInClicks, 0);
+  assert.deepEqual(
+    submitLoginFormInDocument("https://login.acme.example", page),
+    { ok: true },
+  );
+  assert.equal(state.signInClicks, 1);
+});
+
+function agentSignInChrome({ page, granted = true }) {
+  const ops = [];
+  const storage = new Map([
+    [
+      STORAGE_PAIRING_KEY,
+      { pairingId: "pair-1", pairingToken: "tok-secret-1", label: "Test" },
+    ],
+  ]);
+  const chrome = {
+    runtime: {
+      connectNative() {
+        let listener = null;
+        return {
+          onMessage: { addListener: (fn) => (listener = fn) },
+          onDisconnect: { addListener() {} },
+          postMessage(req) {
+            ops.push(req);
+            queueMicrotask(() => {
+              if (req.op === "agent_sign_in") {
+                listener({
+                  ok: true,
+                  data: {
+                    ready: true,
+                    entryId: "entry-1",
+                    origin: "https://login.acme.example",
+                    username: "alice@acme.example",
+                    password: "canary-agent-pw",
+                  },
+                });
+              } else if (req.op === "list_all_entries") {
+                listener({ ok: true, data: { entries: [] } });
+              } else {
+                listener({ ok: true, data: { status: "signed-in" } });
+              }
+            });
+          },
+          disconnect() {},
+        };
+      },
+    },
+    storage: {
+      local: {
+        get: (key) => Promise.resolve({ [key]: storage.get(key) }),
+      },
+    },
+    permissions: { contains: () => Promise.resolve(granted) },
+    tabs: {
+      get: () => Promise.resolve({ id: 7, url: page.location.href }),
+    },
+    scripting: {
+      executeScript: ({ func, args }) =>
+        Promise.resolve([{ result: func(...args, page) }]),
+    },
+  };
+  return { chrome, ops };
+}
+
+Deno.test("vault-bridge agent sign-in fills each step, submits, and reports without echoing the password", async () => {
+  const href =
+    "https://login.acme.example/sign-in#tablibrary-sign-in=0123456789abcdef0123456789abcdef";
+  const { page, state, userInput, passInput } = twoStepSignInPage(href);
+  const { chrome, ops } = agentSignInChrome({ page });
+  const vault = createVaultBridge({ chrome, sleep: () => Promise.resolve() });
+  try {
+    await vault.handleTabUpdatedForVault(7, { url: href }, { url: href });
+    assert.equal(ops.length, 0);
+    await vault.handleTabUpdatedForVault(7, { status: "complete" }, {
+      url: href,
+    });
+    const agentOps = ops.filter((req) => req.op.startsWith("agent_sign_in"));
+    assert.deepEqual(agentOps.map((req) => req.op), [
+      "agent_sign_in",
+      "agent_sign_in",
+      "agent_sign_in_result",
+    ]);
+    assert.equal(
+      agentOps[0].requestId,
+      "0123456789abcdef0123456789abcdef",
+    );
+    assert.equal(agentOps[0].pageUrl, href);
+    assert.equal(agentOps[2].ok, true);
+    assert.equal(userInput.value, "alice@acme.example");
+    assert.equal(passInput.value, "canary-agent-pw");
+    assert.equal(state.step, 2);
+    assert.equal(state.signInClicks, 1);
+    assert.ok(!JSON.stringify(agentOps[2]).includes("canary-agent-pw"));
+
+    // The finished request no longer drives the tab.
+    ops.length = 0;
+    await vault.handleTabUpdatedForVault(7, { status: "complete" }, {
+      url: href,
+    });
+    assert.ok(!ops.some((req) => req.op.startsWith("agent_sign_in")));
+  } finally {
+    vault.disconnectVaultPort();
+  }
+});
+
+Deno.test("vault-bridge agent sign-in reports failure without the https site permission", async () => {
+  const href =
+    "https://login.acme.example/sign-in#tablibrary-sign-in=0123456789abcdef0123456789abcdef";
+  const { page, userInput } = twoStepSignInPage(href);
+  const { chrome, ops } = agentSignInChrome({ page, granted: false });
+  const vault = createVaultBridge({ chrome, sleep: () => Promise.resolve() });
+  try {
+    await vault.handleTabUpdatedForVault(7, { status: "complete", url: href }, {
+      url: href,
+    });
+    const agentOps = ops.filter((req) => req.op.startsWith("agent_sign_in"));
+    assert.deepEqual(agentOps.map((req) => [req.op, req.ok]), [
+      ["agent_sign_in_result", false],
+    ]);
+    assert.match(agentOps[0].reason, /Detect sign-ins/);
+    assert.equal(userInput.value, "");
   } finally {
     vault.disconnectVaultPort();
   }

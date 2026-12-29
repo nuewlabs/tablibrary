@@ -32,7 +32,7 @@ strengthens that edge comes first.
 | Touch ID / Windows Hello and passphrase unlock, idle lock | `src/presence.rs`, `src/vault/session.rs` |
 | Encrypted vault backup and verified restore | `src/vault/backup.rs` |
 | Links to KeePassXC, 1Password, or Bitwarden instead of the built-in vault | `src/vault/types.rs` (`ExternalManager`) |
-| Vault kept out of MCP and AI prompts | `src/mcp.rs` has no vault access |
+| Vault kept out of MCP and AI prompts | `src/mcp.rs` reads no secrets; agent sign-in fills in the browser (§3.2) |
 
 ### 2.2 Gaps against the compared products
 
@@ -42,7 +42,7 @@ strengthens that edge comes first.
 | Breach alerts | ✓ | ✓ | Missing |
 | Import from browsers, managers, and CSV | ✓ | ✓ | Shipped: CSV (§3.1) |
 | Plaintext export | ✓ | ✓ | Shipped: CSV (§3.1) |
-| Agents use logins without seeing them | — | ✓ (1Password for Agents) | Missing |
+| Agents use logins without seeing them | — | ✓ (1Password for Agents) | Shipped (§3.2) |
 | Developer secrets (API tokens, SSH keys) | — | ✓ | Missing |
 | Copied passwords cleared automatically | ✓ | ✓ | Shipped (§3.1) |
 | Passkeys | ✓ | ✓ | Missing |
@@ -103,14 +103,36 @@ the same release.
 
 ### 3.2 Second: agent sign-in without disclosure
 
-A new MCP tool asks to sign in to a saved page. TabLibrary shows a presence
-prompt naming the agent, page, and login; on approval the extension opens the
-page and fills it.
+The MCP tool `sign_in_to_page` signs the person in to a saved page with its
+linked login. The agent never receives the username or password.
 
-- Off by default and turned on per workspace, not globally.
-- One approval covers one sign-in; there are no time windows.
-- The MCP response reports only whether sign-in succeeded. The secret never
-  enters the response, logs, or the agent's context.
+1. The person turns agent sign-in on per library in Vault settings. It is
+   off by default and offered only where Touch ID or Windows Hello is
+   available, since every sign-in needs a fresh presence approval.
+2. The MCP server checks that the page's library is turned on and that the
+   page has exactly one linked login, or the one the agent names. It then
+   opens the login URL (else the page URL, `https` only) in the browser the
+   page opens in, with a `#tablibrary-sign-in=<id>` marker. A request file
+   in the data folder holds the request id, agent name, page, and login
+   label. It never holds a secret.
+3. The extension follows the marked tab and waits for a sign-in form. It
+   then asks the native host, which shows the presence prompt naming the
+   agent, page, and login. A locked vault is unlocked by that same approval
+   when Touch ID / Windows Hello unlock is on; otherwise the request fails.
+4. On approval the extension fills the form and submits it. A form that asks
+   for the username first is submitted and then filled again on the password
+   step. One approval covers at most three fills within two minutes.
+5. The extension records the outcome, and the tool returns only `signedIn`,
+   a status, and a message. A call waits up to 45 seconds; after that the
+   agent keeps waiting with `get_sign_in_status`.
+
+The approval happens in the native host, not the MCP server, because an
+agent running as the person could write request files itself but cannot
+answer the OS presence prompt. For the same reason the host checks the
+library setting, the page's library, the link, and the page's origin again
+from its own copy of the data before it releases a secret. The extension
+fills only with the optional `https://*/*` access granted, because it acts
+without a click on the page.
 
 ### 3.3 On demand: developer secrets
 
@@ -168,7 +190,9 @@ without seeing the password.
 | Strength scoring | Estimated guessing effort, shown as Weak / Fair / Strong. |
 | Password age | Not flagged on its own; current NIST guidance (SP 800-63B) discourages routine rotation. |
 | Clipboard clear timeout | 30 seconds, adjustable from 10 to 120. |
-| Agent approval scope | One sign-in per approval. |
+| Agent approval scope | One sign-in per approval, turned on per library. |
+| Agent sign-in approval | In the native host once the page is ready; it also unlocks a locked vault when presence unlock is on. |
+| Agent sign-in without Touch ID / Windows Hello | Unavailable. |
 | Developer secrets section | Decided when the feature is built. |
 
 ## 6. Sources

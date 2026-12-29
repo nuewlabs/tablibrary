@@ -584,6 +584,20 @@ export function initVaultDialogs() {
     );
   });
 
+  $("vault-agent-libraries").addEventListener("change", (event) => {
+    const box = event.target;
+    const ids = [
+      ...$("vault-agent-libraries").querySelectorAll("input:checked"),
+    ].map((input) => input.value);
+    const name = box.closest("label")?.textContent || "this library";
+    updateCredentialConfig(
+      { agentSignInWorkspaces: ids },
+      box.checked
+        ? `Agents may now ask to sign in to pages in ${name}`
+        : `Agent sign-in turned off for ${name}`,
+    );
+  });
+
   $("logins-override-select").addEventListener("change", () => {
     const val = $("logins-override-select").value;
     notesState.profileOverride = val ? val : null;

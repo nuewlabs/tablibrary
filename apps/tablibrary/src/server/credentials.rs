@@ -57,6 +57,7 @@ fn build_credentials_status_payload(store: &CredentialStore) -> Result<Value, Li
         "externalManagerName": settings.external_manager.display_name(),
         "idleLockSeconds": settings.idle_lock_seconds,
         "clipboardClearSeconds": settings.clipboard_clear_after().as_secs(),
+        "agentSignInWorkspaces": settings.agent_sign_in_workspaces,
         "vaultInitialized": store.vault_exists(),
         "totpEnabled": store.has_totp_enabled().unwrap_or(false),
         "touchIdEnabled": store.has_user_presence_unlock().unwrap_or(false),
@@ -78,6 +79,27 @@ pub(super) fn committed_vault_response(store: &CredentialStore, mut payload: Val
         }
     }
     payload
+}
+
+fn parse_agent_sign_in_workspaces(val: &Value) -> Result<Vec<String>, String> {
+    const MAX_IDS: usize = 200;
+    let err = || format!("agentSignInWorkspaces must be a list of at most {MAX_IDS} library ids.");
+    let items = val
+        .as_array()
+        .filter(|a| a.len() <= MAX_IDS)
+        .ok_or_else(err)?;
+    let mut ids: Vec<String> = Vec::with_capacity(items.len());
+    for item in items {
+        let id = item
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && s.len() <= 128)
+            .ok_or_else(err)?;
+        if !ids.iter().any(|existing| existing == id) {
+            ids.push(id.to_string());
+        }
+    }
+    Ok(ids)
 }
 
 async fn get_credentials_status(State(state): State<AppState>) -> Response {
@@ -105,7 +127,7 @@ async fn put_credentials_config(
     };
     let obj = match read_json_object_body(
         body,
-        4096,
+        16 * 1024,
         "Credential config body is too large.",
         Some("Credential config JSON is required."),
     )
@@ -171,6 +193,12 @@ async fn put_credentials_config(
             );
         };
         settings.clipboard_clear_seconds = secs;
+    }
+    if let Some(val) = obj.get("agentSignInWorkspaces") {
+        match parse_agent_sign_in_workspaces(val) {
+            Ok(ids) => settings.agent_sign_in_workspaces = ids,
+            Err(msg) => return json_response(StatusCode::BAD_REQUEST, json!({ "error": msg })),
+        }
     }
 
     if let Err(err) = store.save_settings(&settings) {

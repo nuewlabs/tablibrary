@@ -15,6 +15,10 @@ use std::io::{self, BufRead, Write};
 use std::path::Path;
 use url::Url;
 
+mod sign_in;
+
+pub use self::sign_in::{AgentSignIn, UrlOpener};
+
 fn organization_plan_schema() -> Value {
     json!({
         "type": "object",
@@ -58,6 +62,8 @@ pub struct McpServer {
     library: Library,
     port: u16,
     allow_writes: bool,
+    agent_sign_in: Option<AgentSignIn>,
+    client_name: String,
 }
 
 impl McpServer {
@@ -66,7 +72,15 @@ impl McpServer {
             library,
             port,
             allow_writes,
+            agent_sign_in: None,
+            client_name: String::new(),
         }
+    }
+
+    /// Offers the sign_in_to_page tool backed by this vault.
+    pub fn with_agent_sign_in(mut self, agent_sign_in: AgentSignIn) -> Self {
+        self.agent_sign_in = Some(agent_sign_in);
+        self
     }
 
     pub fn library(&self) -> &Library {
@@ -136,7 +150,19 @@ impl McpServer {
         })
     }
 
-    fn handle_initialize(&self, params: &Value) -> Value {
+    fn handle_initialize(&mut self, params: &Value) -> Value {
+        self.client_name = params
+            .pointer("/clientInfo/name")
+            .and_then(Value::as_str)
+            .map(|name| {
+                name.chars()
+                    .filter(|c| !c.is_control())
+                    .take(60)
+                    .collect::<String>()
+                    .trim()
+                    .to_string()
+            })
+            .unwrap_or_default();
         let requested = params
             .get("protocolVersion")
             .and_then(Value::as_str)
@@ -255,6 +281,34 @@ impl McpServer {
             }));
         }
 
+        if self.agent_sign_in.is_some() {
+            tools.push(json!({
+                "name": "sign_in_to_page",
+                "description": "Sign the user in to a saved page with its linked TabLibrary login. Opens the page in the user's browser; the user approves with Touch ID or Windows Hello, and the browser extension fills and submits the form. You never receive the username or password. Works only for libraries the user enabled for agent sign-in. Returns signedIn, status (signed-in, failed, expired, or pending), and a message; when pending, call get_sign_in_status with the requestId.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "pageId": { "type": "string", "description": "The page's libraryId (from search_pages or get_workspace_pages)" },
+                        "entryId": { "type": "string", "description": "Which linked login to use when the page has several; the error lists them" }
+                    },
+                    "required": ["pageId"],
+                    "additionalProperties": false
+                }
+            }));
+            tools.push(json!({
+                "name": "get_sign_in_status",
+                "description": "Keep waiting for a sign_in_to_page request that returned status pending.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "requestId": { "type": "string" }
+                    },
+                    "required": ["requestId"],
+                    "additionalProperties": false
+                }
+            }));
+        }
+
         json!({ "tools": tools })
     }
 
@@ -274,6 +328,8 @@ impl McpServer {
             "get_workspace_pages" => self.tool_get_workspace_pages(&args),
             "search_pages" => self.tool_search_pages(&args),
             "stage_organization_plan" => self.tool_stage_organization_plan(&args),
+            "sign_in_to_page" => self.tool_sign_in_to_page(&args),
+            "get_sign_in_status" => self.tool_get_sign_in_status(&args),
             "apply_organization_plan" => {
                 if !self.allow_writes {
                     Err(LibraryError::Validation(
@@ -310,6 +366,49 @@ impl McpServer {
                 }]
             })),
         }
+    }
+
+    fn tool_sign_in_to_page(&mut self, args: &Value) -> Result<Value, LibraryError> {
+        let page_id = args
+            .get("pageId")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| LibraryError::Validation("pageId is required.".into()))?;
+        let entry_id = args
+            .get("entryId")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let agent_sign_in = self.agent_sign_in.as_ref().ok_or_else(|| {
+            LibraryError::Validation("Agent sign-in is unavailable in this MCP server.".into())
+        })?;
+        let state = self.library.read()?;
+        let agent = if self.client_name.is_empty() {
+            "An AI agent"
+        } else {
+            &self.client_name
+        };
+        agent_sign_in.start(
+            &state.data,
+            agent,
+            page_id,
+            entry_id,
+            sign_in::WAIT_PER_CALL,
+        )
+    }
+
+    fn tool_get_sign_in_status(&mut self, args: &Value) -> Result<Value, LibraryError> {
+        let request_id = args
+            .get("requestId")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| LibraryError::Validation("requestId is required.".into()))?;
+        let agent_sign_in = self.agent_sign_in.as_ref().ok_or_else(|| {
+            LibraryError::Validation("Agent sign-in is unavailable in this MCP server.".into())
+        })?;
+        agent_sign_in.wait(request_id, sign_in::WAIT_PER_CALL)
     }
 
     fn tool_list_workspaces(&mut self) -> Result<Value, LibraryError> {

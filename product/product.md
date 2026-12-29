@@ -159,7 +159,10 @@ A standalone Rust background service, CLI, and local web dashboard:
   server allowing Antigravity, Claude Desktop, Gemini CLI, and Cursor to list
   workspaces, search pages with stripped query params, and submit staged
   organization plans (`stage_organization_plan` → dashboard review banner) or
-  snapshot-protected direct writes (`--allow-writes`).
+  snapshot-protected direct writes (`--allow-writes`). In libraries the user
+  turns on, `sign_in_to_page` signs in with a page's linked login after a
+  Touch ID / Windows Hello approval; the extension fills and submits the form,
+  and the agent never sees the secret.
 - **Storage, snapshots & conflict safety:** Normalized SQLite tables
   (`workspaces`, `pages`, `page_tags`, `tab_groups`, `meta`, `history`), automatic
   migration for pre-workspace databases into `"Default"`, **Snapshots &
@@ -221,8 +224,9 @@ On startup, `apps/tablibrary` initializes the library:
   automatic clipboard clearing) and links to existing password managers ship
   today; see
   [Page Notes & Linked Login Credentials](./decisions/and.261206.page-notes-and-credentials.md).
-  Next comes approved agent sign-in through MCP that never discloses the
-  secret. Credentials stay outside
+  Agents sign in to saved pages through MCP (`sign_in_to_page`) after a
+  Touch ID / Windows Hello approval, without ever receiving the secret.
+  Credentials stay outside
   `notesMarkdown`, library exports, snapshots, and MCP responses; see
   [Credential Roadmap](./decisions/and.261229.credential-roadmap.md).
 - **Direct LLM provider integrations (Phase 2):** Optional direct API & local

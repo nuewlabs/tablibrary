@@ -57,6 +57,10 @@ pub struct CredentialSettings {
     pub idle_lock_seconds: u64,
     #[serde(default = "default_clipboard_clear_seconds")]
     pub clipboard_clear_seconds: u64,
+    /// Libraries whose pages an AI agent may ask to sign in to; empty turns
+    /// agent sign-in off.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agent_sign_in_workspaces: Vec<String>,
 }
 
 fn default_idle_lock_seconds() -> u64 {
@@ -75,6 +79,7 @@ impl CredentialSettings {
             library_instance_id: Uuid::new_v4().to_string(),
             idle_lock_seconds: DEFAULT_IDLE_LOCK_SECONDS,
             clipboard_clear_seconds: crate::clipboard::DEFAULT_CLEAR_SECONDS,
+            agent_sign_in_workspaces: Vec::new(),
         }
     }
 

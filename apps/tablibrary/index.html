@@ -715,6 +715,10 @@
                 <span class="cred-kv-label">Export logins<small class="vault-form-hint">Unencrypted CSV for another password manager</small></span>
                 <button id="vault-export-open" type="button" class="button small">Export…</button>
               </div>
+              <div id="vault-agent-row" class="cred-kv-row" hidden>
+                <span class="cred-kv-label">Agent sign-in<small id="vault-agent-note" class="vault-form-hint"></small></span>
+                <div id="vault-agent-libraries" class="agent-library-list" role="group" aria-label="Libraries AI agents may sign in to"></div>
+              </div>
               <div class="cred-kv-row">
                 <span class="cred-kv-label">Browser extension bridge</span>
                 <span id="vault-status-host" class="notes-meta-pill">Checking…</span>

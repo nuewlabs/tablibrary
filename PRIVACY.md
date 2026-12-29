@@ -56,6 +56,12 @@ computer:
   local-only content script (`content-monitor.js`) that watches HTTPS login
   submissions in memory so the extension can badge the toolbar icon and offer
   to save the login locally. Nothing ever leaves your computer.
+- **When you turn on agent sign-in for a library:** an AI app connected over
+  MCP can ask to sign in to a saved page in that library. The extension needs
+  the `https://*/*` access above to find the page TabLibrary opened. After
+  you approve with Touch ID or Windows Hello, it fills and submits that
+  page's linked login. The AI app learns only whether the sign-in worked,
+  never the username or password.
 
 Incognito tabs are included only if you allow the extension in incognito.
 The extension stores its port setting and device-local vault pairing
@@ -72,7 +78,7 @@ vault entries and unsaved pages.
 | `activeTab` | Temporary access to the current tab only when you click the extension icon (zero install warning), used by opt-in Local Vault to verify exact HTTPS origins and fill on click. |
 | `nativeMessaging` *(optional)* | Opt-in only: communicate with the local `tablibrary vault-host` broker when Local Vault is enabled. |
 | `scripting` *(optional)* | Opt-in only: inject one-shot login detection/fill scripts into the active HTTPS tab on explicit click, or register the optional auto-detect monitor. |
-| `https://*/*` *(optional host)* | Opt-in only (off by default): enabled only if you turn on **Auto-detect login forms & prompt to save** in Vault settings. |
+| `https://*/*` *(optional host)* | Opt-in only (off by default): enabled only if you turn on **Auto-detect login forms & prompt to save** in Vault settings. Agent sign-in also uses it. |
 
 Use of information received from Chrome APIs adheres to the Chrome Web Store
 User Data Policy, including the Limited Use requirements.
