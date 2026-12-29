@@ -135,9 +135,7 @@ function buildRow(finding) {
   );
   meta.append(title);
   const sub = [
-    finding.username && finding.label !== finding.username
-      ? finding.label
-      : "",
+    finding.username && finding.label !== finding.username ? finding.label : "",
     finding.host,
   ].filter(Boolean).join(" · ");
   if (sub) meta.append(el("span", "login-card-sub", sub));
@@ -169,8 +167,9 @@ function buildRow(finding) {
   edit.dataset.tip = "Edit login";
   edit.setAttribute("aria-label", "Edit login");
   edit.append(iconSvg("edit"));
-  edit.addEventListener("click", () =>
-    openVaultEntryDialog({ kind: finding.kind, entryId: finding.id })
+  edit.addEventListener(
+    "click",
+    () => openVaultEntryDialog({ kind: finding.kind, entryId: finding.id }),
   );
   row.append(meta, edit);
   return row;
