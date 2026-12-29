@@ -189,8 +189,14 @@ page has, next to its login count, so the library shows them while locked.
   its setup guide, and the health report adds **Passkey available** for
   logins on sites that accept one for sign-in. A page matches when its host or
   a parent domain is listed; the lookup makes no network request.
-- **More than one device:** document keeping the encrypted vault and library
-  in a folder the person syncs themselves before writing any sync code.
+- **More than one device (documented):** the app README describes a handoff
+  through a folder the person syncs themselves: `tablibrary backup` and
+  `tablibrary vault backup` on the computer being left, then `migrate-db
+  --force` and `vault restore --replace` on the next, one computer at a time.
+  The live data folder never goes in a synced folder, because the service
+  holds the SQLite database and its write-ahead log open, and browser
+  profiles, pairings, and presence unlock are per computer. Sync code waits
+  until people ask for more than a handoff.
 
 ### 3.5 Declined
 
@@ -235,6 +241,7 @@ without seeing the password.
 | Emergency kit format | One offline HTML file that decrypts with the browser's WebCrypto. |
 | Emergency kit contents | Every vault entry, including secure notes and developer secrets. |
 | Passkey list | Passkeys Directory (CC BY 4.0), bundled and refreshed by a script before each release. |
+| More than one device | Backup handoff through a folder the person syncs; the live data folder is never synced. |
 
 ## 6. Sources
 

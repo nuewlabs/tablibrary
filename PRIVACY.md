@@ -37,7 +37,10 @@ that sends data.
   open links in the right profile.
 - Location: `~/Library/Application Support/TabLibrary/`, readable only by your
   macOS user. Logs: `~/Library/Logs/TabLibrary/`. Backups you make of your
-  Mac, such as Time Machine, include these folders.
+  Mac, such as Time Machine, include these folders. If you copy backups into
+  a folder a cloud service syncs to move between computers, that service
+  stores them: vault backups stay encrypted, but library backups hold your
+  pages and notes in plaintext.
 
 The app's server listens only on `127.0.0.1`, so other computers cannot reach
 it.
