@@ -194,6 +194,7 @@ Deno.test("page logins put exact matches first and hide redundant labels", () =>
     kind: "login",
     label: "example app",
     username: "ada",
+    hasTotp: true,
     approvedOrigins: ["https://app.example.com"],
   };
   const linked = {
@@ -221,9 +222,11 @@ Deno.test("page logins put exact matches first and hide redundant labels", () =>
   assert.equal(exactRow.title, "ada");
   assert.equal(exactRow.subtitle, "");
   assert.equal(exactRow.action, "fill");
+  assert.equal(exactRow.copyTotp, true);
   const linkedRow = describeLoginRow(logins[1], context);
   assert.equal(linkedRow.title, "Staging");
   assert.equal(linkedRow.action, "trust");
+  assert.equal(linkedRow.copyTotp, false);
   assert.equal(
     describeLoginRow(logins[1], { ...context, detection: null }).action,
     null,

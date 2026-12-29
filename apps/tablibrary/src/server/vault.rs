@@ -4,9 +4,9 @@
 use crate::model::LibraryError;
 use crate::presence::{PRESENCE_NAME, request_user_presence};
 use crate::vault::{
-    EntryUpsert, GeneratorPolicy, KdfParams, VaultSession, generate_secret,
-    generate_totp_secret_b32, hash_token_sha256, mint_ephemeral_token, qr_svg_path,
-    totp_otpauth_uri,
+    EntryUpsert, GeneratorPolicy, KdfParams, MAX_IMPORT_CSV_BYTES, VaultSession, generate_secret,
+    generate_totp_secret_b32, hash_token_sha256, mint_ephemeral_token, password_health,
+    qr_svg_path, totp_otpauth_uri,
 };
 use axum::Router;
 use axum::body::Body;
@@ -15,6 +15,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::Response;
 use axum::routing::post;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use subtle::ConstantTimeEq;
 
 use super::credentials::{committed_vault_response, credential_store_for};
@@ -36,6 +37,9 @@ pub(super) fn routes() -> Router<AppState> {
             post(post_vault_entry_reveal),
         )
         .route("/api/vault/entries/upsert", post(post_vault_entry_upsert))
+        .route("/api/vault/health", post(post_vault_health))
+        .route("/api/vault/import/{step}", post(post_vault_import))
+        .route("/api/vault/clipboard/copy", post(post_vault_clipboard_copy))
         .route(
             "/api/vault/entries/{entry_id}/delete",
             post(post_vault_entry_delete),
@@ -401,6 +405,7 @@ async fn post_vault_entries_list(State(state): State<AppState>, headers: HeaderM
                     "label": e.label,
                     "username": e.username,
                     "hasPassword": e.password.as_ref().is_some_and(|p| !p.is_empty()),
+                    "hasTotp": e.totp.is_some(),
                     "loginUrl": e.login_url,
                     "approvedOrigins": e.approved_origins,
                     "matchPathPrefix": e.match_path_prefix,
@@ -441,6 +446,7 @@ async fn post_vault_entry_reveal(
                 "username": entry.username,
                 "password": entry.password,
                 "secureNote": entry.secure_note,
+                "totp": entry.totp,
                 "loginUrl": entry.login_url,
                 "approvedOrigins": entry.approved_origins,
                 "matchPathPrefix": entry.match_path_prefix,
@@ -448,6 +454,51 @@ async fn post_vault_entry_reveal(
                 "updatedAt": entry.updated_at
             }
         }))
+    }) {
+        Ok(payload) => json_response(StatusCode::OK, payload),
+        Err(resp) => *resp,
+    }
+}
+
+async fn post_vault_health(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let store = match credential_store_for(&state) {
+        Ok(s) => s,
+        Err(resp) => return *resp,
+    };
+    match with_unlocked_vault_session(&state, &headers, |session| {
+        let entries = store.list_entries(session)?;
+        Ok(json!({ "entries": password_health(&entries) }))
+    }) {
+        Ok(payload) => json_response(StatusCode::OK, payload),
+        Err(resp) => *resp,
+    }
+}
+
+async fn post_vault_clipboard_copy(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    if let Err(resp) = verify_vault_request_headers(&state, &headers) {
+        return *resp;
+    }
+    let store = match credential_store_for(&state) {
+        Ok(s) => s,
+        Err(resp) => return *resp,
+    };
+    let request = match read_json_object_body(
+        body,
+        256 * 1024,
+        "Copy request is too large.",
+        Some("Copy request JSON is required."),
+    )
+    .await
+    {
+        Ok(o) => Value::Object(o),
+        Err(resp) => return *resp,
+    };
+    match with_unlocked_vault_session(&state, &headers, |session| {
+        crate::clipboard::copy_vault_secret(&store, session, &request)
     }) {
         Ok(payload) => json_response(StatusCode::OK, payload),
         Err(resp) => *resp,
@@ -521,6 +572,72 @@ async fn post_vault_entry_upsert(
                 }
             }),
         ))
+    }) {
+        Ok(payload) => json_response(StatusCode::OK, payload),
+        Err(resp) => *resp,
+    }
+}
+
+async fn post_vault_import(
+    State(state): State<AppState>,
+    Path(step): Path<String>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    if let Err(resp) = verify_vault_request_headers(&state, &headers) {
+        return *resp;
+    }
+    let store = match credential_store_for(&state) {
+        Ok(s) => s,
+        Err(resp) => return *resp,
+    };
+    let obj = match read_json_object_body(
+        body,
+        MAX_IMPORT_CSV_BYTES * 2,
+        "The CSV file is too large to import.",
+        Some("Import JSON is required."),
+    )
+    .await
+    {
+        Ok(o) => o,
+        Err(resp) => return *resp,
+    };
+    let Some(csv) = obj.get("csv").and_then(Value::as_str) else {
+        return json_response(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "csv text is required." }),
+        );
+    };
+    if csv.len() > MAX_IMPORT_CSV_BYTES {
+        return json_response(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            json!({ "error": "The CSV file is too large to import." }),
+        );
+    }
+    let links: HashMap<usize, Option<String>> = obj
+        .get("rows")
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|r| {
+                    let line = usize::try_from(r.get("line")?.as_u64()?).ok()?;
+                    let page = r
+                        .get("bindPageId")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.trim().is_empty())
+                        .map(str::to_owned);
+                    Some((line, page))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    match with_unlocked_vault_session(&state, &headers, |session| match step.as_str() {
+        "preview" => store.preview_login_import(session, csv),
+        "commit" => {
+            let result = store.commit_login_import(session, csv, &links)?;
+            Ok(committed_vault_response(&store, result))
+        }
+        _ => Err(LibraryError::NotFound("Unknown import step.".into())),
     }) {
         Ok(payload) => json_response(StatusCode::OK, payload),
         Err(resp) => *resp,

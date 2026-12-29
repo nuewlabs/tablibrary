@@ -306,7 +306,9 @@ export function initVaultDialogs() {
           password: (isNote || kind === "sso")
             ? null
             : ($("ve-pass").value || null),
-          ...(isNote ? { secureNote: $("ve-note").value || null } : {}),
+          ...(isNote ? { secureNote: $("ve-note").value || null } : {
+            totp: $("ve-totp").value.trim() || null,
+          }),
           loginUrl: isNote ? null : (rawUrl || null),
           approvedOrigins: isNote ? [] : approvedOrigins,
           matchPathPrefix: isNote ? null : (rawPath || null),
@@ -572,6 +574,14 @@ export function initVaultDialogs() {
       provider: "external",
       externalManager: $("cred-manager-select").value,
     });
+  });
+
+  $("vault-clipboard-clear").addEventListener("change", () => {
+    const seconds = Number($("vault-clipboard-clear").value);
+    updateCredentialConfig(
+      { clipboardClearSeconds: seconds },
+      `Copied passwords now clear after ${seconds} seconds`,
+    );
   });
 
   $("logins-override-select").addEventListener("change", () => {

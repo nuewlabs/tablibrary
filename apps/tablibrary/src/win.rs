@@ -8,9 +8,12 @@ use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::ptr;
-use windows_sys::Win32::Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, HANDLE};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, GlobalFree, HANDLE,
+};
 use windows_sys::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+    CloseClipboard, EmptyClipboard, GetClipboardSequenceNumber, OpenClipboard,
+    RegisterClipboardFormatW, SetClipboardData,
 };
 use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
@@ -23,6 +26,7 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use zeroize::Zeroizing;
 
 #[derive(Clone, Copy, Debug)]
 pub enum RegRoot {
@@ -151,28 +155,84 @@ pub fn shell_open(target: &str) -> io::Result<()> {
 }
 
 pub fn set_clipboard_text(text: &str) -> bool {
-    let data = wide(text);
-    let bytes = data.len() * 2;
-    // SAFETY: standard clipboard sequence; ownership of the global memory
-    // moves to the system once SetClipboardData succeeds.
+    write_clipboard_text(text, false)
+}
+
+/// Copies a secret, asking Windows to keep it out of clipboard history, cloud
+/// clipboard sync, and clipboard monitors. Returns the clipboard sequence
+/// number identifying this content.
+pub fn set_secret_clipboard_text(text: &str) -> Option<u32> {
+    write_clipboard_text(text, true).then(clipboard_sequence_number)
+}
+
+pub fn clipboard_sequence_number() -> u32 {
+    // SAFETY: no arguments; reads a per-session counter.
+    unsafe { GetClipboardSequenceNumber() }
+}
+
+pub fn empty_clipboard() {
+    // SAFETY: standard open / empty / close sequence.
+    unsafe {
+        if OpenClipboard(ptr::null_mut()) != 0 {
+            EmptyClipboard();
+            CloseClipboard();
+        }
+    }
+}
+
+fn write_clipboard_text(text: &str, secret: bool) -> bool {
+    let data = Zeroizing::new(wide(text));
+    let bytes: &[u8] =
+        // SAFETY: reinterprets the initialized u16 buffer as its bytes.
+        unsafe { std::slice::from_raw_parts(data.as_ptr().cast::<u8>(), data.len() * 2) };
+    // SAFETY: standard clipboard sequence; ownership of each global memory
+    // block moves to the system once SetClipboardData succeeds.
     unsafe {
         if OpenClipboard(ptr::null_mut()) == 0 {
             return false;
         }
-        let mut ok = false;
-        if EmptyClipboard() != 0 {
-            let handle = GlobalAlloc(GMEM_MOVEABLE, bytes);
-            if !handle.is_null() {
-                let dest = GlobalLock(handle);
-                if !dest.is_null() {
-                    ptr::copy_nonoverlapping(data.as_ptr().cast::<u8>(), dest.cast::<u8>(), bytes);
-                    GlobalUnlock(handle);
-                    ok = !SetClipboardData(CF_UNICODETEXT as u32, handle).is_null();
-                }
+        let mut ok = EmptyClipboard() != 0 && set_clipboard_bytes(CF_UNICODETEXT as u32, bytes);
+        if ok && secret {
+            let zero = 0u32.to_ne_bytes();
+            for (name, value) in [
+                ("ExcludeClipboardContentFromMonitorProcessing", &zero),
+                ("CanIncludeInClipboardHistory", &zero),
+                ("CanUploadToCloudClipboard", &zero),
+            ] {
+                let format = RegisterClipboardFormatW(wide(name).as_ptr());
+                ok &= format != 0 && set_clipboard_bytes(format, value);
+            }
+            if !ok {
+                EmptyClipboard();
             }
         }
         CloseClipboard();
         ok
+    }
+}
+
+/// # Safety
+/// The clipboard must be open and owned by this thread.
+unsafe fn set_clipboard_bytes(format: u32, bytes: &[u8]) -> bool {
+    // SAFETY: the caller holds the clipboard open; the block is sized to
+    // `bytes` and freed if the system does not take ownership.
+    unsafe {
+        let handle = GlobalAlloc(GMEM_MOVEABLE, bytes.len().max(1));
+        if handle.is_null() {
+            return false;
+        }
+        let dest = GlobalLock(handle);
+        if dest.is_null() {
+            GlobalFree(handle);
+            return false;
+        }
+        ptr::copy_nonoverlapping(bytes.as_ptr(), dest.cast::<u8>(), bytes.len());
+        GlobalUnlock(handle);
+        if SetClipboardData(format, handle).is_null() {
+            GlobalFree(handle);
+            return false;
+        }
+        true
     }
 }
 

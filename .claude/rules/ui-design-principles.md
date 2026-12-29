@@ -90,7 +90,8 @@ paths:
   list; page-scoped login cards omit avatars and redundant page title/host text,
   display the username as plain text (with a second line only for a custom
   label, different host, or path scope, and an `SSO` pill for SSO entries), and
-  place Copy username (`copy`), Copy password (`key`), and Edit (`edit`) as
+  place Copy username (`copy`), Copy password (`key`), Copy one-time code
+  (`timer`, only when the login stores a setup key), and Edit (`edit`) as
   right-aligned icon-only buttons with tooltips (without duplicating the page's
   browser profile strip or Vault lock control).
 - **Clean site tiles:** Site tiles show cached favicons or theme-adapted letter

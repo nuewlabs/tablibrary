@@ -33,7 +33,14 @@ impl SessionSecrets {
             && (self.last_activity.elapsed() >= self.idle_timeout
                 || self.environment.invalidated_by(self.monitor.current()))
         {
-            self.root_key = None;
+            self.discard_key();
+        }
+    }
+
+    /// Drops the root key and any secret this process left on the clipboard.
+    fn discard_key(&mut self) {
+        if self.root_key.take().is_some() {
+            crate::clipboard::clear_now();
         }
     }
 }
@@ -101,7 +108,7 @@ impl VaultSession {
         self.secrets
             .lock()
             .unwrap_or_else(|err| err.into_inner())
-            .root_key = None;
+            .discard_key();
         self.salt.zeroize();
     }
 

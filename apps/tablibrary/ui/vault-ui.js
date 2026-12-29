@@ -53,6 +53,7 @@ function clearVaultUiSecrets() {
   clearSecureNote();
   secureState.pageId = securePageId;
   $("ve-pass").value = "";
+  $("ve-totp").value = "";
   $("ve-note").value = "";
   $("vault-entry-dialog").close();
   renderVaultLockButton();
@@ -351,6 +352,7 @@ export function updateVeFormFields() {
   }
   $("ve-user-wrap").hidden = isNote;
   $("ve-pass-wrap").hidden = isNote || isSso;
+  $("ve-totp-wrap").hidden = isNote;
   $("ve-url-wrap").hidden = isNote;
   $("ve-path-wrap").hidden = isNote;
   $("ve-note-label-wrap").hidden = !isNote;
@@ -361,7 +363,7 @@ export function updateVeFormFields() {
   $("ve-note-label").placeholder = `Optional — defaults to "${fallback}"`;
 }
 
-async function openVaultEntryDialog({
+export async function openVaultEntryDialog({
   kind = "login",
   entryId = null,
   defaultPageId = "",
@@ -396,6 +398,7 @@ async function openVaultEntryDialog({
       $("ve-note-label").value = full.label || "";
       $("ve-user").value = full.username || "";
       $("ve-pass").value = full.password || "";
+      $("ve-totp").value = full.totp || "";
       $("ve-note").value = full.secureNote || "";
       $("ve-url").value = full.loginUrl || full.approvedOrigins?.[0] || "";
       $("ve-path").value = full.matchPathPrefix || "";
@@ -419,6 +422,7 @@ async function openVaultEntryDialog({
     $("ve-note-label").value = "";
     $("ve-user").value = "";
     $("ve-pass").value = "";
+    $("ve-totp").value = "";
     $("ve-note").value = "";
     const httpsDefault = defaultUrl && defaultUrl.startsWith("https://")
       ? defaultUrl
@@ -444,27 +448,33 @@ async function openVaultEntryDialog({
   else $("ve-user").focus();
 }
 
+/** Copies a vault secret through the server, which clears the clipboard
+ * after the configured delay unless something else was copied since. */
+export async function copyVaultSecret(request, noun) {
+  const res = await vaultApi("/api/vault/clipboard/copy", request);
+  toast(`Copied ${noun} · clears in ${res.clearAfterSeconds}s`);
+}
+
 async function copyVaultEntrySecret(entryId, field) {
   try {
+    if (field !== "username") {
+      const nouns = { note: "secure note", totp: "one-time code" };
+      await copyVaultSecret(
+        { entryId, field: field === "note" ? "secureNote" : field },
+        nouns[field] || field,
+      );
+      return;
+    }
     const res = await vaultApi(
       `/api/vault/entries/${encodeURIComponent(entryId)}/reveal`,
       {},
     );
-    const val = field === "password"
-      ? res.entry?.password
-      : field === "note"
-      ? res.entry?.secureNote
-      : res.entry?.username;
-    if (!val) {
-      toast(`No ${field} stored on this entry`);
+    if (!res.entry?.username) {
+      toast("No username stored on this entry");
       return;
     }
-    await navigator.clipboard.writeText(val);
-    toast(
-      field === "username"
-        ? "Copied username"
-        : `Copied ${field} (clear clipboard when done)`,
-    );
+    await navigator.clipboard.writeText(res.entry.username);
+    toast("Copied username");
   } catch (error) {
     toast(error.message);
   }
@@ -551,6 +561,15 @@ function buildAppVaultCard(
       ),
     );
   }
+  if (entry.hasTotp) {
+    actions.append(
+      iconAct(
+        iconSvg("timer"),
+        "Copy one-time code",
+        () => copyVaultEntrySecret(entry.id, "totp"),
+      ),
+    );
+  }
   actions.append(
     iconAct(
       iconSvg("edit"),
@@ -607,6 +626,12 @@ export function renderVaultSettingsDialog() {
   $("cred-manager-row").hidden = isBuiltIn;
   $("cred-manager-select").value = status.externalManager || "keepassxc";
   $("vault-settings-builtin-box").hidden = !isBuiltIn;
+  const clearSeconds = String(status.clipboardClearSeconds || 30);
+  const clearSelect = $("vault-clipboard-clear");
+  if (![...clearSelect.options].some((o) => o.value === clearSeconds)) {
+    clearSelect.append(new Option(`${clearSeconds} seconds`, clearSeconds));
+  }
+  clearSelect.value = clearSeconds;
   const setupReady = Boolean(
     status.vaultInitialized && status.nativeHostInstalled,
   );
@@ -909,7 +934,7 @@ export function renderPageCredentialPanels() {
   }
 }
 
-export async function updateCredentialConfig(patch) {
+export async function updateCredentialConfig(patch, successMessage = "") {
   $("logins-error").textContent = "";
   try {
     const status = await apiRequest("/api/credentials/config", {
@@ -926,9 +951,10 @@ export async function updateCredentialConfig(patch) {
     renderVaultSettingsDialog();
     renderPageCredentialPanels();
     toast(
-      status.provider === "built-in"
-        ? "Switched to Built-in Local Vault"
-        : `Switched to ${status.externalManagerName}`,
+      successMessage ||
+        (status.provider === "built-in"
+          ? "Switched to Built-in Local Vault"
+          : `Switched to ${status.externalManagerName}`),
     );
   } catch (error) {
     $("logins-error").textContent = error.message;

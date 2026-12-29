@@ -29,6 +29,7 @@ import { $, state, vaultReady, vaultUnlocked } from "./state.js";
 import { renderLocked } from "./unlock.js";
 import {
   clearStatus,
+  copySecret,
   copyText,
   icon,
   iconButton,
@@ -123,6 +124,10 @@ async function fillLogin(entry, { trust = false } = {}) {
 async function copyEntrySecret(entry, field, label) {
   clearStatus();
   try {
+    if (field !== "username") {
+      await copySecret({ entryId: entry.id, field }, label);
+      return;
+    }
     const res = await send({
       type: "VAULT_GET_ENTRY_SECRET",
       entryId: entry.id,
@@ -196,6 +201,15 @@ function buildLoginRow(match) {
         "key",
         "Copy password",
         () => copyEntrySecret(entry, "password", "password"),
+      ),
+    );
+  }
+  if (row.copyTotp) {
+    acts.append(
+      iconButton(
+        "timer",
+        "Copy one-time code",
+        () => copyEntrySecret(entry, "totp", "one-time code"),
       ),
     );
   }

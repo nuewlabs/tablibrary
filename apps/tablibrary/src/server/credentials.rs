@@ -56,6 +56,7 @@ fn build_credentials_status_payload(store: &CredentialStore) -> Result<Value, Li
         "externalManager": settings.external_manager,
         "externalManagerName": settings.external_manager.display_name(),
         "idleLockSeconds": settings.idle_lock_seconds,
+        "clipboardClearSeconds": settings.clipboard_clear_after().as_secs(),
         "vaultInitialized": store.vault_exists(),
         "totpEnabled": store.has_totp_enabled().unwrap_or(false),
         "touchIdEnabled": store.has_user_presence_unlock().unwrap_or(false),
@@ -156,6 +157,20 @@ async fn put_credentials_config(
             );
         }
         settings.idle_lock_seconds = secs;
+    }
+    if let Some(val) = obj.get("clipboardClearSeconds") {
+        let range = crate::clipboard::CLEAR_SECONDS_RANGE;
+        let Some(secs) = val.as_u64().filter(|s| range.contains(s)) else {
+            return json_response(
+                StatusCode::BAD_REQUEST,
+                json!({ "error": format!(
+                    "clipboardClearSeconds must be an integer between {} and {}.",
+                    range.start(),
+                    range.end()
+                ) }),
+            );
+        };
+        settings.clipboard_clear_seconds = secs;
     }
 
     if let Err(err) = store.save_settings(&settings) {

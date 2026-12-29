@@ -64,6 +64,15 @@ export async function copyText(text, label) {
   showStatus(`Copied ${label}.`, { ok: true });
 }
 
+/** Copies a vault secret through the native host, which clears the
+ * clipboard after the configured delay unless something else was copied. */
+export async function copySecret(request, label) {
+  const res = await send({ type: "VAULT_COPY_SECRET", ...request });
+  showStatus(`Copied ${label} · clears in ${res.clearAfterSeconds}s.`, {
+    ok: true,
+  });
+}
+
 export function armDelete(btn) {
   btn.dataset.armed = "";
   btn.textContent = "Delete";

@@ -2063,6 +2063,7 @@ fn credentials_http_metadata_external_links_and_vault_canary_isolation() {
                 match_path_prefix: None,
                 tenant_hint: None,
                 secure_note: Some("canary-secret-note-808".into()),
+                totp: None,
                 created_at: String::new(),
                 updated_at: String::new(),
             },
@@ -2108,6 +2109,32 @@ fn credentials_http_metadata_external_links_and_vault_canary_isolation() {
         Some(r#"{"provider":"external","externalManager":"keepassxc"}"#),
     );
     assert_eq!(denied, 403);
+
+    let config_headers = [
+        ("Origin", origin.as_str()),
+        ("X-Library-Token", token.as_str()),
+        ("Content-Type", "application/json"),
+    ];
+    let (clear_too_long, _, _) = http_request(
+        port,
+        "PUT",
+        "/api/credentials/config",
+        &config_headers,
+        Some(r#"{"clipboardClearSeconds":600}"#),
+    );
+    assert_eq!(clear_too_long, 400);
+    let (clear_ok, _, clear_body) = http_request(
+        port,
+        "PUT",
+        "/api/credentials/config",
+        &config_headers,
+        Some(r#"{"clipboardClearSeconds":60}"#),
+    );
+    assert_eq!(clear_ok, 200, "{clear_body}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&clear_body).unwrap()["clipboardClearSeconds"],
+        60
+    );
 
     let (cfg_ok, _, cfg_body) = http_request(
         port,
@@ -2438,6 +2465,97 @@ fn in_app_vault_api_enforces_token_origin_reveal_and_canary_isolation() {
         serde_json::from_str::<Value>(&rev_body).unwrap()["entry"]["secureNote"],
         "canary-inapp-recovery-999"
     );
+
+    // 3b. A login with a one-time code: lists flag it without the seed, and
+    // health reports reuse and strength without passwords.
+    let vault_post = |path: &str, body: Value| {
+        http_request(
+            port,
+            "POST",
+            path,
+            &[
+                ("Origin", &origin),
+                ("Sec-Fetch-Site", "same-origin"),
+                ("Content-Type", "application/json"),
+                ("X-Vault-Token", &vault_token),
+            ],
+            Some(&body.to_string()),
+        )
+    };
+    for (id, totp) in [
+        ("login-a", Some("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")),
+        ("login-b", None),
+    ] {
+        let (st, _, body) = vault_post(
+            "/api/vault/entries/upsert",
+            json!({ "entry": {
+                "id": id, "kind": "login", "label": id,
+                "password": "canary12", "totp": totp,
+            }}),
+        );
+        assert_eq!(st, 200, "{body}");
+    }
+    let (_, _, list_body) = vault_post("/api/vault/entries/list", json!({}));
+    let listed: Value = serde_json::from_str(&list_body).unwrap();
+    let login_a = listed["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["id"] == "login-a")
+        .unwrap();
+    assert_eq!(login_a["hasTotp"], true);
+    assert!(!list_body.contains("GEZDGNBV"), "{list_body}");
+    let (health_st, _, health_body) = vault_post("/api/vault/health", json!({}));
+    assert_eq!(health_st, 200, "{health_body}");
+    assert!(!health_body.contains("canary12"), "{health_body}");
+    let health: Value = serde_json::from_str(&health_body).unwrap();
+    let finding = health["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["id"] == "login-b")
+        .unwrap();
+    assert_eq!(finding["reusedWith"], json!(["login-a"]));
+    assert_eq!(finding["hasTotp"], false);
+    assert_eq!(finding["strength"], "weak");
+
+    // 3c. CSV import previews rows without passwords, then imports the chosen
+    // rows linked to the page the dashboard matched.
+    let csv = "name,url,username,password\n\
+               Acme,https://app.acme.example/login,ada,canary-import-1\n\
+               Other,https://other.example,bob,canary-import-2\n";
+    let (pv_st, _, pv_body) = vault_post("/api/vault/import/preview", json!({ "csv": csv }));
+    assert_eq!(pv_st, 200, "{pv_body}");
+    assert!(!pv_body.contains("canary-import"), "{pv_body}");
+    let preview: Value = serde_json::from_str(&pv_body).unwrap();
+    assert_eq!(preview["rows"][0]["status"], "new");
+    assert_eq!(preview["rows"][0]["origin"], "https://app.acme.example");
+    let line = preview["rows"][0]["line"].clone();
+    let (cm_st, _, cm_body) = vault_post(
+        "/api/vault/import/commit",
+        json!({ "csv": csv, "rows": [{ "line": line, "bindPageId": page_id }] }),
+    );
+    assert_eq!(cm_st, 200, "{cm_body}");
+    let committed: Value = serde_json::from_str(&cm_body).unwrap();
+    assert_eq!(committed["imported"], 1);
+    assert!(committed["status"].is_object(), "{cm_body}");
+    let (_, _, list_body) = vault_post("/api/vault/entries/list", json!({}));
+    let listed: Value = serde_json::from_str(&list_body).unwrap();
+    let imported = listed["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["username"] == "ada")
+        .unwrap();
+    assert_eq!(imported["linkedPageIds"], json!([page_id]));
+    assert!(
+        !list_body.contains("bob"),
+        "unselected rows are not imported"
+    );
+    let (again_st, _, again_body) = vault_post("/api/vault/import/preview", json!({ "csv": csv }));
+    assert_eq!(again_st, 200);
+    let again: Value = serde_json::from_str(&again_body).unwrap();
+    assert_eq!(again["rows"][0]["status"], "duplicate");
 
     // 4. Unbind & lock immediately invalidates the ephemeral token.
     let (unbind_st, _, _) = http_request(

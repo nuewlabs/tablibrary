@@ -43,6 +43,8 @@ import {
   setSelectedLibraries,
 } from "./search.js";
 import { $, ALL_WORKSPACES, IS_MAC, MOD_KEY, state } from "./state.js";
+import { openVaultHealthDialog } from "./vault-health.js";
+import { openVaultImportDialog } from "./vault-import.js";
 import { openVaultSettingsDialog, vaultUiState } from "./vault-ui.js";
 import {
   openMergeWorkspacesDialog,
@@ -673,6 +675,18 @@ function getCommandMatches(raw = state.query) {
         meta: `${MOD_KEY}⇧L`,
         icon: () => iconSvg(vaultUiState.unlocked ? "lockOpen" : "lock"),
         action: () => toggleVaultLockInApp(),
+      }, {
+        group: "Tools",
+        title: "Password health…",
+        meta: "Weak, reused, one-time codes",
+        icon: () => iconSvg("key"),
+        action: () => openVaultHealthDialog(),
+      }, {
+        group: "Tools",
+        title: "Import logins from CSV…",
+        meta: "Chrome, 1Password, Bitwarden…",
+        icon: () => iconSvg("importJson"),
+        action: () => openVaultImportDialog(),
       }]
       : []),
     {

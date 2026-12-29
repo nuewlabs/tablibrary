@@ -77,9 +77,16 @@ fn updates_keep_fields_the_editor_omits_and_clear_explicit_nulls() {
                 "username": "ada", "password": "old-secret",
                 "loginUrl": "https://login.example.com/sign-in",
                 "tenantHint": "prod-us", "secureNote": "recovery codes",
+                "totp": "gezd gnbv gy3t qojq gezd gnbv gy3t qojq",
             })),
         )
         .unwrap();
+    assert_eq!(
+        created.totp.as_deref(),
+        Some(
+            "otpauth://totp/?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&algorithm=SHA1&digits=6&period=30"
+        )
+    );
 
     let updated = store
         .upsert_entry(
@@ -96,10 +103,30 @@ fn updates_keep_fields_the_editor_omits_and_clear_explicit_nulls() {
     assert_eq!(updated.label, "Work");
     assert_eq!(updated.tenant_hint.as_deref(), Some("prod-us"));
     assert_eq!(updated.secure_note.as_deref(), Some("recovery codes"));
+    assert_eq!(updated.totp, created.totp);
     assert_eq!(updated.approved_origins, ["https://login.example.com"]);
     assert_eq!(updated.created_at, created.created_at);
     let stored = store.list_entries(&mut session).unwrap();
     assert_eq!(stored.as_slice(), [updated]);
+
+    let cleared = store
+        .upsert_entry(
+            &mut session,
+            upsert(serde_json::json!({ "id": "work", "totp": null })),
+        )
+        .unwrap();
+    assert_eq!(cleared.totp, None);
+    let note_with_code = store.upsert_entry(
+        &mut session,
+        upsert(serde_json::json!({
+            "id": "note", "kind": "sensitive-note", "label": "Note",
+            "totp": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+        })),
+    );
+    assert!(
+        matches!(note_with_code, Err(LibraryError::Validation(ref m)) if m.contains("Only logins")),
+        "{note_with_code:?}"
+    );
 
     let missing_kind = store.upsert_entry(
         &mut session,
@@ -445,6 +472,7 @@ fn vault_encrypts_at_rest_supports_recovery_totp_replay_and_backup_restore() {
                 match_path_prefix: None,
                 tenant_hint: Some("prod-us".into()),
                 secure_note: Some("canary-sensitive-note-772".into()),
+                totp: None,
                 created_at: String::new(),
                 updated_at: String::new(),
             },
