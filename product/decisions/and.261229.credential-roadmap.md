@@ -1,0 +1,174 @@
+# Credential Roadmap: Password-Manager Parity on Local Terms
+
+- **ID:** `and.261229.credential-roadmap`
+- **Status:** Accepted
+- **Date:** 2026-12-29
+- **Scope:** `apps/tablibrary`, `apps/browser-extension`
+- **Builds on:**
+  [Page Notes & Linked Login Credentials](./and.261206.page-notes-and-credentials.md)
+
+## 1. Summary
+
+TabLibrary's Local Vault already covers the core of a consumer password
+manager. This record ranks the remaining features that RoboForm Premium and
+1Password Individual & Families advertise, against TabLibrary's local-only
+principles, and sets the order to build them.
+
+TabLibrary does not compete as another password manager. Its edge is that
+every login belongs to a saved page and workspace, stays on the machine, and
+can be used by AI agents only with the person's approval. Work that
+strengthens that edge comes first.
+
+## 2. Context & Evidence
+
+### 2.1 What ships today
+
+| Capability | Where |
+| :--- | :--- |
+| Encrypted vault with login, single sign-on (SSO) login, and sensitive-note entries | `src/vault/types.rs` (`EntryKind`) |
+| Password and passphrase generator, including in the popup login form | `src/vault/secrets.rs`, `popup/login-form.js` |
+| Built-in one-time codes (TOTP) for vault unlock and per login | `src/vault/secrets.rs`, `src/vault/login_totp.rs` |
+| Opt-in fill and save-after-sign-in on HTTPS pages | `extension/autofill.js`, `extension/content-monitor.js` |
+| Touch ID / Windows Hello and passphrase unlock, idle lock | `src/presence.rs`, `src/vault/session.rs` |
+| Encrypted vault backup and verified restore | `src/vault/backup.rs` |
+| Links to KeePassXC, 1Password, or Bitwarden instead of the built-in vault | `src/vault/types.rs` (`ExternalManager`) |
+| Vault kept out of MCP and AI prompts | `src/mcp.rs` has no vault access |
+
+### 2.2 Gaps against the compared products
+
+| Feature | RoboForm | 1Password | TabLibrary |
+| :--- | :---: | :---: | :--- |
+| Weak / reused password report | ✓ | ✓ (Watchtower) | Shipped (§3.1) |
+| Breach alerts | ✓ | ✓ | Missing |
+| Import from browsers, managers, and CSV | ✓ | ✓ | Shipped: CSV (§3.1) |
+| Plaintext export | ✓ | ✓ | Missing (encrypted backup only) |
+| Agents use logins without seeing them | — | ✓ (1Password for Agents) | Missing |
+| Developer secrets (API tokens, SSH keys) | — | ✓ | Missing |
+| Copied passwords cleared automatically | ✓ | ✓ | Shipped (§3.1) |
+| Passkeys | ✓ | ✓ | Missing |
+| Emergency access | ✓ | — | Missing |
+| Address and card form fill | ✓ | ✓ | Missing |
+| Sync, sharing, family vaults, mobile apps | ✓ | ✓ | Out of scope |
+
+### 2.3 Decision criteria
+
+1. Data stays on the machine unless the person turns on a feature that
+   says what leaves and why.
+2. Builds on pages and workspaces rather than duplicating a general password
+   manager.
+3. Reduces the cost of switching to TabLibrary or leaving it.
+4. Effort and risk are proportionate to the value.
+
+## 3. Accepted Roadmap
+
+TabLibrary builds three things in order and then waits for usage before
+adding more.
+
+### 3.1 First release: import, health report, clipboard clearing
+
+Import is what lets a person try TabLibrary, and right after import the
+vault is full of weak and reused passwords, so the health report ships in
+the same release.
+
+1. **CSV import.** Chrome / Edge, Firefox, 1Password, Bitwarden, RoboForm,
+   and generic CSV exports (up to 8 MiB); KeePass / KeePassXC follows. The
+   server previews every row without its password, and the dashboard proposes
+   a page link for each by origin, preferring the current library. Nothing is
+   saved until the person imports the checked rows; the server re-reads the
+   file then, so passwords never return to the browser. A row that duplicates
+   an existing login or an earlier row (same origin or label, and username) is
+   skipped, not overwritten. Non-HTTPS URLs and invalid one-time code keys are
+   dropped with a warning, and the person is reminded to delete the CSV.
+2. **Per-login one-time codes.** A login can store a TOTP setup key or
+   `otpauth://totp` link; the dashboard and popup copy the current code, and
+   lists report only whether a login has one.
+3. **Password health report.** Flags weak and reused passwords, and logins
+   without one-time codes, computed inside the unlocked vault. The dashboard
+   shows totals per library and marks the affected logins, each with an Edit
+   action. No password or password hash leaves the vault session; reuse is
+   detected in memory.
+4. **Clipboard clearing.** A secret copied from the dashboard or popup is
+   cleared after 30 seconds (adjustable from 10 to 120) if the clipboard
+   still holds it, and right away when the vault locks. The local server or
+   native host writes the clipboard, so a copied login password never reaches
+   browser script, and on Windows the copy is kept out of clipboard history
+   and cloud sync. Usernames are copied as plain text and never cleared.
+5. **CSV export** follows import, in the same formats, and only after a fresh
+   presence approval and a warning that the file is unencrypted.
+
+### 3.2 Second: agent sign-in without disclosure
+
+A new MCP tool asks to sign in to a saved page. TabLibrary shows a presence
+prompt naming the agent, page, and login; on approval the extension opens the
+page and fills it.
+
+- Off by default and turned on per workspace, not globally.
+- One approval covers one sign-in; there are no time windows.
+- The MCP response reports only whether sign-in succeeded. The secret never
+  enters the response, logs, or the agent's context.
+
+### 3.3 On demand: developer secrets
+
+New entry kinds for API tokens and SSH keys, linked to the pages where they
+are managed, and `tablibrary run --env NAME=<entry> -- <command>` to pass a
+secret to one child process after presence approval. Built only when users
+ask for it.
+
+### 3.4 Later: opt-in features with privacy trade-offs
+
+- **Breach check** against Have I Been Pwned's range API, which receives only
+  the first five characters of each password's SHA-1 hash. It is
+  TabLibrary's first outgoing request, so it waits until the local-only
+  promise is established, is off by default, and updates
+  [PRIVACY.md](../../PRIVACY.md) before it ships. Email-address breach
+  monitoring is not planned because it sends identifying data.
+- **Emergency kit:** a printable recovery sheet and an encrypted export a
+  trusted person can open with a separate passphrase.
+- **Passkey hints:** mark pages whose sites support passkeys, using a list
+  bundled with each release.
+- **More than one device:** document keeping the encrypted vault and library
+  in a folder the person syncs themselves before writing any sync code.
+
+### 3.5 Declined
+
+- **Storing and using passkeys:** requires intercepting WebAuthn calls inside
+  pages, a large attack surface for an MV3 extension.
+- **Address and card form fill:** adds sensitive data with little benefit to
+  organizing pages.
+- **Cloud sync, sharing links, family vaults, mobile apps, and signing in to
+  desktop apps:** need a server or fall outside the product's scope.
+
+### 3.6 Positioning
+
+TabLibrary is not marketed as a password manager. It is private browsing
+memory where logins live with their pages, and where AI agents can sign in
+without seeing the password.
+
+## 4. Invariants for Every Item
+
+- Secrets stay inside `tablibrary.vault` and the unlocked session; they never
+  reach `notesMarkdown`, the library document, history snapshots, library
+  exports, MCP responses, AI prompts, or logs.
+- Any network request is opt-in, named in the setting that enables it, and
+  documented in [PRIVACY.md](../../PRIVACY.md) first.
+- Revealing, exporting, or handing a secret to another process requires an
+  unlocked vault and, for export and agent or process use, a fresh presence
+  approval.
+- Vault entry updates keep merging only the fields an editor sends.
+
+## 5. Accepted Choices
+
+| Question | Choice |
+| :--- | :--- |
+| Strength scoring | Estimated guessing effort, shown as Weak / Fair / Strong. |
+| Password age | Not flagged on its own; current NIST guidance (SP 800-63B) discourages routine rotation. |
+| Clipboard clear timeout | 30 seconds, adjustable from 10 to 120. |
+| Agent approval scope | One sign-in per approval. |
+| Developer secrets section | Decided when the feature is built. |
+
+## 6. Sources
+
+- [RoboForm Premium](https://www.roboform.com/premium) (retrieved 2026-12-28)
+- [1Password for Individuals & Families](https://1password.com/personal-family-security)
+  (retrieved 2026-12-28)
+- [Have I Been Pwned: Pwned Passwords range API](https://haveibeenpwned.com/API/v3#PwnedPasswords)

@@ -3,6 +3,7 @@
 
 pub mod broker;
 pub mod browsers;
+pub mod clipboard;
 pub mod document;
 pub mod extension;
 pub mod keychain;

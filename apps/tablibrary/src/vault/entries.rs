@@ -11,7 +11,7 @@ use zeroize::Zeroizing;
 
 use super::{
     CredentialEntry, CredentialStore, EncryptedBlob, EncryptedRecord, EntryKind, EntryUpsert,
-    PageBinding, PageCredentialCount, TotpSecretConfig, VAULT_FORMAT_VERSION, VaultFile,
+    LoginTotp, PageBinding, PageCredentialCount, TotpSecretConfig, VAULT_FORMAT_VERSION, VaultFile,
     VaultSession, decode_salt, decrypt_aead, derive_hkdf_subkey, encrypt_aead,
     normalize_https_login_url, normalize_https_origin, normalize_path_prefix,
     origin_matches_approved,
@@ -19,7 +19,7 @@ use super::{
 
 /// Validates the label and canonicalizes the login URL, approved origins, and
 /// path prefix so matching never depends on how a client spelled them.
-fn normalize_entry(entry: &mut CredentialEntry) -> Result<(), LibraryError> {
+pub(super) fn normalize_entry(entry: &mut CredentialEntry) -> Result<(), LibraryError> {
     let label = entry.label.trim();
     if label.is_empty() || label.chars().count() > 160 {
         return Err(LibraryError::Validation(
@@ -44,6 +44,17 @@ fn normalize_entry(entry: &mut CredentialEntry) -> Result<(), LibraryError> {
     entry.approved_origins = origins;
     entry.match_path_prefix = match entry.match_path_prefix {
         Some(ref raw) if !raw.trim().is_empty() => Some(normalize_path_prefix(raw)?),
+        _ => None,
+    };
+    entry.totp = match entry.totp.take().map(Zeroizing::new) {
+        Some(raw) if !raw.trim().is_empty() => {
+            if entry.kind == EntryKind::SensitiveNote {
+                return Err(LibraryError::Validation(
+                    "Only logins can store a one-time code secret.".into(),
+                ));
+            }
+            Some(LoginTotp::parse(&raw)?.canonical().to_string())
+        }
         _ => None,
     };
     Ok(())
@@ -148,6 +159,47 @@ impl CredentialStore {
         changes: impl Into<EntryUpsert>,
     ) -> Result<CredentialEntry, LibraryError> {
         self.upsert_entry_with_binding(session, changes, None)
+    }
+
+    /// Adds new entries in a single vault commit, linking each to its page
+    /// when one is given. Entries must not already exist.
+    pub(super) fn insert_entries(
+        &self,
+        session: &mut VaultSession,
+        new_entries: Vec<(CredentialEntry, Option<String>)>,
+    ) -> Result<usize, LibraryError> {
+        if new_entries.is_empty() {
+            return Ok(0);
+        }
+        let _lock = self.lock_writes()?;
+        let settings = self.settings_locked()?;
+        let mut vf = self.read_session_vault(session)?;
+        let salt = decode_salt(&vf.salt)?;
+        let root_key = session.root_key_copy()?;
+        let mut entries = self.decrypt_entries_with(&vf, &root_key, &salt)?;
+        let mut bindings = self.decrypt_bindings_with(&vf, &root_key, &salt)?;
+        let now = now_iso_utc();
+        let count = new_entries.len();
+        for (mut entry, page_id) in new_entries {
+            normalize_entry(&mut entry)?;
+            entry.id = Uuid::new_v4().to_string();
+            entry.created_at.clone_from(&now);
+            entry.updated_at.clone_from(&now);
+            if let Some(page_id) = page_id {
+                upsert_page_binding(
+                    &mut bindings,
+                    &settings.library_instance_id,
+                    &page_id,
+                    &entry.id,
+                    false,
+                );
+            }
+            entries.push(entry);
+        }
+        vf.entries = self.encrypt_entries_with(&vf.vault_id, &root_key, &salt, &entries)?;
+        vf.bindings = self.encrypt_bindings_with(&vf.vault_id, &root_key, &salt, &bindings)?;
+        self.commit_linked_vault(&mut vf, &settings.library_instance_id, &entries, &bindings)?;
+        Ok(count)
     }
 
     /// Creates an entry, or applies `changes` over the stored entry with the

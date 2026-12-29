@@ -666,6 +666,22 @@ export function createVaultBridge({ chrome }) {
         return { ok: true, entry: data };
       }
 
+      case "VAULT_COPY_SECRET": {
+        const auth = await pairedAuthFields();
+        const request = typeof message.text === "string"
+          ? { text: message.text }
+          : {
+            entryId: String(message.entryId || ""),
+            field: String(message.field || ""),
+          };
+        const data = await sendBrokerMessage({
+          op: "copy_secret",
+          ...auth,
+          ...request,
+        });
+        return { ok: true, ...data };
+      }
+
       case "VAULT_DELETE_ENTRY": {
         const auth = await pairedAuthFields();
         const data = await sendBrokerMessage({

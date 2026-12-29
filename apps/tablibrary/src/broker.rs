@@ -272,6 +272,7 @@ impl VaultBroker {
             "update_page_note" => self.op_update_page_note(req),
             "get_fill_secret" => self.op_get_fill_secret(req),
             "get_entry_secret" => self.op_get_entry_secret(req),
+            "copy_secret" => self.op_copy_secret(req),
             "upsert_entry" => self.op_upsert_entry(req),
             "approve_origin" => self.op_approve_origin(req),
             "delete_entry" => self.op_delete_entry(req),
@@ -387,6 +388,7 @@ impl VaultBroker {
                     "kind": e.kind,
                     "label": e.label,
                     "username": e.username,
+                    "hasTotp": e.totp.is_some(),
                     "tenantHint": e.tenant_hint,
                     "approvedOrigins": e.approved_origins,
                     "matchPathPrefix": e.match_path_prefix
@@ -431,6 +433,7 @@ impl VaultBroker {
                     "kind": e.kind,
                     "label": e.label,
                     "username": e.username,
+                    "hasTotp": e.totp.is_some(),
                     "loginUrl": e.login_url,
                     "approvedOrigins": e.approved_origins,
                     "matchPathPrefix": e.match_path_prefix,
@@ -599,11 +602,21 @@ impl VaultBroker {
             "username": entry.username,
             "password": entry.password,
             "secureNote": entry.secure_note,
+            "totp": entry.totp,
             "loginUrl": entry.login_url,
             "approvedOrigins": entry.approved_origins,
             "matchPathPrefix": entry.match_path_prefix,
             "tenantHint": entry.tenant_hint
         }))
+    }
+
+    fn op_copy_secret(&mut self, req: &Value) -> Result<Value, LibraryError> {
+        self.require_paired(req)?;
+        let session = self
+            .session
+            .as_mut()
+            .ok_or_else(|| LibraryError::Validation("Vault is locked.".into()))?;
+        crate::clipboard::copy_vault_secret(&self.store, session, req)
     }
 
     fn op_delete_entry(&mut self, req: &Value) -> Result<Value, LibraryError> {
@@ -849,6 +862,7 @@ mod tests {
                     match_path_prefix: None,
                     tenant_hint: Some("prod".into()),
                     secure_note: None,
+                    totp: None,
                     created_at: String::new(),
                     updated_at: String::new(),
                 },

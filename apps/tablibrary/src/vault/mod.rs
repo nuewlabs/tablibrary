@@ -17,7 +17,10 @@ mod crypto;
 mod entries;
 mod external_links;
 mod files;
+mod health;
+mod import;
 mod keys;
+mod login_totp;
 mod origins;
 mod page_links;
 mod pairings;
@@ -39,7 +42,10 @@ use self::files::{
     check_vault_size, now_unix_seconds, read_bounded_file, sha256_hex, write_atomic_private,
     write_private,
 };
+pub use self::health::{EntryHealth, PasswordStrength, password_health, password_strength};
+pub use self::import::MAX_IMPORT_CSV_BYTES;
 pub use self::keys::{KeychainQuickUnlockKeys, MemoryQuickUnlockKeys, QuickUnlockKeyStore};
+pub use self::login_totp::{LoginTotp, LoginTotpCode};
 pub use self::origins::{
     normalize_https_login_url, normalize_https_origin, normalize_path_prefix,
     origin_matches_approved, path_matches_prefix, validate_manager_item_uri,

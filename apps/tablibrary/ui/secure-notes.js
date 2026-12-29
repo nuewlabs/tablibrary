@@ -18,6 +18,7 @@ import { copy } from "./page-rows.js";
 import { render } from "./render.js";
 import { $, state } from "./state.js";
 import {
+  copyVaultSecret,
   defaultVeLabel,
   deleteExternalLinkById,
   openVaultUnlockDialog,
@@ -483,8 +484,7 @@ export function initSecureNotes() {
 
   $("secure-copy").addEventListener("click", async () => {
     try {
-      await navigator.clipboard.writeText($("secure-editor").value);
-      toast("Copied secure note (clear clipboard when done)");
+      await copyVaultSecret({ text: $("secure-editor").value }, "secure note");
     } catch (error) {
       toast(error.message);
     }

@@ -697,6 +697,21 @@
                 </div>
               </div>
               <div class="cred-kv-row">
+                <label class="cred-kv-label" for="vault-clipboard-clear">Clear copied passwords after</label>
+                <select id="vault-clipboard-clear" class="cred-select">
+                  <option value="10">10 seconds</option>
+                  <option value="20">20 seconds</option>
+                  <option value="30">30 seconds</option>
+                  <option value="60">1 minute</option>
+                  <option value="90">90 seconds</option>
+                  <option value="120">2 minutes</option>
+                </select>
+              </div>
+              <div class="cred-kv-row">
+                <span class="cred-kv-label">Import logins<small class="vault-form-hint">CSV from Chrome, Edge, Firefox, 1Password, Bitwarden, or RoboForm</small></span>
+                <button id="vault-import-open" type="button" class="button small">Import…</button>
+              </div>
+              <div class="cred-kv-row">
                 <span class="cred-kv-label">Browser extension bridge</span>
                 <span id="vault-status-host" class="notes-meta-pill">Checking…</span>
               </div>
@@ -746,6 +761,56 @@
           <div class="logins-actions-row">
             <button id="builtin-refresh-status" type="button" class="button small">Refresh</button>
             <button type="button" class="button small primary" data-close="vault-settings-dialog">Done</button>
+          </div>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="vault-health-dialog" class="wide">
+      <div class="dialog-panel">
+        <div class="dialog-heading">
+          <h2>Password health</h2>
+          <button type="button" class="dialog-close" data-tip="Close" data-close="vault-health-dialog" aria-label="Close">×</button>
+        </div>
+        <p class="dialog-sub">Checked on this device inside your unlocked vault. Passwords never leave it.</p>
+        <div class="vault-form-stack">
+          <div class="vh-toolbar">
+            <div id="vh-summary" class="vh-summary" role="group" aria-label="Filter by issue"></div>
+            <select id="vh-workspace" class="cred-select" aria-label="Library"></select>
+          </div>
+          <ul id="vh-list" class="vh-list" aria-label="Logins to review"></ul>
+          <p id="vh-empty" class="vh-empty" hidden></p>
+        </div>
+        <div class="logins-drawer-foot vault-dlg-foot">
+          <span>Reused passwords are matched in memory; no hashes are stored.</span>
+          <div class="logins-actions-row">
+            <button type="button" class="button small primary" data-close="vault-health-dialog">Done</button>
+          </div>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="vault-import-dialog" class="wide">
+      <div class="dialog-panel">
+        <div class="dialog-heading">
+          <h2>Import logins</h2>
+          <button type="button" class="dialog-close" data-tip="Close" data-close="vault-import-dialog" aria-label="Close">×</button>
+        </div>
+        <p class="dialog-sub">Choose a CSV export from Chrome, Edge, Firefox, 1Password, Bitwarden, or RoboForm. It is read on this device and encrypted into your vault; delete the CSV file afterward.</p>
+        <div class="vault-form-stack">
+          <div class="vh-toolbar">
+            <button id="vi-choose" type="button" class="button small">Choose CSV file…</button>
+            <span id="vi-summary" class="vi-summary" role="status"></span>
+            <input id="vi-file" type="file" accept=".csv,text/csv" hidden>
+          </div>
+          <ul id="vi-list" class="vh-list" aria-label="Logins in the file"></ul>
+          <p id="vi-error" class="form-error" role="alert"></p>
+        </div>
+        <div class="logins-drawer-foot vault-dlg-foot">
+          <span>Logins already in the vault for the same site and username are skipped.</span>
+          <div class="logins-actions-row">
+            <button type="button" class="button small" data-close="vault-import-dialog">Cancel</button>
+            <button id="vi-commit" type="button" class="button small primary" disabled>Import 0 logins</button>
           </div>
         </div>
       </div>
@@ -870,6 +935,11 @@
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z"/></svg>
               </button>
             </div>
+          </label>
+
+          <label id="ve-totp-wrap" class="vault-form-field">
+            <span>One-time code secret (optional)</span>
+            <input id="ve-totp" type="password" autocomplete="off" spellcheck="false" placeholder="Setup key or otpauth:// link">
           </label>
 
           <label id="ve-note-label-wrap" class="vault-form-field" hidden>

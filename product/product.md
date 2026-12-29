@@ -214,12 +214,16 @@ On startup, `apps/tablibrary` initializes the library:
 
 ## 8. Future Directions
 
-- **Linked logins & sensitive notes (Proposed, Phase 2):** Separate login
-  panel and optional encrypted sensitive section beside running notes.
-  Existing password-manager links and an opt-in local vault remain alternatives
-  pending bounded prototypes and an acceptance decision. Credentials stay
-  outside `notesMarkdown`, library exports, snapshots, and MCP; see
+- **Credential roadmap (Accepted):** The Local Vault (logins, single sign-on
+  logins, secure notes, generator, per-login one-time codes, opt-in fill,
+  Touch ID / Windows Hello unlock, encrypted backup, CSV import matched to
+  saved pages, an offline password health report, and automatic clipboard
+  clearing) and links to existing password managers ship today; see
   [Page Notes & Linked Login Credentials](./decisions/and.261206.page-notes-and-credentials.md).
+  Next come CSV export, then approved agent sign-in
+  through MCP that never discloses the secret. Credentials stay outside
+  `notesMarkdown`, library exports, snapshots, and MCP responses; see
+  [Credential Roadmap](./decisions/and.261229.credential-roadmap.md).
 - **Direct LLM provider integrations (Phase 2):** Optional direct API & local
   CLI/Ollama connectors plugging into the existing `schemaVersion: 1` Patch Plan
   contract on top of Phase 1's copy/paste workflow.

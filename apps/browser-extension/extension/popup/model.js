@@ -146,6 +146,7 @@ export function describeLoginRow(
     action,
     copyUsername: Boolean(entry.username),
     copyPassword: entry.kind === "login",
+    copyTotp: entry.kind !== "sensitive-note" && Boolean(entry.hasTotp),
   };
 }
 

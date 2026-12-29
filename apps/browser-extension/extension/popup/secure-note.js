@@ -10,7 +10,7 @@ import {
   armDelete,
   clearStatus,
   confirmDelete,
-  copyText,
+  copySecret,
   onClick,
   send,
   showStatus,
@@ -109,7 +109,7 @@ export function initSecureNote() {
   onClick("secure-mode-edit", () => setSecureMode("edit"));
   onClick("secure-hide", () => showView("main"));
   onClick("secure-copy", () => {
-    copyText(state.secure.text, "secure note").catch((e) =>
+    copySecret({ text: state.secure.text }, "secure note").catch((e) =>
       showStatus(e.message)
     );
   });

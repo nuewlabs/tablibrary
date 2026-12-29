@@ -55,10 +55,16 @@ pub struct CredentialSettings {
     pub library_instance_id: String,
     #[serde(default = "default_idle_lock_seconds")]
     pub idle_lock_seconds: u64,
+    #[serde(default = "default_clipboard_clear_seconds")]
+    pub clipboard_clear_seconds: u64,
 }
 
 fn default_idle_lock_seconds() -> u64 {
     DEFAULT_IDLE_LOCK_SECONDS
+}
+
+fn default_clipboard_clear_seconds() -> u64 {
+    crate::clipboard::DEFAULT_CLEAR_SECONDS
 }
 
 impl CredentialSettings {
@@ -68,7 +74,18 @@ impl CredentialSettings {
             external_manager: ExternalManager::Keepassxc,
             library_instance_id: Uuid::new_v4().to_string(),
             idle_lock_seconds: DEFAULT_IDLE_LOCK_SECONDS,
+            clipboard_clear_seconds: crate::clipboard::DEFAULT_CLEAR_SECONDS,
         }
+    }
+
+    /// Clear delay for copied secrets, kept within the supported range even
+    /// if the settings file was edited by hand.
+    pub fn clipboard_clear_after(&self) -> std::time::Duration {
+        let range = crate::clipboard::CLEAR_SECONDS_RANGE;
+        std::time::Duration::from_secs(
+            self.clipboard_clear_seconds
+                .clamp(*range.start(), *range.end()),
+        )
     }
 }
 
@@ -312,6 +329,9 @@ pub struct CredentialEntry {
     pub tenant_hint: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub secure_note: Option<String>,
+    /// One-time code secret as a canonical `otpauth://totp/` URI.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub totp: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -326,6 +346,9 @@ impl Drop for CredentialEntry {
         }
         if let Some(ref mut n) = self.secure_note {
             n.zeroize();
+        }
+        if let Some(ref mut t) = self.totp {
+            t.zeroize();
         }
     }
 }
@@ -355,6 +378,8 @@ pub struct EntryUpsert {
     pub tenant_hint: Option<Option<String>>,
     #[serde(default, deserialize_with = "present")]
     pub secure_note: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    pub totp: Option<Option<String>>,
 }
 
 /// Marks a field as sent, keeping `null` apart from an omitted field.
@@ -423,6 +448,7 @@ impl EntryUpsert {
                 &mut self.secure_note,
                 stored.and_then(|s| s.secure_note.as_ref()),
             ),
+            totp: merged(&mut self.totp, stored.and_then(|s| s.totp.as_ref())),
             created_at: stored.map(|s| s.created_at.clone()).unwrap_or_default(),
             updated_at: String::new(),
         })
@@ -444,6 +470,7 @@ impl From<CredentialEntry> for EntryUpsert {
             match_path_prefix: Some(entry.match_path_prefix.take()),
             tenant_hint: Some(entry.tenant_hint.take()),
             secure_note: Some(entry.secure_note.take()),
+            totp: Some(entry.totp.take()),
         }
     }
 }
@@ -454,6 +481,7 @@ impl Drop for EntryUpsert {
             &mut self.password,
             &mut self.pending_password,
             &mut self.secure_note,
+            &mut self.totp,
         ] {
             if let Some(Some(value)) = secret {
                 value.zeroize();
