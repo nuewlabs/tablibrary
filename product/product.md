@@ -227,7 +227,9 @@ On startup, `apps/tablibrary` initializes the library:
   Agents sign in to saved pages through MCP (`sign_in_to_page`) after a
   Touch ID / Windows Hello approval, without ever receiving the secret.
   API tokens and SSH keys live with their pages, and `tablibrary run` hands
-  them to one command after the same approval.
+  them to one command after the same approval. An emergency kit gives a
+  trusted person every entry in one encrypted HTML file that opens offline
+  with its own passphrase, with a printable recovery sheet.
   Credentials stay outside
   `notesMarkdown`, library exports, snapshots, and MCP responses; see
   [Credential Roadmap](./decisions/and.261229.credential-roadmap.md).

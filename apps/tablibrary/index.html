@@ -715,7 +715,10 @@
                 <span class="cred-kv-label">Export logins<small class="vault-form-hint">Unencrypted CSV for another password manager</small></span>
                 <button id="vault-export-open" type="button" class="button small">Export…</button>
               </div>
-              <div id="vault-agent-row" class="cred-kv-row" hidden>
+              <div class="cred-kv-row">
+                <span class="cred-kv-label">Emergency kit<small class="vault-form-hint">Encrypted file and printed sheet for someone you trust</small></span>
+                <button id="vault-kit-open" type="button" class="button small">Create…</button>
+              </div>              <div id="vault-agent-row" class="cred-kv-row" hidden>
                 <span class="cred-kv-label">Agent sign-in<small id="vault-agent-note" class="vault-form-hint"></small></span>
                 <div id="vault-agent-libraries" class="agent-library-list" role="group" aria-label="Libraries AI agents may sign in to"></div>
               </div>
@@ -857,8 +860,54 @@
       </form>
     </dialog>
 
-    <!-- In-App Vault Unlock / First-Time Init Dialog -->
-    <dialog id="vault-unlock-dialog" class="vault-narrow-dlg">
+    <dialog id="vault-kit-dialog">
+      <form id="vault-kit-form" class="dialog-panel">
+        <div class="dialog-heading">
+          <h2>Emergency kit</h2>
+          <button type="button" class="dialog-close" data-tip="Close" data-close="vault-kit-dialog" aria-label="Close">×</button>
+        </div>
+        <div id="vk-setup" class="vault-form-stack">
+          <p class="dialog-sub">One HTML file with every vault entry, encrypted with a kit passphrase. Someone you trust opens it in any web browser, offline, without TabLibrary.</p>
+          <label class="vault-form-field">
+            <span>Kit passphrase</span>
+            <div class="app-pw-box">
+              <input id="vk-passphrase" type="password" autocomplete="new-password" placeholder="At least 12 characters">
+              <button type="button" class="app-pw-icon" id="vk-toggle-pw" data-tip="Show passphrase" aria-label="Show passphrase">
+                <svg class="eye-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+                <svg class="eye-off" hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.53 13.53 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/></svg>
+              </button>
+              <button type="button" class="app-pw-icon accent" id="vk-suggest" data-tip="Suggest a 6-word passphrase" aria-label="Suggest a 6-word passphrase">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z"/></svg>
+              </button>
+            </div>
+          </label>
+          <label class="vault-form-field">
+            <span>Confirm kit passphrase</span>
+            <input id="vk-confirm" type="password" autocomplete="new-password">
+          </label>
+          <label id="vk-master-wrap" class="vault-form-field" hidden>
+            <span>Master passphrase</span>
+            <input id="vk-master" type="password" autocomplete="off" placeholder="Enter master passphrase">
+          </label>
+          <p class="vault-form-hint">Use a passphrase that differs from your master passphrase. Write it on the recovery sheet; don't keep it next to the file.</p>
+          <p id="vk-error" class="form-error" role="alert"></p>
+        </div>
+        <div id="vk-done" class="vault-form-stack" hidden>
+          <p id="vk-done-text" class="dialog-sub" role="status"></p>
+          <p class="vault-form-hint">Store the file where your trusted person can reach it, such as a USB drive. Then print the recovery sheet, write the kit passphrase on it by hand, and keep it apart from the file.</p>
+        </div>
+        <div class="logins-drawer-foot vault-dlg-foot">
+          <span></span>
+          <div class="logins-actions-row">
+            <button id="vk-cancel" type="button" class="button small" data-close="vault-kit-dialog">Cancel</button>
+            <button id="vk-commit" type="submit" class="button small primary">Create kit</button>
+            <button id="vk-print" type="button" class="button small primary" hidden>Print recovery sheet</button>
+          </div>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- In-App Vault Unlock / First-Time Init Dialog -->    <dialog id="vault-unlock-dialog" class="vault-narrow-dlg">
       <div class="dialog-panel">
         <div class="dialog-heading">
           <h2 id="vu-title">Unlock Local Vault</h2>
@@ -1310,5 +1359,22 @@
     <div id="icon-tip" class="icon-tip" role="tooltip" hidden></div>
     <div id="ctx-menu" class="menu ctx-menu" role="menu" hidden></div>
     <div id="toast" class="toast" role="status" hidden></div>
-  </body>
+    <section id="recovery-sheet" class="recovery-sheet" aria-hidden="true">
+      <h1>TabLibrary recovery sheet</h1>
+      <p>Printed <span id="rs-date"></span>. Keep this sheet somewhere safe, apart from the emergency kit file.</p>
+      <h2>1. Emergency kit</h2>
+      <dl>
+        <dt>File</dt><dd id="rs-file"></dd>
+        <dt>Stored at</dt><dd class="rs-blank"></dd>
+        <dt>Kit passphrase</dt><dd class="rs-blank"></dd>
+      </dl>
+      <p>Open the file in any web browser and enter the kit passphrase. It works offline and does not need TabLibrary.</p>
+      <h2>2. The vault on this computer</h2>
+      <dl>
+        <dt>Data folder</dt><dd id="rs-data-dir"></dd>
+        <dt>Master passphrase</dt><dd class="rs-blank"></dd>
+        <dt>Recovery key</dt><dd class="rs-blank"></dd>
+      </dl>
+      <p>The recovery key was shown once, when the vault was created. To move the vault to a new computer, run <code>tablibrary vault backup &lt;file&gt;</code> here and <code>tablibrary vault restore &lt;file&gt;</code> there.</p>
+    </section>  </body>
 </html>
