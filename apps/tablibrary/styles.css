@@ -4584,6 +4584,48 @@ dialog .diff-row {
   font-size: 13px;
   line-height: 1.45;
 }
+.recovery-sheet {
+  display: none;
+}
+@media print {
+  body.printing-sheet > :not(#recovery-sheet) {
+    display: none !important;
+  }
+  body.printing-sheet {
+    background: #fff;
+    color: #000;
+  }
+  body.printing-sheet #recovery-sheet {
+    display: block;
+    font-size: 12pt;
+    line-height: 1.5;
+  }
+  #recovery-sheet h1 {
+    font-size: 20pt;
+    margin: 0 0 4pt;
+  }
+  #recovery-sheet h2 {
+    font-size: 14pt;
+    margin: 18pt 0 6pt;
+  }
+  #recovery-sheet dl {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 10pt 14pt;
+    margin: 0 0 8pt;
+  }
+  #recovery-sheet dt {
+    font-weight: 600;
+  }
+  #recovery-sheet dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  #recovery-sheet .rs-blank {
+    border-bottom: 1px solid #000;
+    min-height: 22pt;
+  }
+}
 .vault-narrow-dlg {
   width: min(440px, calc(100vw - 32px));
 }

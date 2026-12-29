@@ -28,6 +28,9 @@ that sends data.
   files under the data folder's `run/` directory. Each file is deleted when
   the command exits; a file left behind because TabLibrary was stopped first
   is deleted by the next `tablibrary run` once it is a day old.
+- An emergency kit, if you create one: a single HTML file with every vault
+  entry, encrypted with a kit passphrase you choose. It is saved where your
+  browser saves downloads, and you decide who gets a copy.
 - Snapshots of your library, site icons, and settings.
 - The names of your browser profiles and the email address each profile is
   signed in with. The app reads them from your browsers' own files so it can

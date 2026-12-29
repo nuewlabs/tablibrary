@@ -46,7 +46,7 @@ strengthens that edge comes first.
 | Developer secrets (API tokens, SSH keys) | — | ✓ | Shipped (§3.3) |
 | Copied passwords cleared automatically | ✓ | ✓ | Shipped (§3.1) |
 | Passkeys | ✓ | ✓ | Missing |
-| Emergency access | ✓ | — | Missing |
+| Emergency access | ✓ | — | Shipped: emergency kit (§3.4) |
 | Address and card form fill | ✓ | ✓ | Missing |
 | Sync, sharing, family vaults, mobile apps | ✓ | ✓ | Out of scope |
 
@@ -171,8 +171,17 @@ page has, next to its login count, so the library shows them while locked.
   promise is established, is off by default, and updates
   [PRIVACY.md](../../PRIVACY.md) before it ships. Email-address breach
   monitoring is not planned because it sends identifying data.
-- **Emergency kit:** a printable recovery sheet and an encrypted export a
-  trusted person can open with a separate passphrase.
+- **Emergency kit (shipped):** Vault settings creates a single HTML file
+  holding every vault entry, encrypted with AES-256-GCM under a key derived
+  from a separate kit passphrase (PBKDF2-SHA256, 600,000 iterations). The
+  passphrase must be at least 12 characters and differ from the master
+  passphrase, and creating a kit needs the same fresh approval as CSV export.
+  The file opens offline in any current browser: its content security policy
+  allows only its own script and style, and it shows entries masked with
+  Show and Copy buttons. A printable recovery sheet then records the date,
+  the kit's file name, the data folder, the backup and restore commands, and
+  blank lines for writing where the kit is stored and the passphrases by
+  hand; it never prints a secret.
 - **Passkey hints:** mark pages whose sites support passkeys, using a list
   bundled with each release.
 - **More than one device:** document keeping the encrypted vault and library
@@ -218,6 +227,8 @@ without seeing the password.
 | Developer secrets section | With the page's logins, filtered by kind. |
 | `tablibrary run` approval | Touch ID / Windows Hello on every run; it also unlocks a locked vault, and runs fail without presence unlock. |
 | SSH keys for commands | Owner-only temporary files (`--file`), deleted on exit. |
+| Emergency kit format | One offline HTML file that decrypts with the browser's WebCrypto. |
+| Emergency kit contents | Every vault entry, including secure notes and developer secrets. |
 
 ## 6. Sources
 

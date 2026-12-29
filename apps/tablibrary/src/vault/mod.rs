@@ -16,6 +16,7 @@ mod agent_sign_in;
 mod backup;
 mod crypto;
 mod dev_secrets;
+mod emergency_kit;
 mod entries;
 mod export;
 mod external_links;
@@ -46,6 +47,7 @@ pub use self::agent_sign_in::{
     AgentSignInRequest, AgentSignInStatus, AgentSignInTarget, NewAgentSignIn,
 };
 pub use self::dev_secrets::find_developer_secret;
+pub use self::emergency_kit::{EmergencyKit, validate_kit_passphrase};
 pub use self::export::{ExportFormat, LoginExport};
 use self::files::{
     check_vault_size, now_unix_seconds, read_bounded_file, sha256_hex, write_atomic_private,

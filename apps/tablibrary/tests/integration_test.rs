@@ -2595,6 +2595,34 @@ fn in_app_vault_api_enforces_token_origin_reveal_and_canary_isolation() {
     );
     assert_eq!(exported["skipped"], 1);
 
+    // 3e. The emergency kit needs a long kit passphrase that differs from the
+    // master passphrase, plus the same fresh approval, and hides every secret.
+    let kit = |kit_pass: &str, pass: &str| {
+        vault_post(
+            "/api/vault/emergency-kit",
+            json!({ "kitPassphrase": kit_pass, "passphrase": pass }),
+        )
+    };
+    let (short_st, _, _) = kit("short", "in-app-master-pass-2026");
+    assert_eq!(short_st, 400);
+    let (same_st, _, same_body) = kit("in-app-master-pass-2026", "in-app-master-pass-2026");
+    assert_eq!(same_st, 400, "{same_body}");
+    let (wrong_st, _, _) = kit("trusted person passphrase", "wrong-pass");
+    assert!(wrong_st >= 400);
+    let (kit_st, _, kit_body) = kit("trusted person passphrase", "in-app-master-pass-2026");
+    assert_eq!(kit_st, 200, "{kit_body}");
+    let kit_json: Value = serde_json::from_str(&kit_body).unwrap();
+    let html = kit_json["html"].as_str().unwrap();
+    assert!(html.contains("\"kdf\":\"PBKDF2-SHA256\""), "{html}");
+    assert!(!html.contains("canary"), "kit secrets are encrypted");
+    assert!(
+        kit_json["filename"]
+            .as_str()
+            .unwrap()
+            .starts_with("tablibrary-emergency-kit-")
+    );
+    assert!(kit_json["entries"].as_u64().unwrap() >= 2);
+
     // 4. Unbind & lock immediately invalidates the ephemeral token.
     let (unbind_st, _, _) = http_request(
         port,

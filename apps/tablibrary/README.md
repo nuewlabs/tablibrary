@@ -319,6 +319,20 @@ master passphrase cannot verify the separate recovery-key envelope; keep the
 recovery key offline and verify it separately. An incorrect key, damaged record,
 or different library leaves an existing vault intact.
 
+### Emergency kit
+
+**Vault settings → Emergency kit → Create…** saves
+`tablibrary-emergency-kit-<date>.html` for a person you trust. It holds every
+vault entry, encrypted with a kit passphrase of at least 12 characters that
+differs from your master passphrase (PBKDF2-SHA256, 600,000 iterations, and
+AES-256-GCM). Creating it needs Touch ID, Windows Hello, or your master
+passphrase. The file opens offline in any current browser; entering the kit
+passphrase shows each entry with Show and Copy buttons. **Print recovery
+sheet** then prints the date, file name, data folder, and backup and restore
+commands, with blank lines for writing where the kit is kept and the
+passphrases by hand. Make a new kit after changing important entries; a kit
+does not update itself.
+
 ## Add pages from open Chrome/Edge windows
 
 1. Install (or update) the

@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   detectLoginFormInDocument,
   fillCredentialsInDocument,
@@ -1439,6 +1439,88 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
       pills: ["API token"],
       actions: ["Copy API token", "Copy run command", "Edit API token"],
       tabCount: "2",
+    },
+  );
+  // The emergency kit is encrypted by the server and opens offline in a
+  // browser with its own passphrase.
+  await browser.evaluate(`(() => {
+      const create = URL.createObjectURL.bind(URL);
+      URL.createObjectURL = (blob) => {
+        globalThis.lastDownload = blob;
+        return create(blob);
+      };
+      document.getElementById("vault-settings-dialog").showModal();
+      document.getElementById("vault-kit-open").click();
+    })()`);
+  await browser.waitFor('document.getElementById("vault-kit-dialog").open');
+  assert.equal(
+    await browser.evaluate(`(() => {
+      document.getElementById("vk-passphrase").value = "too short";
+      document.getElementById("vk-confirm").value = "too short";
+      document.querySelector('#vault-kit-form button[type="submit"]').click();
+      return document.getElementById("vk-error").textContent;
+    })()`),
+    "The kit passphrase must be at least 12 characters.",
+  );
+  await browser.evaluate(`(() => {
+      document.getElementById("vk-passphrase").value = "trusted kit passphrase";
+      document.getElementById("vk-confirm").value = "trusted kit passphrase";
+      document.getElementById("vk-master").value = "e2e-inapp-pass-2026";
+      document.querySelector('#vault-kit-form button[type="submit"]').click();
+    })()`);
+  await browser.waitFor('!document.getElementById("vk-done").hidden', 15000);
+  const kitDone = await browser.evaluate(`(async () => ({
+      text: document.getElementById("vk-done-text").textContent,
+      print: !document.getElementById("vk-print").hidden,
+      passphrase: document.getElementById("vk-passphrase").value,
+      html: await globalThis.lastDownload.text(),
+    }))()`);
+  assert.match(
+    kitDone.text,
+    /^Saved tablibrary-emergency-kit-\d{4}-\d{2}-\d{2}\.html with 3 entries\.$/,
+  );
+  assert.equal(kitDone.print, true);
+  assert.equal(kitDone.passphrase, "");
+  assert.ok(!kitDone.html.includes("synthetic-api-token"));
+  await browser.evaluate('document.getElementById("vault-kit-dialog").close()');
+  const kitPath = join(homeDir, "emergency-kit.html");
+  await Deno.writeTextFile(kitPath, kitDone.html);
+  const kitTab = await browser.newTab(pathToFileURL(kitPath).href);
+  await kitTab.waitFor('document.readyState === "complete"');
+  await kitTab.evaluate(`(() => {
+      document.getElementById("passphrase").value = "wrong kit passphrase";
+      document.getElementById("open-btn").click();
+    })()`);
+  await kitTab.waitFor(
+    'document.getElementById("error").textContent.includes("does not open")',
+    10000,
+  );
+  await kitTab.evaluate(`(() => {
+      document.getElementById("passphrase").value = "trusted kit passphrase";
+      document.getElementById("open-btn").click();
+    })()`);
+  await kitTab.waitFor('!document.getElementById("opened").hidden', 10000);
+  assert.deepEqual(
+    await kitTab.evaluate(`(() => {
+      const ci = [...document.querySelectorAll(".entry")]
+        .find((card) => card.querySelector("h2").textContent === "CI token");
+      const row = [...ci.querySelectorAll("dt")]
+        .find((dt) => dt.textContent === "Token").nextElementSibling;
+      const token = row.querySelector(".value");
+      const masked = token.textContent;
+      row.querySelector("button").click();
+      return {
+        count: document.getElementById("count").textContent,
+        hasLogin: [...document.querySelectorAll(".entry .value")].some((v) => v.textContent === "synthetic.fixture"),
+        masked,
+        token: token.textContent,
+      };
+    })()`),
+    {
+      count: "3 entries",
+      hasLogin: true,
+      masked: "••••••••••",
+      token: "synthetic-api-token",
     },
   );
   // Authenticator setup shows a scannable QR code with the setup key as a fallback.

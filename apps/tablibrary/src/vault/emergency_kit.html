@@ -1,0 +1,212 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="{{CSP}}">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>TabLibrary emergency kit</title>
+<style>
+:root { color-scheme: light dark; --bg: #f6f5f2; --panel: #fff; --text: #1d1d1f; --muted: #6b6b70; --line: #dcdad4; --accent: #2f6f5e; --warn: #9a4b00; }
+@media (prefers-color-scheme: dark) { :root { --bg: #18191b; --panel: #222326; --text: #ececee; --muted: #a0a0a8; --line: #36373b; --accent: #7cc4ad; --warn: #f0a960; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 760px; margin: 0 auto; padding: 32px 20px 64px; }
+h1 { font-size: 24px; margin: 0 0 4px; }
+.sub { color: var(--muted); margin: 0 0 24px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 20px; margin-bottom: 16px; }
+.panel ol { margin: 0; padding-left: 20px; }
+form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+input { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+#passphrase { flex: 1 1 260px; }
+#filter { width: 100%; margin-bottom: 12px; }
+button { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--panel); }
+.error { color: var(--warn); min-height: 1.5em; margin: 8px 0 0; }
+.toolbar { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 12px; }
+.entry { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 20px; margin-bottom: 12px; }
+.entry-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.entry h2 { font-size: 17px; margin: 0; overflow-wrap: anywhere; }
+.pill { font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; }
+dt { color: var(--muted); }
+dd { margin: 0; display: flex; gap: 6px; align-items: flex-start; min-width: 0; }
+.value { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; font-family: ui-monospace, "SF Mono", Consolas, monospace; font-size: 13px; margin: 0; }
+dd button { padding: 2px 8px; font-size: 13px; }
+[hidden] { display: none !important; }
+@media print { button, form, #filter { display: none !important; } body { background: #fff; color: #000; } .panel, .entry { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<main>
+<h1>TabLibrary emergency kit</h1>
+<p class="sub">Created {{CREATED}}. This file holds a copy of someone's TabLibrary vault, encrypted with a kit passphrase.</p>
+
+<section id="locked">
+<div class="panel">
+<ol>
+<li>Get the kit passphrase from the owner's recovery sheet or from the owner.</li>
+<li>Enter it below. The file is opened on this device only: it makes no network requests and works offline.</li>
+<li>Close this tab when you are done. Anyone with this file and the passphrase can read every password in it.</li>
+</ol>
+</div>
+<div class="panel">
+<form id="open-form">
+<input id="passphrase" type="password" autocomplete="off" placeholder="Kit passphrase" aria-label="Kit passphrase" required>
+<button class="primary" type="submit" id="open-btn">Open</button>
+</form>
+<p id="error" class="error" role="alert"></p>
+<noscript><p class="error">Turn on JavaScript for this file to open it.</p></noscript>
+</div>
+</section>
+
+<section id="opened" hidden>
+<div class="toolbar">
+<strong id="count"></strong>
+<button type="button" id="lock-btn">Close kit</button>
+</div>
+<input id="filter" type="search" placeholder="Filter by name, username, or website" aria-label="Filter entries">
+<div id="entries"></div>
+</section>
+</main>
+
+<script type="application/json" id="kit">{{KIT}}</script>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const KINDS = { login: "Login", sso: "Single sign-on", "sensitive-note": "Secure note", "api-token": "API token", "ssh-key": "SSH key" };
+const FIELDS = [
+  ["username", "Username", false],
+  ["password", "Password", true],
+  ["url", "Website", false],
+  ["totp", "One-time code key", true],
+  ["secret", "Secret", true],
+  ["note", "Note", true],
+];
+const MASK = "••••••••••";
+
+function fromBase64(text) {
+  return Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+}
+
+async function openKit(passphrase) {
+  const kit = JSON.parse($("kit").textContent);
+  const encoder = new TextEncoder();
+  const base = await crypto.subtle.importKey("raw", encoder.encode(passphrase), "PBKDF2", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey(
+    { name: "PBKDF2", hash: "SHA-256", salt: fromBase64(kit.salt), iterations: kit.iterations },
+    base,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["decrypt"],
+  );
+  const plain = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: fromBase64(kit.iv), additionalData: encoder.encode(kit.aad) },
+    key,
+    fromBase64(kit.ciphertext),
+  );
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function fieldLabel(entry, key, label) {
+  if (key !== "secret") return label;
+  return entry.kind === "ssh-key" ? "Private key" : "Token";
+}
+
+function valueRow(entry, key, label, hidden) {
+  const value = entry[key];
+  const dd = el("dd");
+  const multiline = key === "note" || value.includes("\n");
+  const shown = el(multiline ? "pre" : "code", "value", hidden ? MASK : value);
+  dd.append(shown);
+  if (hidden) {
+    const toggle = el("button", "", "Show");
+    toggle.type = "button";
+    toggle.setAttribute("aria-label", `Show ${label.toLowerCase()} for ${entry.label}`);
+    toggle.addEventListener("click", () => {
+      const reveal = shown.textContent === MASK;
+      shown.textContent = reveal ? value : MASK;
+      toggle.textContent = reveal ? "Hide" : "Show";
+    });
+    dd.append(toggle);
+  }
+  const copy = el("button", "", "Copy");
+  copy.type = "button";
+  copy.setAttribute("aria-label", `Copy ${label.toLowerCase()} for ${entry.label}`);
+  copy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+      copy.textContent = "Copied";
+    } catch {
+      copy.textContent = "Copy failed";
+    }
+    setTimeout(() => { copy.textContent = "Copy"; }, 1500);
+  });
+  dd.append(copy);
+  return dd;
+}
+
+function render(payload) {
+  const list = $("entries");
+  list.replaceChildren();
+  const entries = [...payload.entries].sort((a, b) => a.label.localeCompare(b.label));
+  for (const entry of entries) {
+    const card = el("article", "entry");
+    const head = el("div", "entry-head");
+    head.append(el("h2", "", entry.label), el("span", "pill", KINDS[entry.kind] || entry.kind));
+    const dl = el("dl");
+    for (const [key, label, hidden] of FIELDS) {
+      if (!entry[key]) continue;
+      const name = fieldLabel(entry, key, label);
+      dl.append(el("dt", "", name), valueRow(entry, key, name, hidden));
+    }
+    card.append(head, dl);
+    card.dataset.search = [entry.label, entry.username, entry.url].filter(Boolean).join(" ").toLowerCase();
+    list.append(card);
+  }
+  $("count").textContent = entries.length === 1 ? "1 entry" : `${entries.length} entries`;
+}
+
+$("open-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  $("error").textContent = "";
+  $("open-btn").disabled = true;
+  try {
+    render(await openKit($("passphrase").value));
+    $("passphrase").value = "";
+    $("locked").hidden = true;
+    $("opened").hidden = false;
+    $("filter").focus();
+  } catch {
+    $("error").textContent = "That passphrase does not open this kit.";
+  } finally {
+    $("open-btn").disabled = false;
+  }
+});
+
+$("filter").addEventListener("input", () => {
+  const query = $("filter").value.trim().toLowerCase();
+  for (const card of $("entries").children) {
+    card.hidden = Boolean(query) && !card.dataset.search.includes(query);
+  }
+});
+
+$("lock-btn").addEventListener("click", () => {
+  $("entries").replaceChildren();
+  $("filter").value = "";
+  $("opened").hidden = true;
+  $("locked").hidden = false;
+  $("passphrase").focus();
+});
+</script>
+</body>
+</html>
