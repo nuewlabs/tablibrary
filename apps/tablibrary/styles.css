@@ -4574,6 +4574,16 @@ dialog .diff-row {
 .vi-row-label input {
   margin-top: 3px;
 }
+.vx-warning {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--warn-border);
+  border-radius: 10px;
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+  font-size: 13px;
+  line-height: 1.45;
+}
 .vault-narrow-dlg {
   width: min(440px, calc(100vw - 32px));
 }

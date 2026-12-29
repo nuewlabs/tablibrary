@@ -712,6 +712,10 @@
                 <button id="vault-import-open" type="button" class="button small">Import…</button>
               </div>
               <div class="cred-kv-row">
+                <span class="cred-kv-label">Export logins<small class="vault-form-hint">Unencrypted CSV for another password manager</small></span>
+                <button id="vault-export-open" type="button" class="button small">Export…</button>
+              </div>
+              <div class="cred-kv-row">
                 <span class="cred-kv-label">Browser extension bridge</span>
                 <span id="vault-status-host" class="notes-meta-pill">Checking…</span>
               </div>
@@ -814,6 +818,39 @@
           </div>
         </div>
       </div>
+    </dialog>
+
+    <dialog id="vault-export-dialog">
+      <form id="vault-export-form" class="dialog-panel">
+        <div class="dialog-heading">
+          <h2>Export logins</h2>
+          <button type="button" class="dialog-close" data-tip="Close" data-close="vault-export-dialog" aria-label="Close">×</button>
+        </div>
+        <div class="vault-form-stack">
+          <p class="vx-warning" role="note">The file is <strong>not encrypted</strong>. Anyone who opens it can read every password and one-time code key. Import it right away, then delete it.</p>
+          <label class="vault-form-field">
+            <span>Format</span>
+            <select id="vx-format" class="cred-select">
+              <option value="bitwarden">Bitwarden (with one-time codes)</option>
+              <option value="1password">1Password (with one-time codes)</option>
+              <option value="chrome">Chrome, Edge, Firefox, RoboForm</option>
+            </select>
+          </label>
+          <label id="vx-passphrase-wrap" class="vault-form-field" hidden>
+            <span>Master passphrase</span>
+            <input id="vx-passphrase" type="password" autocomplete="off" placeholder="Enter master passphrase">
+          </label>
+          <p class="vault-form-hint">Logins only. Single sign-on logins and secure notes stay in the vault.</p>
+          <p id="vx-error" class="form-error" role="alert"></p>
+        </div>
+        <div class="logins-drawer-foot vault-dlg-foot">
+          <span></span>
+          <div class="logins-actions-row">
+            <button type="button" class="button small" data-close="vault-export-dialog">Cancel</button>
+            <button id="vx-commit" type="submit" class="button small primary">Export</button>
+          </div>
+        </div>
+      </form>
     </dialog>
 
     <!-- In-App Vault Unlock / First-Time Init Dialog -->

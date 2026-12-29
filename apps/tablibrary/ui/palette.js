@@ -45,6 +45,7 @@ import {
 import { $, ALL_WORKSPACES, IS_MAC, MOD_KEY, state } from "./state.js";
 import { openVaultHealthDialog } from "./vault-health.js";
 import { openVaultImportDialog } from "./vault-import.js";
+import { openVaultExportDialog } from "./vault-export.js";
 import { openVaultSettingsDialog, vaultUiState } from "./vault-ui.js";
 import {
   openMergeWorkspacesDialog,
@@ -687,6 +688,12 @@ function getCommandMatches(raw = state.query) {
         meta: "Chrome, 1Password, Bitwarden…",
         icon: () => iconSvg("importJson"),
         action: () => openVaultImportDialog(),
+      }, {
+        group: "Tools",
+        title: "Export logins to CSV…",
+        meta: "Unencrypted file",
+        icon: () => iconSvg("export"),
+        action: () => openVaultExportDialog(),
       }]
       : []),
     {

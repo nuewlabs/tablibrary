@@ -231,6 +231,11 @@ const STATIC_ASSETS: &[(&str, &str, &[u8])] = &[
         include_bytes!("../../ui/vault-import.js"),
     ),
     (
+        "ui/vault-export.js",
+        JS_MIME,
+        include_bytes!("../../ui/vault-export.js"),
+    ),
+    (
         "ui/browser-profiles.js",
         JS_MIME,
         include_bytes!("../../ui/browser-profiles.js"),
