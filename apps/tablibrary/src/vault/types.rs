@@ -61,6 +61,10 @@ pub struct CredentialSettings {
     /// agent sign-in off.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub agent_sign_in_workspaces: Vec<String>,
+    /// Allows the on-demand breach check, the vault's only request off this
+    /// computer. Off until turned on in Vault settings.
+    #[serde(default)]
+    pub breach_check_enabled: bool,
 }
 
 fn default_idle_lock_seconds() -> u64 {
@@ -80,6 +84,7 @@ impl CredentialSettings {
             idle_lock_seconds: DEFAULT_IDLE_LOCK_SECONDS,
             clipboard_clear_seconds: crate::clipboard::DEFAULT_CLEAR_SECONDS,
             agent_sign_in_workspaces: Vec::new(),
+            breach_check_enabled: false,
         }
     }
 

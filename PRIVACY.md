@@ -1,7 +1,7 @@
 # Privacy Policy
 
 **Effective:** 2026-11-27\
-**Last updated:** 2026-12-20
+**Last updated:** 2026-12-29
 
 This policy covers the TabLibrary app and the TabLibrary browser extension.
 They are made by NuewLabs, Inc., a Texas corporation ("NuewLabs"),
@@ -12,6 +12,19 @@ They are made by NuewLabs, Inc., a Texas corporation ("NuewLabs"),
 Nothing. TabLibrary has no accounts, analytics, telemetry, advertising, or
 crash reporting. NuewLabs will update this policy before shipping any feature
 that sends data.
+
+## The one request to another service
+
+If you turn on **Breach check** in Vault settings, clicking **Check for
+breaches** in Password health asks Have I Been Pwned whether your saved login
+passwords appear in known data breaches. For each password, the app sends
+only the first 5 characters of its SHA-1 hash to
+`api.pwnedpasswords.com`, asks for a padded response so its size reveals
+nothing, and compares the rest of the hash on your computer. Your passwords,
+their full hashes, and your usernames are never sent. Have I Been Pwned sees
+your IP address, as with any web request, and its own privacy policy applies.
+The check is off until you turn it on, never runs by itself, and its results
+are kept in memory only until you close Password health.
 
 ## What stays on your computer
 
@@ -133,6 +146,9 @@ policies apply.
 The list of sites that support passkeys ships inside the app, from the
 Passkeys Directory. Checking a page against it sends nothing; a site's setup
 guide opens only when you click its link.
+
+Have I Been Pwned (operated by Superset Media) answers the breach check
+described above.
 
 ## Selling and children
 

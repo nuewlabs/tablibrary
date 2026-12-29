@@ -58,6 +58,7 @@ fn build_credentials_status_payload(store: &CredentialStore) -> Result<Value, Li
         "idleLockSeconds": settings.idle_lock_seconds,
         "clipboardClearSeconds": settings.clipboard_clear_after().as_secs(),
         "agentSignInWorkspaces": settings.agent_sign_in_workspaces,
+        "breachCheck": settings.breach_check_enabled,
         "vaultInitialized": store.vault_exists(),
         "totpEnabled": store.has_totp_enabled().unwrap_or(false),
         "touchIdEnabled": store.has_user_presence_unlock().unwrap_or(false),
@@ -199,6 +200,15 @@ async fn put_credentials_config(
             Ok(ids) => settings.agent_sign_in_workspaces = ids,
             Err(msg) => return json_response(StatusCode::BAD_REQUEST, json!({ "error": msg })),
         }
+    }
+    if let Some(val) = obj.get("breachCheck") {
+        let Some(enabled) = val.as_bool() else {
+            return json_response(
+                StatusCode::BAD_REQUEST,
+                json!({ "error": "breachCheck must be true or false." }),
+            );
+        };
+        settings.breach_check_enabled = enabled;
     }
 
     if let Err(err) = store.save_settings(&settings) {

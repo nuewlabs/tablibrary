@@ -422,6 +422,14 @@ the health report marks logins on those sites with **Passkey available**.
 Refresh the list before a release with
 `deno run --allow-net=passkeys-api.2fa.directory --allow-write=apps/tablibrary/ui/passkey-sites.json ops/release/update-passkey-sites.js`.
 
+The breach check is the app's only request to another service, and it is off
+until you turn on **Vault settings → Breach check**. Then **Check for
+breaches** in Password health sends the first 5 characters of each login
+password's SHA-1 hash to `api.pwnedpasswords.com` with response padding,
+and compares the rest on this computer. Logins found in known breaches are
+marked **Breached ×N** until you close the dialog or edit the login. See
+[Breach Check](../../product/decisions/and.261229.breach-check.md).
+
 ## Tests
 
 ```sh

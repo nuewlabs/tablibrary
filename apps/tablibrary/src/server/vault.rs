@@ -5,9 +5,10 @@ use crate::model::LibraryError;
 use crate::presence::{PRESENCE_NAME, request_user_presence, user_presence_available};
 use crate::storage::now_iso_utc;
 use crate::vault::{
-    CredentialStore, EntryUpsert, ExportFormat, GeneratorPolicy, KdfParams, MAX_IMPORT_CSV_BYTES,
-    VaultSession, generate_secret, generate_totp_secret_b32, hash_token_sha256,
-    mint_ephemeral_token, password_health, qr_svg_path, totp_otpauth_uri, validate_kit_passphrase,
+    BreachQuery, CredentialStore, EntryUpsert, ExportFormat, GeneratorPolicy, KdfParams,
+    MAX_IMPORT_CSV_BYTES, PwnedPasswordsApi, VaultSession, generate_secret,
+    generate_totp_secret_b32, hash_token_sha256, mint_ephemeral_token, password_health,
+    qr_svg_path, totp_otpauth_uri, validate_kit_passphrase,
 };
 use axum::Router;
 use axum::body::Body;
@@ -40,6 +41,7 @@ pub(super) fn routes() -> Router<AppState> {
         )
         .route("/api/vault/entries/upsert", post(post_vault_entry_upsert))
         .route("/api/vault/health", post(post_vault_health))
+        .route("/api/vault/breach-check", post(post_vault_breach_check))
         .route("/api/vault/import/{step}", post(post_vault_import))
         .route("/api/vault/export", post(post_vault_export))
         .route("/api/vault/emergency-kit", post(post_vault_emergency_kit))
@@ -477,6 +479,44 @@ async fn post_vault_health(State(state): State<AppState>, headers: HeaderMap) ->
     }) {
         Ok(payload) => json_response(StatusCode::OK, payload),
         Err(resp) => *resp,
+    }
+}
+
+/// Checks login passwords against Have I Been Pwned. Only five-character
+/// SHA-1 prefixes are sent; the lookup runs after the session lock is
+/// released so other vault requests are not held up by the network.
+async fn post_vault_breach_check(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let store = match credential_store_for(&state) {
+        Ok(s) => s,
+        Err(resp) => return *resp,
+    };
+    let query = match with_unlocked_vault_session(&state, &headers, |session| {
+        Ok(BreachQuery::new(&store.list_entries(session)?))
+    }) {
+        Ok(q) => q,
+        Err(resp) => return *resp,
+    };
+    match store.load_or_create_settings() {
+        Ok(settings) if settings.breach_check_enabled => {}
+        Ok(_) => {
+            return json_response(
+                StatusCode::FORBIDDEN,
+                json!({ "error": "Turn on the breach check in Vault settings first." }),
+            );
+        }
+        Err(err) => return map_library_error("Load credential config failed", err),
+    }
+    if query.login_count() == 0 {
+        return json_response(StatusCode::OK, json!({ "entries": [] }));
+    }
+    let result = tokio::task::spawn_blocking(move || query.run(&PwnedPasswordsApi::new())).await;
+    match result {
+        Ok(Ok(findings)) => json_response(StatusCode::OK, json!({ "entries": findings })),
+        Ok(Err(msg)) => json_response(StatusCode::BAD_GATEWAY, json!({ "error": msg })),
+        Err(err) => {
+            eprintln!("Breach check task failed: {err}");
+            db_error_response()
+        }
     }
 }
 
