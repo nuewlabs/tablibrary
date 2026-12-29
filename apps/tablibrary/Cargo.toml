@@ -20,7 +20,7 @@ hmac = "0.13"
 jiff = { version = "1.1", default-features = false, features = ["std"] }
 pbkdf2 = { version = "0.13.0", default-features = false, features = ["hmac"] }
 qrcode = { version = "0.15", default-features = false }
-rpassword = "7"
+rpassword = "8"
 rusqlite = { version = "0.44", default-features = false, features = ["bundled", "backup"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
