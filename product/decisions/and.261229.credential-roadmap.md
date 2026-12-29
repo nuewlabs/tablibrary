@@ -43,7 +43,7 @@ strengthens that edge comes first.
 | Import from browsers, managers, and CSV | ✓ | ✓ | Shipped: CSV (§3.1) |
 | Plaintext export | ✓ | ✓ | Shipped: CSV (§3.1) |
 | Agents use logins without seeing them | — | ✓ (1Password for Agents) | Shipped (§3.2) |
-| Developer secrets (API tokens, SSH keys) | — | ✓ | Missing |
+| Developer secrets (API tokens, SSH keys) | — | ✓ | Shipped (§3.3) |
 | Copied passwords cleared automatically | ✓ | ✓ | Shipped (§3.1) |
 | Passkeys | ✓ | ✓ | Missing |
 | Emergency access | ✓ | — | Missing |
@@ -134,12 +134,34 @@ from its own copy of the data before it releases a secret. The extension
 fills only with the optional `https://*/*` access granted, because it acts
 without a click on the page.
 
-### 3.3 On demand: developer secrets
+### 3.3 Third: developer secrets
 
-New entry kinds for API tokens and SSH keys, linked to the pages where they
-are managed, and `tablibrary run --env NAME=<entry> -- <command>` to pass a
-secret to one child process after presence approval. Built only when users
-ask for it.
+API tokens and SSH keys are vault entries of their own kinds, linked to the
+pages where they are managed and listed with those pages' logins, filtered
+by kind.
+
+1. A token is one line of up to 8 KB, trimmed. An SSH key must be a PEM or
+   OpenSSH private key of up to 16 KB; it is stored with LF line endings.
+   Neither kind has a password, one-time code, or fill path.
+2. The dashboard copies the secret through the clearing clipboard and copies
+   a ready `tablibrary run` command for the entry. Developer secrets stay out
+   of the extension, autofill, agent sign-in, the health report, CSV import
+   and export, and external password-manager links.
+3. `tablibrary run --env NAME=<entry> [--file NAME=<entry>] -- <command>`
+   names an entry by ID or a unique label. Every run needs a fresh Touch ID /
+   Windows Hello approval naming the variables and the program, and that
+   approval also unlocks the vault. The CLI runs in its own process and
+   cannot use the dashboard's unlocked session, so it needs Touch ID /
+   Windows Hello unlock turned on; otherwise it fails.
+4. `--env` sets the variable to the secret. `--file` writes the secret to an
+   owner-only file under the data folder's `run/` directory and sets the
+   variable to its path, which suits `ssh -i`. The files are deleted when the
+   command exits; the next run removes any a killed run left behind once
+   they are a day old. Ctrl+C
+   goes to the command, and `run` exits with the command's exit code.
+
+The plaintext page index of the vault records how many developer secrets a
+page has, next to its login count, so the library shows them while locked.
 
 ### 3.4 Later: opt-in features with privacy trade-offs
 
@@ -193,7 +215,9 @@ without seeing the password.
 | Agent approval scope | One sign-in per approval, turned on per library. |
 | Agent sign-in approval | In the native host once the page is ready; it also unlocks a locked vault when presence unlock is on. |
 | Agent sign-in without Touch ID / Windows Hello | Unavailable. |
-| Developer secrets section | Decided when the feature is built. |
+| Developer secrets section | With the page's logins, filtered by kind. |
+| `tablibrary run` approval | Touch ID / Windows Hello on every run; it also unlocks a locked vault, and runs fail without presence unlock. |
+| SSH keys for commands | Owner-only temporary files (`--file`), deleted on exit. |
 
 ## 6. Sources
 

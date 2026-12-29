@@ -159,6 +159,7 @@ impl CredentialStore {
                     match link.kind {
                         EntryKind::Login | EntryKind::Sso => entry.login_count += 1,
                         EntryKind::SensitiveNote => entry.has_sensitive_note = true,
+                        EntryKind::ApiToken | EntryKind::SshKey => entry.secret_count += 1,
                     }
                 }
                 Ok(counts)

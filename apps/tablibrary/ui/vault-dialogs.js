@@ -37,6 +37,7 @@ import { $, PRESENCE_NAME, state } from "./state.js";
 import {
   defaultVeLabel,
   ensureVaultUnlockedThen,
+  isDeveloperSecretKind,
   openVaultUnlockDialog,
   refreshVaultEntriesInApp,
   renderPageCredentialPanels,
@@ -262,15 +263,20 @@ export function initVaultDialogs() {
     $("ve-error").textContent = "";
     const kind = $("ve-kind").value;
     const isNote = kind === "sensitive-note";
+    const isSecret = isDeveloperSecretKind(kind);
     const editId = $("ve-id").value || "";
     const rawUrl = $("ve-url").value.trim();
     const bindPageId = $("ve-page").value || "";
     if (!editId && !isNote && !$("ve-page-wrap").hidden && !bindPageId) {
-      $("ve-error").textContent = "Choose a saved page for this login.";
+      $("ve-error").textContent = isSecret
+        ? "Choose the saved page this secret belongs with."
+        : "Choose a saved page for this login.";
       return;
     }
     if (!isNote && rawUrl && !rawUrl.startsWith("https://")) {
-      $("ve-error").textContent = "Login URL must start with https://.";
+      $("ve-error").textContent = isSecret
+        ? "The URL must start with https://."
+        : "Login URL must start with https://.";
       return;
     }
     const existing = editId
@@ -303,15 +309,19 @@ export function initVaultDialogs() {
           kind,
           label,
           username: isNote ? null : ($("ve-user").value.trim() || null),
-          password: (isNote || kind === "sso")
+          password: (isNote || isSecret || kind === "sso")
             ? null
             : ($("ve-pass").value || null),
-          ...(isNote ? { secureNote: $("ve-note").value || null } : {
-            totp: $("ve-totp").value.trim() || null,
-          }),
+          ...(isNote ? { secureNote: $("ve-note").value || null } : isSecret
+            ? {
+              secret: (kind === "ssh-key"
+                ? $("ve-key").value
+                : $("ve-token").value.trim()) || null,
+            }
+            : { totp: $("ve-totp").value.trim() || null }),
           loginUrl: isNote ? null : (rawUrl || null),
           approvedOrigins: isNote ? [] : approvedOrigins,
-          matchPathPrefix: isNote ? null : (rawPath || null),
+          matchPathPrefix: (isNote || isSecret) ? null : (rawPath || null),
         },
         bindPageId: bindPageId || null,
         preferred: !editId && Boolean(bindPageId),

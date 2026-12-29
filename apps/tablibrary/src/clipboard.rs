@@ -6,7 +6,7 @@
 //! copy is kept, never the secret.
 
 use crate::model::LibraryError;
-use crate::vault::{CredentialStore, LoginTotp, VaultSession};
+use crate::vault::{CredentialStore, EntryKind, LoginTotp, VaultSession};
 use serde_json::{Value, json};
 use std::ops::RangeInclusive;
 use std::sync::Mutex;
@@ -193,8 +193,8 @@ impl Backend for SystemClipboard {
 const MAX_COPY_TEXT_BYTES: usize = 128 * 1024;
 
 /// Handles a dashboard or extension copy request in an unlocked session.
-/// `request` names an `entryId` and a `field` (`password`, `secureNote`, or
-/// `totp`, which copies the current one-time code), or carries `text` from a
+/// `request` names an `entryId` and a `field` (`password`, `secureNote`,
+/// `secret`, or `totp`, which copies the current one-time code), or carries `text` from a
 /// secure-note editor that may not be saved yet.
 pub fn copy_vault_secret(
     store: &CredentialStore,
@@ -244,6 +244,8 @@ fn entry_secret(
     let (value, name) = match field {
         "password" => (entry.password.take(), "password"),
         "secureNote" => (entry.secure_note.take(), "secure note"),
+        "secret" if entry.kind == EntryKind::SshKey => (entry.secret.take(), "SSH key"),
+        "secret" => (entry.secret.take(), "API token"),
         "totp" => {
             let seed = entry
                 .totp
@@ -255,7 +257,7 @@ fn entry_secret(
         }
         _ => {
             return Err(LibraryError::Validation(
-                "field must be 'password', 'secureNote', or 'totp'.".into(),
+                "field must be 'password', 'secureNote', 'secret', or 'totp'.".into(),
             ));
         }
     };
@@ -330,6 +332,7 @@ mod tests {
                     tenant_hint: None,
                     secure_note: None,
                     totp: None,
+                    secret: None,
                     created_at: String::new(),
                     updated_at: String::new(),
                 },
@@ -346,7 +349,7 @@ mod tests {
                 json!({ "entryId": entry.id, "field": "username" }),
                 &mut session
             ),
-            "field must be 'password', 'secureNote', or 'totp'."
+            "field must be 'password', 'secureNote', 'secret', or 'totp'."
         );
         assert_eq!(
             error(

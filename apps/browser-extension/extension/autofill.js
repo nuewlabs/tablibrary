@@ -176,6 +176,7 @@ export function classifyEntryForUrl(entry, pageUrl, currentPageIds = []) {
   const isLinkedToPage = Array.isArray(entry?.linkedPageIds) &&
     entry.linkedPageIds.some((id) => pageIdSet.has(id));
 
+  if (entry?.kind === "api-token" || entry?.kind === "ssh-key") return null;
   if (entry?.kind === "sensitive-note") {
     return isLinkedToPage
       ? { tier: "linked-note", reason: "Linked to this saved page" }

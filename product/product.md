@@ -226,6 +226,8 @@ On startup, `apps/tablibrary` initializes the library:
   [Page Notes & Linked Login Credentials](./decisions/and.261206.page-notes-and-credentials.md).
   Agents sign in to saved pages through MCP (`sign_in_to_page`) after a
   Touch ID / Windows Hello approval, without ever receiving the secret.
+  API tokens and SSH keys live with their pages, and `tablibrary run` hands
+  them to one command after the same approval.
   Credentials stay outside
   `notesMarkdown`, library exports, snapshots, and MCP responses; see
   [Credential Roadmap](./decisions/and.261229.credential-roadmap.md).

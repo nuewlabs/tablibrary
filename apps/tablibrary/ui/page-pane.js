@@ -45,6 +45,7 @@ import { $, IS_MAC, MOD_KEY, state } from "./state.js";
 import {
   lockVaultInApp,
   openVaultUnlockDialog,
+  pageCredentialTotal,
   renderPageCredentialPanels,
   setAppPwVisible,
   updateVaultUnlockMode,
@@ -56,7 +57,7 @@ export function loginPageIdsSet() {
   const counts = state.credStatus?.pageCounts || {};
   const set = new Set();
   for (const [pageId, entry] of Object.entries(counts)) {
-    if (entry && entry.loginCount > 0) set.add(pageId);
+    if (pageCredentialTotal(entry) > 0) set.add(pageId);
   }
   return set;
 }
@@ -427,7 +428,7 @@ export async function openPageDetails(
 // Opens Logins first, then Notes, then Secure notes, based on what the page has.
 export function defaultPagePanel(tab) {
   const counts = state.credStatus?.pageCounts?.[tab.libraryId];
-  if (counts?.loginCount) return "logins";
+  if (pageCredentialTotal(counts)) return "logins";
   if (hasNote(tab)) return "notes";
   return counts?.hasSensitiveNote ? "secure" : "logins";
 }

@@ -188,6 +188,24 @@ Your assistant can sign in to a saved page using the login linked to it, without
 
 TabLibrary opens the page in the browser it normally opens in, and asks you to approve with Touch ID or Windows Hello, naming the assistant, page, and login. If the vault is locked and Touch ID / Windows Hello unlock is on, that approval also unlocks it. The extension then fills and submits the form, including username-first forms, and the assistant hears only whether it worked. Each approval covers one sign-in and expires after two minutes.
 
+### API Tokens and SSH Keys (`tablibrary run`)
+
+Keep API tokens and SSH keys in the vault next to the page where you manage them, such as a provider's token settings page. Open the page's **Logins** tab, click **Add login**, and choose **API token** or **SSH key**. Each card copies the secret (cleared from the clipboard like a password) or a ready-made `tablibrary run` command.
+
+`tablibrary run` gives secrets to one command without writing them to your shell history or environment:
+
+```sh
+tablibrary run --env GITHUB_TOKEN="GitHub CI" -- gh repo list
+tablibrary run --file KEY="Deploy key" -- sh -c 'ssh -i "$KEY" deploy@host'
+```
+
+- `--env NAME=<entry>` sets `NAME` to a token. `--file NAME=<entry>` writes the secret to a file only you can read and sets `NAME` to its path; the file is deleted when the command exits.
+- `<entry>` is an entry's ID or its label, ignoring case.
+- Every run asks you to approve with Touch ID or Windows Hello, naming the variables and the program. The approval also unlocks the vault, so turn on Touch ID / Windows Hello unlock in **Vault settings** first; without it, `run` fails.
+- `run` exits with the command's exit code.
+
+Developer secrets never reach the browser extension, autofill, agents, the password health report, or CSV exports.
+
 ---
 
 ## How Smart Categorization Works

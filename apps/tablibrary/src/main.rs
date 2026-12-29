@@ -15,6 +15,8 @@ use tablibrary::paths::{
     AppConfig, AppPaths, DEFAULT_BACKUP_RETENTION, DEFAULT_DEV_PORT, DEFAULT_LIVE_PORT,
     default_repo_db_candidate, find_dev_assets_dir, find_repo_seed_candidates,
 };
+use tablibrary::presence::request_user_presence;
+use tablibrary::run::{RunRequest, SecretBinding, run_with_secrets};
 use tablibrary::server::{ServerConfig, probe_health, start_server, wait_for_shutdown_signal};
 #[cfg(target_os = "macos")]
 use tablibrary::service::executable_is_in_app_bundle;
@@ -195,6 +197,25 @@ enum Commands {
     },
     /// Run the native messaging stdio broker for the browser extension (invoked by browser)
     VaultHost {
+        #[command(flatten)]
+        location: LocationArgs,
+    },
+    /// Run a command with API tokens or SSH keys from the vault, after
+    /// Touch ID or Windows Hello approval
+    #[command(
+        after_help = "Examples:\n  tablibrary run --env GITHUB_TOKEN=\"GitHub CI\" -- gh repo list\n  tablibrary run --file KEY=\"Deploy key\" -- sh -c 'ssh -i \"$KEY\" deploy@host'"
+    )]
+    Run {
+        /// Set environment variable NAME to the token of an entry (ID or label)
+        #[arg(long = "env", value_name = "NAME=ENTRY")]
+        env: Vec<SecretBinding>,
+        /// Write an entry's secret to an owner-only file and set NAME to its
+        /// path; the file is deleted when the command exits
+        #[arg(long = "file", value_name = "NAME=ENTRY")]
+        file: Vec<SecretBinding>,
+        /// The command and its arguments
+        #[arg(last = true, required = true, value_name = "COMMAND")]
+        command: Vec<std::ffi::OsString>,
         #[command(flatten)]
         location: LocationArgs,
     },
@@ -614,6 +635,22 @@ fn run() -> Result<(), LibraryError> {
             let paths = location.paths(None)?;
             let store = CredentialStore::new(&paths.data_dir);
             run_native_messaging_loop(store)
+        }
+        Commands::Run {
+            env,
+            file,
+            command,
+            location,
+        } => {
+            let paths = location.paths(None)?;
+            let store = CredentialStore::new(&paths.data_dir);
+            let request = RunRequest {
+                env,
+                files: file,
+                command,
+            };
+            let code = run_with_secrets(&store, &paths.data_dir, &request, request_user_presence)?;
+            std::process::exit(code)
         }
     }
 }

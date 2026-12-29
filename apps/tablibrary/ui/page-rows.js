@@ -33,6 +33,7 @@ import { PALETTE } from "./palette.js";
 import { select } from "./render.js";
 import { highlight } from "./search.js";
 import { IS_MAC, MOD_KEY, state } from "./state.js";
+import { pageCredentialTotal, savedCountText } from "./vault-ui.js";
 import { workspaceById, workspaceDot } from "./workspaces.js";
 
 export function catHue(name) {
@@ -246,9 +247,11 @@ export function row(
   urlEl.dataset.tip = tab.url || "";
   const chips = el("span", "row-chips");
   const credCount = state.credStatus?.pageCounts?.[tab.libraryId];
-  if (credCount?.loginCount > 0) {
-    const count = credCount.loginCount;
-    const label = count === 1 ? "Login" : `${count} logins`;
+  const count = pageCredentialTotal(credCount);
+  if (count > 0) {
+    const label = credCount.loginCount === 1 && count === 1
+      ? "Login"
+      : savedCountText(credCount);
     const loginInd = rowIndicator(
       "login-ind",
       "key",

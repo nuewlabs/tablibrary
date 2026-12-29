@@ -422,6 +422,7 @@ impl VaultBroker {
         let (entries, bindings) = self.store.list_entries_and_bindings(session)?;
         let summaries: Vec<Value> = entries
             .into_iter()
+            .filter(|e| !e.kind.is_developer_secret())
             .map(|e| {
                 let linked_pages: Vec<String> = bindings
                     .iter()
@@ -604,7 +605,7 @@ impl VaultBroker {
         let entries = self.store.list_entries(session)?;
         let entry = entries
             .into_iter()
-            .find(|e| e.id == entry_id)
+            .find(|e| e.id == entry_id && !e.kind.is_developer_secret())
             .ok_or_else(|| LibraryError::NotFound(format!("Entry '{entry_id}' not found.")))?;
         Ok(json!({
             "id": entry.id,
@@ -627,6 +628,11 @@ impl VaultBroker {
             .session
             .as_mut()
             .ok_or_else(|| LibraryError::Validation("Vault is locked.".into()))?;
+        if req.get("field").and_then(Value::as_str) == Some("secret") {
+            return Err(LibraryError::Validation(
+                "Copy API tokens and SSH keys from the TabLibrary dashboard.".into(),
+            ));
+        }
         crate::clipboard::copy_vault_secret(&self.store, session, req)
     }
 
@@ -990,11 +996,18 @@ mod tests {
                     tenant_hint: Some("prod".into()),
                     secure_note: None,
                     totp: None,
+                    secret: None,
                     created_at: String::new(),
                     updated_at: String::new(),
                 },
             )
             .unwrap();
+        let token: crate::vault::EntryUpsert = serde_json::from_value(json!({
+            "id": "dev-token", "kind": "api-token", "label": "CI token",
+            "secret": "canary-dev-token-77"
+        }))
+        .unwrap();
+        store.upsert_entry(&mut s, token).unwrap();
         s.lock();
 
         let mut broker = VaultBroker::new(CredentialStore::with_test_kdf(dir.path()));
@@ -1105,6 +1118,18 @@ mod tests {
             "page-ux-1"
         );
         assert!(!all.to_string().contains("canary-fill-secret-55"));
+        assert!(!all.to_string().contains("dev-token"));
+        for (op, field) in [("get_entry_secret", None), ("copy_secret", Some("secret"))] {
+            let refused = broker.handle_message(&json!({
+                "op": op,
+                "pairingId": pairing_id,
+                "pairingToken": pairing_token,
+                "entryId": "dev-token",
+                "field": field
+            }));
+            assert_eq!(refused["ok"], false, "{op}");
+            assert!(!refused.to_string().contains("canary-dev-token-77"));
+        }
 
         let detail = broker.handle_message(&json!({
             "op": "get_entry_secret",
@@ -1424,6 +1449,7 @@ mod tests {
                     tenant_hint: None,
                     secure_note: None,
                     totp: None,
+                    secret: None,
                     created_at: String::new(),
                     updated_at: String::new(),
                 },

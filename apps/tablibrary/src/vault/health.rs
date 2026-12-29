@@ -75,7 +75,7 @@ pub fn password_health(entries: &[CredentialEntry]) -> Vec<EntryHealth> {
     }
     entries
         .iter()
-        .filter(|e| e.kind != EntryKind::SensitiveNote)
+        .filter(|e| matches!(e.kind, EntryKind::Login | EntryKind::Sso))
         .map(|e| {
             let password = login_password(e);
             EntryHealth {
@@ -174,6 +174,7 @@ mod tests {
             tenant_hint: None,
             secure_note: None,
             totp: totp.then(|| "otpauth://totp/?secret=X".into()),
+            secret: None,
             created_at: String::new(),
             updated_at: String::new(),
         }

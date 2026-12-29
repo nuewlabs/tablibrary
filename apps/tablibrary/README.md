@@ -62,7 +62,12 @@ tablibrary history | restore <id>
 tablibrary seed <path> | import <path>
 tablibrary mcp [--allow-writes] [--print-config]
 tablibrary vault status | init | install-host | backup <path> | restore <path> [--replace] [--entries-only] | pairings | revoke-pairing <id>
+tablibrary run [--env NAME=<entry>]... [--file NAME=<entry>]... -- <command>
 ```
+
+`run` passes API tokens and SSH keys from the vault to one command after a
+Touch ID or Windows Hello approval; see the
+[User Guide](USER_GUIDE.md#api-tokens-and-ssh-keys-tablibrary-run).
 
 ### Dev mode (`127.0.0.1:8766`, isolated DB)
 

@@ -81,6 +81,11 @@ impl CredentialStore {
             Some(raw) => Some(validate_manager_item_uri(manager, raw)?),
             None => None,
         };
+        if kind.is_developer_secret() {
+            return Err(LibraryError::Validation(
+                "API tokens and SSH keys are kept in the built-in vault.".into(),
+            ));
+        }
         if matches!(kind, EntryKind::Login | EntryKind::Sso) && norm_login_url.is_none() {
             return Err(LibraryError::Validation(
                 "An HTTPS login destination URL is required for login links.".into(),

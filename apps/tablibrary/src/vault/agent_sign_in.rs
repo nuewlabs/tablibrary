@@ -326,6 +326,7 @@ mod tests {
             tenant_hint: None,
             secure_note: None,
             totp: None,
+            secret: None,
             created_at: String::new(),
             updated_at: String::new(),
         }

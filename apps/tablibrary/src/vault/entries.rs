@@ -48,7 +48,7 @@ pub(super) fn normalize_entry(entry: &mut CredentialEntry) -> Result<(), Library
     };
     entry.totp = match entry.totp.take().map(Zeroizing::new) {
         Some(raw) if !raw.trim().is_empty() => {
-            if entry.kind == EntryKind::SensitiveNote {
+            if !matches!(entry.kind, EntryKind::Login | EntryKind::Sso) {
                 return Err(LibraryError::Validation(
                     "Only logins can store a one-time code secret.".into(),
                 ));
@@ -57,7 +57,10 @@ pub(super) fn normalize_entry(entry: &mut CredentialEntry) -> Result<(), Library
         }
         _ => None,
     };
-    Ok(())
+    if entry.kind.is_developer_secret() {
+        entry.match_path_prefix = None;
+    }
+    super::dev_secrets::normalize_secret(entry)
 }
 
 fn upsert_page_binding(
@@ -114,6 +117,7 @@ pub(super) fn rebuild_page_counts(
         match kind {
             EntryKind::Login | EntryKind::Sso => entry.login_count += 1,
             EntryKind::SensitiveNote => entry.has_sensitive_note = true,
+            EntryKind::ApiToken | EntryKind::SshKey => entry.secret_count += 1,
         }
     }
     counts

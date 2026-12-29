@@ -2064,6 +2064,7 @@ fn credentials_http_metadata_external_links_and_vault_canary_isolation() {
                 tenant_hint: None,
                 secure_note: Some("canary-secret-note-808".into()),
                 totp: None,
+                secret: None,
                 created_at: String::new(),
                 updated_at: String::new(),
             },

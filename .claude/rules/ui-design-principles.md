@@ -93,7 +93,9 @@ paths:
   place Copy username (`copy`), Copy password (`key`), Copy one-time code
   (`timer`, only when the login stores a setup key), and Edit (`edit`) as
   right-aligned icon-only buttons with tooltips (without duplicating the page's
-  browser profile strip or Vault lock control).
+  browser profile strip or Vault lock control). API token and SSH key cards
+  lead with their label and a kind pill, and offer Copy API token / Copy SSH
+  key (`key`), Copy run command (`terminal`), and Edit.
 - **Clean site tiles:** Site tiles show cached favicons or theme-adapted letter
   tiles. Page-type icons (PR, document) appear on nested domain-group rows
   where the repeated site icon is omitted.

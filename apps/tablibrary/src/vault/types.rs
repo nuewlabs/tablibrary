@@ -100,6 +100,16 @@ pub enum EntryKind {
     Login,
     Sso,
     SensitiveNote,
+    ApiToken,
+    SshKey,
+}
+
+impl EntryKind {
+    /// API tokens and SSH keys: handed to a command by `tablibrary run`,
+    /// never filled into web pages.
+    pub fn is_developer_secret(&self) -> bool {
+        matches!(self, EntryKind::ApiToken | EntryKind::SshKey)
+    }
 }
 
 /// Non-secret page summary used only to show generic row/tab counts while locked.
@@ -108,6 +118,8 @@ pub enum EntryKind {
 pub struct PageCredentialCount {
     pub login_count: usize,
     pub has_sensitive_note: bool,
+    #[serde(default)]
+    pub secret_count: usize,
 }
 
 /// Non-secret local dashboard card summary for a vault entry linked to a page.
@@ -337,6 +349,9 @@ pub struct CredentialEntry {
     /// One-time code secret as a canonical `otpauth://totp/` URI.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub totp: Option<String>,
+    /// The API token or SSH private key of a developer secret.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -354,6 +369,9 @@ impl Drop for CredentialEntry {
         }
         if let Some(ref mut t) = self.totp {
             t.zeroize();
+        }
+        if let Some(ref mut s) = self.secret {
+            s.zeroize();
         }
     }
 }
@@ -385,6 +403,8 @@ pub struct EntryUpsert {
     pub secure_note: Option<Option<String>>,
     #[serde(default, deserialize_with = "present")]
     pub totp: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    pub secret: Option<Option<String>>,
 }
 
 /// Marks a field as sent, keeping `null` apart from an omitted field.
@@ -454,6 +474,7 @@ impl EntryUpsert {
                 stored.and_then(|s| s.secure_note.as_ref()),
             ),
             totp: merged(&mut self.totp, stored.and_then(|s| s.totp.as_ref())),
+            secret: merged(&mut self.secret, stored.and_then(|s| s.secret.as_ref())),
             created_at: stored.map(|s| s.created_at.clone()).unwrap_or_default(),
             updated_at: String::new(),
         })
@@ -476,6 +497,7 @@ impl From<CredentialEntry> for EntryUpsert {
             tenant_hint: Some(entry.tenant_hint.take()),
             secure_note: Some(entry.secure_note.take()),
             totp: Some(entry.totp.take()),
+            secret: Some(entry.secret.take()),
         }
     }
 }
@@ -487,6 +509,7 @@ impl Drop for EntryUpsert {
             &mut self.pending_password,
             &mut self.secure_note,
             &mut self.totp,
+            &mut self.secret,
         ] {
             if let Some(Some(value)) = secret {
                 value.zeroize();
