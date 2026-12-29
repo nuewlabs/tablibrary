@@ -333,6 +333,39 @@ commands, with blank lines for writing where the kit is kept and the
 passphrases by hand. Make a new kit after changing important entries; a kit
 does not update itself.
 
+### Use more than one computer
+
+TabLibrary has no sync service: each computer keeps its own library and vault.
+To move between computers, hand the library over with backups and use one
+computer at a time.
+
+Never keep the data folder in Dropbox, iCloud Drive, OneDrive, or Google
+Drive, and never point two computers' `TABLIBRARY_HOME` at the same folder.
+The background service keeps `tablibrary.db` and its write-ahead log open, so
+a sync client can copy a half-written database, and two computers writing the
+same files leave conflicted copies that lose changes. Browser profiles in
+`config.json`, extension pairings, and Touch ID / Windows Hello unlock belong
+to one computer and do not move.
+
+1. On the computer you are leaving, run `tablibrary backup`, copy the file it
+   reports into a folder you sync, and run
+   `tablibrary vault backup <synced folder>/tablibrary.vault.backup`.
+2. On the computer you are moving to, close the extension and run
+   `tablibrary service stop`. Keep a copy of its vault with
+   `tablibrary vault backup <path>`, because restoring replaces it.
+3. Run `tablibrary migrate-db --from <synced folder>/<library backup>.db --force`;
+   the database it replaces is saved under `backups/` first. Then run
+   `tablibrary vault restore --replace <synced folder>/tablibrary.vault.backup`
+   and enter the master passphrase of the computer you left.
+4. Run `tablibrary service start`, unlock, and check a login on its page.
+   Turn on Touch ID / Windows Hello unlock and pair the extension again if
+   needed, then delete the handoff files you no longer need.
+
+Changes made on the receiving computer since its last handoff are replaced.
+The vault backup stays encrypted with the master passphrase. The library
+backup holds pages and ordinary notes in plaintext, so your sync provider
+can read it; move it another way if that matters.
+
 ## Add pages from open Chrome/Edge windows
 
 1. Install (or update) the
