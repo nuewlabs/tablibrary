@@ -45,7 +45,7 @@ strengthens that edge comes first.
 | Agents use logins without seeing them | — | ✓ (1Password for Agents) | Shipped (§3.2) |
 | Developer secrets (API tokens, SSH keys) | — | ✓ | Shipped (§3.3) |
 | Copied passwords cleared automatically | ✓ | ✓ | Shipped (§3.1) |
-| Passkeys | ✓ | ✓ | Missing |
+| Passkeys | ✓ | ✓ | Shipped: hints (§3.4) |
 | Emergency access | ✓ | — | Shipped: emergency kit (§3.4) |
 | Address and card form fill | ✓ | ✓ | Missing |
 | Sync, sharing, family vaults, mobile apps | ✓ | ✓ | Out of scope |
@@ -182,8 +182,13 @@ page has, next to its login count, so the library shows them while locked.
   the kit's file name, the data folder, the backup and restore commands, and
   blank lines for writing where the kit is stored and the passphrases by
   hand; it never prints a secret.
-- **Passkey hints:** mark pages whose sites support passkeys, using a list
-  bundled with each release.
+- **Passkey hints (shipped):** each release bundles the Passkeys Directory
+  list (CC BY 4.0, credited in `THIRD-PARTY-NOTICES.md`), refreshed by
+  `ops/release/update-passkey-sites.js`. The page pane's Logins tab names a
+  site that accepts a passkey for sign-in or as a second step, with a link to
+  its setup guide, and the health report adds **Passkey available** for
+  logins on sites that accept one for sign-in. A page matches when its host or
+  a parent domain is listed; the lookup makes no network request.
 - **More than one device:** document keeping the encrypted vault and library
   in a folder the person syncs themselves before writing any sync code.
 
@@ -229,6 +234,7 @@ without seeing the password.
 | SSH keys for commands | Owner-only temporary files (`--file`), deleted on exit. |
 | Emergency kit format | One offline HTML file that decrypts with the browser's WebCrypto. |
 | Emergency kit contents | Every vault entry, including secure notes and developer secrets. |
+| Passkey list | Passkeys Directory (CC BY 4.0), bundled and refreshed by a script before each release. |
 
 ## 6. Sources
 

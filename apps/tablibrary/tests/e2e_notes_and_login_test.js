@@ -1441,6 +1441,19 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
       tabCount: "2",
     },
   );
+  // The bundled passkey list is served with the dashboard; the local mock
+  // site gets no hint.
+  assert.deepEqual(
+    await browser.evaluate(`(async () => {
+      const m = await import("/ui/passkeys.js");
+      const sites = await m.loadPasskeySites();
+      return {
+        github: m.passkeySupportFor("https://github.com/login", sites)?.signIn,
+        hint: document.getElementById("logins-passkey-hint").hidden,
+      };
+    })()`),
+    { github: true, hint: true },
+  );
   // The emergency kit is encrypted by the server and opens offline in a
   // browser with its own passphrase.
   await browser.evaluate(`(() => {

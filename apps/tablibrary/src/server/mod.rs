@@ -241,6 +241,16 @@ const STATIC_ASSETS: &[(&str, &str, &[u8])] = &[
         include_bytes!("../../ui/vault-emergency-kit.js"),
     ),
     (
+        "ui/passkeys.js",
+        JS_MIME,
+        include_bytes!("../../ui/passkeys.js"),
+    ),
+    (
+        "ui/passkey-sites.json",
+        "application/json; charset=utf-8",
+        include_bytes!("../../ui/passkey-sites.json"),
+    ),
+    (
         "ui/browser-profiles.js",
         JS_MIME,
         include_bytes!("../../ui/browser-profiles.js"),

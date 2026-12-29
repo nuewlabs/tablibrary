@@ -382,6 +382,13 @@ configured port (default `8765`). Titles and full URLs can contain private
 information; treat the database and JSON exports accordingly. The app renders
 URLs as text and only makes HTTP(S) pages clickable.
 
+Passkey hints come from the Passkeys Directory list bundled in
+`ui/passkey-sites.json` (CC BY 4.0), so looking up a page sends nothing. The
+Logins tab names a site that accepts a passkey and links to its setup guide;
+the health report marks logins on those sites with **Passkey available**.
+Refresh the list before a release with
+`deno run --allow-net=passkeys-api.2fa.directory --allow-write=apps/tablibrary/ui/passkey-sites.json ops/release/update-passkey-sites.js`.
+
 ## Tests
 
 ```sh

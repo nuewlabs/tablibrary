@@ -298,6 +298,9 @@ listing.
 - [ ] Confirm the latest release link opens the published release and lists
       the expected downloads. Link to the Chrome Web Store only after the
       listing is live and a store-installed copy passes a smoke test.
+- [ ] Refresh the bundled passkey list with
+      `deno run --allow-net=passkeys-api.2fa.directory --allow-write=apps/tablibrary/ui/passkey-sites.json ops/release/update-passkey-sites.js`
+      and review the diff.
 - [ ] Close the pending sprint gates with evidence, then publish launch posts.
 
 The release workflow does not change repository visibility, upload to browser
