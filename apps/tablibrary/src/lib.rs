@@ -15,6 +15,7 @@ pub mod pages;
 pub mod paths;
 pub mod presence;
 pub mod query;
+pub mod run;
 pub mod server;
 pub mod service;
 pub mod storage;

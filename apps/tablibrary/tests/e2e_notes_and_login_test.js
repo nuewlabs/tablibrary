@@ -1391,6 +1391,56 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
       actions: ["Copy username", "Copy password", "Edit login"],
     },
   );
+  // API tokens are added from the same dialog and listed with the page's logins.
+  await browser.evaluate(`(() => {
+      document.getElementById("logins-add-btn").click();
+      document.querySelector('[data-ve-kind="api-token"]').click();
+    })()`);
+  await browser.waitFor('document.getElementById("vault-entry-dialog").open');
+  assert.deepEqual(
+    await browser.evaluate(`({
+        title: document.getElementById("ve-title").textContent,
+        password: document.getElementById("ve-pass-wrap").hidden,
+        token: document.getElementById("ve-token-wrap").hidden,
+        totp: document.getElementById("ve-totp-wrap").hidden,
+        user: document.getElementById("ve-user-label").textContent,
+        labelOpen: !document.getElementById("ve-adv-box").hidden,
+      })`),
+    {
+      title: "New API token",
+      password: true,
+      token: false,
+      totp: true,
+      user: "Account (optional)",
+      labelOpen: true,
+    },
+  );
+  await browser.evaluate(`(() => {
+    document.getElementById("ve-label").value = "CI token";
+    document.getElementById("ve-token").value = "  synthetic-api-token  ";
+    document.querySelector('#ve-form button[type="submit"]').click();
+  })()`);
+  await browser.waitFor(
+    '!document.getElementById("vault-entry-dialog").open && document.querySelectorAll("#logins-builtin-view .external-link-card").length === 2',
+  );
+  assert.deepEqual(
+    await browser.evaluate(`(() => {
+      const card = [...document.querySelectorAll("#logins-builtin-view .external-link-card")]
+        .find((c) => c.textContent.includes("CI token"));
+      return {
+        title: card.querySelector(".login-card-title-text")?.textContent,
+        pills: [...card.querySelectorAll(".notes-meta-pill")].map((p) => p.textContent),
+        actions: [...card.querySelectorAll(".login-card-actions button")].map((b) => b.dataset.tip),
+        tabCount: document.getElementById("page-tab-logins-count").textContent,
+      };
+    })()`),
+    {
+      title: "CI token",
+      pills: ["API token"],
+      actions: ["Copy API token", "Copy run command", "Edit API token"],
+      tabCount: "2",
+    },
+  );
   // Authenticator setup shows a scannable QR code with the setup key as a fallback.
   await browser.evaluate(
     'document.getElementById("vault-totp-setup-btn").click()',
@@ -1528,7 +1578,7 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
     await browser.evaluate(
       '[...document.querySelectorAll(".row-chips .row-ind")].map((b) => b.dataset.tip)',
     ),
-    ["Login", "Note", "Secure note"],
+    ["1 login, 1 developer secret", "Note", "Secure note"],
   );
   // Top-right vault lock button reflects locked state with simple tooltip.
   assert.deepEqual(

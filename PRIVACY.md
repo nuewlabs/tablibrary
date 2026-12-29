@@ -24,6 +24,10 @@ that sends data.
   (`credential-settings.json`), password-manager page associations
   (`external-links.json`), and device-local extension pairings
   (`vault-pairings.json`).
+- Secrets you hand to a command with `tablibrary run --file`, in owner-only
+  files under the data folder's `run/` directory. Each file is deleted when
+  the command exits; a file left behind because TabLibrary was stopped first
+  is deleted by the next `tablibrary run` once it is a day old.
 - Snapshots of your library, site icons, and settings.
 - The names of your browser profiles and the email address each profile is
   signed in with. The app reads them from your browsers' own files so it can

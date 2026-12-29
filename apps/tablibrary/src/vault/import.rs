@@ -184,7 +184,7 @@ pub(super) fn analyze(csv: &str, existing: &[CredentialEntry]) -> Result<Analysi
     let mut seen: HashSet<(String, String)> = HashSet::new();
     for e in existing
         .iter()
-        .filter(|e| e.kind != EntryKind::SensitiveNote)
+        .filter(|e| matches!(e.kind, EntryKind::Login | EntryKind::Sso))
     {
         let origins: Vec<Option<String>> = if e.approved_origins.is_empty() {
             vec![None]
@@ -263,6 +263,7 @@ pub(super) fn analyze(csv: &str, existing: &[CredentialEntry]) -> Result<Analysi
             tenant_hint: None,
             secure_note: cell(row, columns.note),
             totp,
+            secret: None,
             created_at: String::new(),
             updated_at: String::new(),
         };
@@ -379,6 +380,7 @@ mod tests {
             tenant_hint: None,
             secure_note: None,
             totp: None,
+            secret: None,
             created_at: String::new(),
             updated_at: String::new(),
         }

@@ -166,6 +166,7 @@ mod tests {
                 "otpauth://totp/?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&algorithm=SHA1&digits=6&period=30"
                     .into(),
             ),
+            secret: None,
             created_at: String::new(),
             updated_at: String::new(),
         }

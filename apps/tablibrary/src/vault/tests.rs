@@ -138,6 +138,59 @@ fn updates_keep_fields_the_editor_omits_and_clear_explicit_nulls() {
     );
 }
 
+#[test]
+fn developer_secrets_keep_their_value_on_edit_and_stay_out_of_login_features() {
+    let dir = TempDir::new().unwrap();
+    let store = CredentialStore::with_test_kdf(dir.path());
+    let (_, mut session) = store
+        .init_vault("synthetic master passphrase", fast_kdf())
+        .unwrap();
+    let upsert =
+        |value: serde_json::Value| -> EntryUpsert { serde_json::from_value(value).unwrap() };
+    store
+        .upsert_entry_with_binding(
+            &mut session,
+            upsert(serde_json::json!({
+                "id": "gh", "kind": "api-token", "label": "GitHub CI",
+                "username": "ci-bot", "secret": "ghp_synthetic_token",
+                "loginUrl": "https://github.com/settings/tokens",
+            })),
+            Some(("page-1", false)),
+        )
+        .unwrap();
+    let renamed = store
+        .upsert_entry(
+            &mut session,
+            upsert(serde_json::json!({ "id": "gh", "label": "GitHub deploy" })),
+        )
+        .unwrap();
+    assert_eq!(renamed.secret.as_deref(), Some("ghp_synthetic_token"));
+    assert_eq!(renamed.password, None);
+
+    let with_code = store.upsert_entry(
+        &mut session,
+        upsert(serde_json::json!({ "id": "gh", "totp": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ" })),
+    );
+    assert!(with_code.is_err(), "{with_code:?}");
+    let emptied = store.upsert_entry(
+        &mut session,
+        upsert(serde_json::json!({ "id": "gh", "secret": null })),
+    );
+    assert!(emptied.is_err(), "{emptied:?}");
+
+    let counts = store.public_page_counts().unwrap();
+    assert_eq!(counts["page-1"].login_count, 0);
+    assert_eq!(counts["page-1"].secret_count, 1);
+    let entries = store.list_entries(&mut session).unwrap();
+    assert!(password_health(&entries).is_empty());
+    assert!(
+        store
+            .entries_for_origin(&mut session, "https://github.com")
+            .unwrap()
+            .is_empty()
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn vault_write_limits_and_io_failure_preserve_existing_commit() {
@@ -473,6 +526,7 @@ fn vault_encrypts_at_rest_supports_recovery_totp_replay_and_backup_restore() {
                 tenant_hint: Some("prod-us".into()),
                 secure_note: Some("canary-sensitive-note-772".into()),
                 totp: None,
+                secret: None,
                 created_at: String::new(),
                 updated_at: String::new(),
             },

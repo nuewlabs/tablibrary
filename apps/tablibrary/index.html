@@ -954,10 +954,12 @@
           <div id="ve-kind-row" class="notes-seg" role="group" aria-label="Credential kind">
             <button type="button" data-ve-kind="login" aria-pressed="true">Login</button>
             <button type="button" data-ve-kind="sso" aria-pressed="false">SSO</button>
+            <button type="button" data-ve-kind="api-token" aria-pressed="false">API token</button>
+            <button type="button" data-ve-kind="ssh-key" aria-pressed="false">SSH key</button>
           </div>
 
           <label id="ve-user-wrap" class="vault-form-field">
-            <span>Username or email</span>
+            <span id="ve-user-label">Username or email</span>
             <input id="ve-user" type="text" autocomplete="off" placeholder="name@example.com">
           </label>
 
@@ -976,6 +978,16 @@
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z"/></svg>
               </button>
             </div>
+          </label>
+
+          <label id="ve-token-wrap" class="vault-form-field" hidden>
+            <span>API token</span>
+            <input id="ve-token" type="password" autocomplete="off" spellcheck="false" placeholder="Paste the token">
+          </label>
+
+          <label id="ve-key-wrap" class="vault-form-field" hidden>
+            <span>SSH private key</span>
+            <textarea id="ve-key" class="ve-key" rows="6" autocomplete="off" spellcheck="false" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea>
           </label>
 
           <label id="ve-totp-wrap" class="vault-form-field">
@@ -1007,7 +1019,7 @@
               <input id="ve-label" type="text" maxlength="160" placeholder="Optional — defaults to page name">
             </label>
             <label id="ve-url-wrap" class="vault-form-field">
-              <span>Approved HTTPS login URL</span>
+              <span id="ve-url-label">Approved HTTPS login URL</span>
               <input id="ve-url" type="url" placeholder="https://login.example.com/sign-in">
             </label>
             <label id="ve-path-wrap" class="vault-form-field">

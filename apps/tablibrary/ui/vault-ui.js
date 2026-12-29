@@ -302,12 +302,63 @@ function populateVaultEntryPageSelect(selectedPageId = "") {
   select.value = selectedPageId || "";
 }
 
+/** API tokens and SSH keys: handed to commands by `tablibrary run`, never
+ * filled into web pages. */
+export function isDeveloperSecretKind(kind) {
+  return kind === "api-token" || kind === "ssh-key";
+}
+
+const KIND_NOUNS = {
+  "sso": "SSO login",
+  "sensitive-note": "secure note",
+  "api-token": "API token",
+  "ssh-key": "SSH key",
+};
+
+function kindNoun(kind) {
+  return KIND_NOUNS[kind] || "login";
+}
+
+/** Logins plus API tokens and SSH keys linked to a page; all show in its
+ * Logins tab. */
+export function pageCredentialTotal(counts) {
+  return (counts?.loginCount || 0) + (counts?.secretCount || 0);
+}
+
+/** "2 logins", "1 developer secret", or "1 login, 2 developer secrets". */
+export function savedCountText(counts) {
+  const logins = counts?.loginCount || 0;
+  const secrets = counts?.secretCount || 0;
+  return [
+    logins ? `${logins} ${logins === 1 ? "login" : "logins"}` : "",
+    secrets
+      ? `${secrets} developer ${secrets === 1 ? "secret" : "secrets"}`
+      : "",
+  ].filter(Boolean).join(", ");
+}
+
 export function setVeAdvOpen(open) {
-  const isNote = $("ve-kind").value === "sensitive-note";
+  const kind = $("ve-kind").value;
+  const isNote = kind === "sensitive-note";
   $("ve-adv-toggle").hidden = isNote;
   $("ve-adv-box").hidden = isNote || !open;
   $("ve-adv-toggle").textContent = (open ? "▾ " : "▸ ") +
-    "Label, URL & path scope (optional)";
+    (isDeveloperSecretKind(kind)
+      ? "Label & where it's managed (optional)"
+      : "Label, URL & path scope (optional)");
+}
+
+/** A `tablibrary run` command line that hands this entry to a command: an
+ * environment variable named after the label for tokens, or a temporary
+ * file path for SSH keys. */
+export function runCommandFor(entry) {
+  const fallback = entry.kind === "ssh-key" ? "SSH_KEY" : "API_TOKEN";
+  let name = String(entry.label || "").toUpperCase()
+    .replace(/[^A-Z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "") || fallback;
+  if (/^[0-9]/.test(name)) name = `_${name}`;
+  const flag = entry.kind === "ssh-key" ? "--file" : "--env";
+  return `tablibrary run ${flag} ${name}=${entry.id} -- `;
 }
 
 function updateVePageDisplay(pageId, { pageContextLocked = false } = {}) {
@@ -328,8 +379,9 @@ export function defaultVeLabel(kind, rawUrl, pageId) {
   const page = pageId
     ? allPagesFlatForVaultSelect().find((p) => p.libraryId === pageId)
     : null;
-  if (kind === "sensitive-note") {
-    return page ? `Secure note — ${page.title.slice(0, 120)}` : "Secure note";
+  if (kind === "sensitive-note" || isDeveloperSecretKind(kind)) {
+    const noun = kind === "sensitive-note" ? "Secure note" : KIND_NOUNS[kind];
+    return page ? `${noun} — ${page.title.slice(0, 120)}` : noun;
   }
   if (page?.title) return page.title.slice(0, 160);
   if (rawUrl) {
@@ -346,18 +398,36 @@ export function updateVeFormFields() {
   const kind = $("ve-kind").value;
   const isNote = kind === "sensitive-note";
   const isSso = kind === "sso";
+  const isSecret = isDeveloperSecretKind(kind);
+  const editing = Boolean($("ve-id").value);
+  if (!editing) $("ve-title").textContent = `New ${kindNoun(kind)}`;
   $("ve-kind-row").hidden = isNote;
   for (const b of $("ve-kind-row").querySelectorAll("[data-ve-kind]")) {
     b.setAttribute("aria-pressed", String(b.dataset.veKind === kind));
+    // A saved entry switches only within its family: login and SSO, or
+    // API token and SSH key.
+    b.hidden = editing &&
+      isDeveloperSecretKind(b.dataset.veKind) !== isSecret;
   }
   $("ve-user-wrap").hidden = isNote;
-  $("ve-pass-wrap").hidden = isNote || isSso;
-  $("ve-totp-wrap").hidden = isNote;
+  $("ve-user-label").textContent = isSecret
+    ? "Account (optional)"
+    : "Username or email";
+  $("ve-user").placeholder = isSecret ? "e.g. ci-bot" : "name@example.com";
+  $("ve-pass-wrap").hidden = isNote || isSso || isSecret;
+  $("ve-token-wrap").hidden = kind !== "api-token";
+  $("ve-key-wrap").hidden = kind !== "ssh-key";
+  $("ve-totp-wrap").hidden = isNote || isSecret;
   $("ve-url-wrap").hidden = isNote;
-  $("ve-path-wrap").hidden = isNote;
+  $("ve-url-label").textContent = isSecret
+    ? "Where it's managed (HTTPS URL)"
+    : "Approved HTTPS login URL";
+  $("ve-path-wrap").hidden = isNote || isSecret;
   $("ve-note-label-wrap").hidden = !isNote;
   $("ve-note-wrap").hidden = !isNote;
-  setVeAdvOpen(!isNote && !$("ve-adv-box").hidden);
+  setVeAdvOpen(
+    !isNote && (!$("ve-adv-box").hidden || (isSecret && !editing)),
+  );
   const fallback = defaultVeLabel(kind, $("ve-url").value, $("ve-page").value);
   $("ve-label").placeholder = `Optional — defaults to "${fallback}"`;
   $("ve-note-label").placeholder = `Optional — defaults to "${fallback}"`;
@@ -399,6 +469,8 @@ export async function openVaultEntryDialog({
       $("ve-user").value = full.username || "";
       $("ve-pass").value = full.password || "";
       $("ve-totp").value = full.totp || "";
+      $("ve-token").value = full.kind === "api-token" ? full.secret || "" : "";
+      $("ve-key").value = full.kind === "ssh-key" ? full.secret || "" : "";
       $("ve-note").value = full.secureNote || "";
       $("ve-url").value = full.loginUrl || full.approvedOrigins?.[0] || "";
       $("ve-path").value = full.matchPathPrefix || "";
@@ -423,6 +495,8 @@ export async function openVaultEntryDialog({
     $("ve-user").value = "";
     $("ve-pass").value = "";
     $("ve-totp").value = "";
+    $("ve-token").value = "";
+    $("ve-key").value = "";
     $("ve-note").value = "";
     const httpsDefault = defaultUrl && defaultUrl.startsWith("https://")
       ? defaultUrl
@@ -433,18 +507,21 @@ export async function openVaultEntryDialog({
     updateVePageDisplay(defaultPageId, {
       pageContextLocked: Boolean(defaultPageId),
     });
-    $("ve-title").textContent = kind === "sensitive-note"
-      ? "New secure note"
-      : "New login";
     $("ve-submit").textContent = "Save";
     $("ve-delete-btn").hidden = true;
-    setVeAdvOpen(kind !== "sensitive-note" && !httpsDefault);
+    setVeAdvOpen(
+      kind !== "sensitive-note" &&
+        (!httpsDefault || isDeveloperSecretKind(kind)),
+    );
     updateVeFormFields();
   }
 
   const dlg = $("vault-entry-dialog");
   if (!dlg.open) dlg.showModal();
-  if ($("ve-kind").value === "sensitive-note") $("ve-note").focus();
+  const focusKind = $("ve-kind").value;
+  if (focusKind === "sensitive-note") $("ve-note").focus();
+  else if (focusKind === "api-token") $("ve-token").focus();
+  else if (focusKind === "ssh-key") $("ve-key").focus();
   else $("ve-user").focus();
 }
 
@@ -455,13 +532,13 @@ export async function copyVaultSecret(request, noun) {
   toast(`Copied ${noun} · clears in ${res.clearAfterSeconds}s`);
 }
 
-async function copyVaultEntrySecret(entryId, field) {
+async function copyVaultEntrySecret(entryId, field, noun = "") {
   try {
     if (field !== "username") {
       const nouns = { note: "secure note", totp: "one-time code" };
       await copyVaultSecret(
         { entryId, field: field === "note" ? "secureNote" : field },
-        nouns[field] || field,
+        noun || nouns[field] || field,
       );
       return;
     }
@@ -509,9 +586,12 @@ function buildAppVaultCard(
   const diffHost = host && host.toLowerCase() !== pageHost.toLowerCase()
     ? host
     : "";
-  const primaryText = username || customLabel ||
-    (entry.kind === "sso" ? "SSO login" : "Saved login");
-  const subParts = [
+  const isSecret = isDeveloperSecretKind(entry.kind);
+  const primaryText = isSecret
+    ? rawLabel || KIND_NOUNS[entry.kind]
+    : username || customLabel ||
+      (entry.kind === "sso" ? "SSO login" : "Saved login");
+  const subParts = isSecret ? [username, diffHost].filter(Boolean) : [
     username ? customLabel : "",
     diffHost,
     entry.matchPathPrefix || "",
@@ -522,8 +602,10 @@ function buildAppVaultCard(
   const meta = el("div", "login-card-meta");
   const title = el("span", "login-card-title");
   title.append(el("span", "login-card-title-text", primaryText));
-  if (entry.kind === "sso") {
-    title.append(el("span", "notes-meta-pill", "SSO"));
+  if (entry.kind === "sso" || isSecret) {
+    title.append(
+      el("span", "notes-meta-pill", isSecret ? KIND_NOUNS[entry.kind] : "SSO"),
+    );
   }
   meta.append(title);
   if (subParts.length) {
@@ -543,7 +625,29 @@ function buildAppVaultCard(
     btn.addEventListener("click", onClick);
     return btn;
   };
-  if (entry.username) {
+  if (isSecret) {
+    const noun = KIND_NOUNS[entry.kind];
+    actions.append(
+      iconAct(
+        iconSvg("key"),
+        `Copy ${noun}`,
+        () => copyVaultEntrySecret(entry.id, "secret", noun),
+      ),
+      iconAct(
+        iconSvg("terminal"),
+        "Copy run command",
+        async () => {
+          try {
+            await navigator.clipboard.writeText(runCommandFor(entry));
+            toast("Copied run command · add your command after --");
+          } catch (error) {
+            toast(error.message);
+          }
+        },
+      ),
+    );
+  }
+  if (entry.username && !isSecret) {
     actions.append(
       iconAct(
         iconSvg("copy"),
@@ -573,7 +677,7 @@ function buildAppVaultCard(
   actions.append(
     iconAct(
       iconSvg("edit"),
-      "Edit login",
+      isSecret ? `Edit ${KIND_NOUNS[entry.kind]}` : "Edit login",
       () =>
         openVaultEntryDialog({
           kind: entry.kind,
@@ -739,17 +843,16 @@ export function renderPageCredentialPanels() {
     loginCount: 0,
     hasSensitiveNote: false,
   };
+  const savedCount = pageCredentialTotal(pageCount);
   const linkedEntries = Array.isArray(status.pageEntries?.[tab.libraryId])
     ? status.pageEntries[tab.libraryId]
     : [];
-  const linkedLogins = linkedEntries.filter(
-    (e) => e.kind === "login" || e.kind === "sso",
-  );
+  const linkedLogins = linkedEntries.filter((e) => e.kind !== "sensitive-note");
   const linkedNotes = linkedEntries.filter((e) => e.kind === "sensitive-note");
   const pill = $("page-tab-logins-count");
-  if (pageCount.loginCount > 0) {
+  if (savedCount > 0) {
     pill.hidden = false;
-    pill.textContent = String(pageCount.loginCount);
+    pill.textContent = String(savedCount);
   } else {
     pill.hidden = true;
   }
@@ -830,10 +933,8 @@ export function renderPageCredentialPanels() {
         }
       }
     } else if (!linkedLogins.length) {
-      const msg = pageCount.loginCount > 0
-        ? `${pageCount.loginCount} ${
-          pageCount.loginCount === 1 ? "login" : "logins"
-        } saved. Unlock to view or manage.`
+      const msg = savedCount > 0
+        ? `${savedCountText(pageCount)} saved. Unlock to view or manage.`
         : "No logins saved for this page yet.";
       nodes.push(el("p", "logins-empty-inline", msg));
     } else {
@@ -852,17 +953,26 @@ export function renderPageCredentialPanels() {
         const diffHost = host && host.toLowerCase() !== pageHost.toLowerCase()
           ? host
           : "";
-        const primaryText = customLabel ||
-          (item.kind === "sso" ? "SSO login" : "Saved login");
+        const itemIsSecret = isDeveloperSecretKind(item.kind);
+        const primaryText = itemIsSecret
+          ? rawLabel || KIND_NOUNS[item.kind]
+          : customLabel ||
+            (item.kind === "sso" ? "SSO login" : "Saved login");
         const meta = el("div", "login-card-meta");
         const title = el("span", "login-card-title");
         title.append(el("span", "login-card-title-text", primaryText));
-        if (item.kind === "sso") {
-          title.append(el("span", "notes-meta-pill", "SSO"));
+        if (item.kind === "sso" || itemIsSecret) {
+          title.append(
+            el(
+              "span",
+              "notes-meta-pill",
+              itemIsSecret ? KIND_NOUNS[item.kind] : "SSO",
+            ),
+          );
         }
         const subParts = [
           diffHost,
-          item.matchPathPrefix || "",
+          itemIsSecret ? "" : item.matchPathPrefix || "",
           "Locked",
         ].filter(Boolean);
         meta.append(title, el("span", "login-card-sub", subParts.join(" · ")));

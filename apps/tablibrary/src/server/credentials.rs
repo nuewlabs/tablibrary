@@ -278,7 +278,7 @@ async fn post_external_link(
             Err(_) => {
                 return json_response(
                     StatusCode::BAD_REQUEST,
-                    json!({ "error": "kind must be 'login', 'sso', or 'sensitive-note'." }),
+                    json!({ "error": "kind must be 'login', 'sso', 'sensitive-note', 'api-token', or 'ssh-key'." }),
                 );
             }
         },
