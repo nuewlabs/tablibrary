@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::model::LibraryError;
-use crate::presence::{PRESENCE_NAME, request_user_presence};
+use crate::presence::{PRESENCE_NAME, request_user_presence, user_presence_available};
+use crate::storage::now_iso_utc;
 use crate::vault::{
-    EntryUpsert, GeneratorPolicy, KdfParams, MAX_IMPORT_CSV_BYTES, VaultSession, generate_secret,
-    generate_totp_secret_b32, hash_token_sha256, mint_ephemeral_token, password_health,
-    qr_svg_path, totp_otpauth_uri,
+    EntryUpsert, ExportFormat, GeneratorPolicy, KdfParams, MAX_IMPORT_CSV_BYTES, VaultSession,
+    generate_secret, generate_totp_secret_b32, hash_token_sha256, mint_ephemeral_token,
+    password_health, qr_svg_path, totp_otpauth_uri,
 };
 use axum::Router;
 use axum::body::Body;
@@ -17,6 +18,7 @@ use axum::routing::post;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use subtle::ConstantTimeEq;
+use zeroize::Zeroizing;
 
 use super::credentials::{committed_vault_response, credential_store_for};
 use super::{
@@ -39,6 +41,7 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/api/vault/entries/upsert", post(post_vault_entry_upsert))
         .route("/api/vault/health", post(post_vault_health))
         .route("/api/vault/import/{step}", post(post_vault_import))
+        .route("/api/vault/export", post(post_vault_export))
         .route("/api/vault/clipboard/copy", post(post_vault_clipboard_copy))
         .route(
             "/api/vault/entries/{entry_id}/delete",
@@ -638,6 +641,72 @@ async fn post_vault_import(
             Ok(committed_vault_response(&store, result))
         }
         _ => Err(LibraryError::NotFound("Unknown import step.".into())),
+    }) {
+        Ok(payload) => json_response(StatusCode::OK, payload),
+        Err(resp) => *resp,
+    }
+}
+
+/// Exports logins as an unencrypted CSV after a fresh approval: the OS
+/// presence prompt where available, otherwise the master passphrase.
+async fn post_vault_export(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    if let Err(resp) = verify_vault_request_headers(&state, &headers) {
+        return *resp;
+    }
+    let store = match credential_store_for(&state) {
+        Ok(s) => s,
+        Err(resp) => return *resp,
+    };
+    let obj = match read_json_object_body(
+        body,
+        16 * 1024,
+        "Export request is too large.",
+        Some("Export JSON is required."),
+    )
+    .await
+    {
+        Ok(o) => o,
+        Err(resp) => return *resp,
+    };
+    let format = match ExportFormat::parse(obj.get("format").and_then(Value::as_str).unwrap_or(""))
+    {
+        Ok(f) => f,
+        Err(err) => return map_library_error("Export failed", err),
+    };
+    // Confirm the session first so a locked vault never shows a prompt.
+    if let Err(resp) = with_unlocked_vault_session(&state, &headers, |_| Ok(())) {
+        return *resp;
+    }
+    let passphrase = obj
+        .get("passphrase")
+        .and_then(Value::as_str)
+        .filter(|p| !p.is_empty())
+        .map(|p| Zeroizing::new(p.to_owned()));
+    let approval = tokio::task::block_in_place(|| match passphrase.as_deref() {
+        Some(passphrase) => store.verify_passphrase(passphrase),
+        None if user_presence_available() => {
+            request_user_presence("export your logins to an unencrypted CSV file")
+        }
+        None => Err(LibraryError::Validation(
+            "Enter your vault passphrase to export.".into(),
+        )),
+    });
+    if let Err(err) = approval {
+        return map_library_error("Export approval failed", err);
+    }
+    let date = now_iso_utc().chars().take(10).collect::<String>();
+    match with_unlocked_vault_session(&state, &headers, |session| {
+        let export = store.export_logins_csv(session, format, &date)?;
+        Ok(json!({
+            "filename": export.filename,
+            "csv": export.csv.as_str(),
+            "exported": export.exported,
+            "skipped": export.skipped,
+        }))
     }) {
         Ok(payload) => json_response(StatusCode::OK, payload),
         Err(resp) => *resp,

@@ -25,6 +25,14 @@ use super::{
 };
 
 impl CredentialStore {
+    /// Checks the master passphrase without unlocking, renewing quick unlock,
+    /// or touching the one-time code gate.
+    pub fn verify_passphrase(&self, passphrase: &str) -> Result<(), LibraryError> {
+        let vf = self.read_vault_file()?;
+        let salt = decode_salt(&vf.salt)?;
+        unwrap_root_with_passphrase(&vf, &salt, passphrase).map(drop)
+    }
+
     /// Initializes a new encrypted vault, returning the one-time offline recovery key.
     pub fn init_vault(
         &self,

@@ -15,6 +15,7 @@ use std::sync::Arc;
 mod backup;
 mod crypto;
 mod entries;
+mod export;
 mod external_links;
 mod files;
 mod health;
@@ -38,6 +39,7 @@ use self::crypto::{
 };
 use self::entries::rebuild_page_counts;
 
+pub use self::export::{ExportFormat, LoginExport};
 use self::files::{
     check_vault_size, now_unix_seconds, read_bounded_file, sha256_hex, write_atomic_private,
     write_private,

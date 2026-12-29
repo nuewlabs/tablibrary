@@ -2557,6 +2557,43 @@ fn in_app_vault_api_enforces_token_origin_reveal_and_canary_isolation() {
     let again: Value = serde_json::from_str(&again_body).unwrap();
     assert_eq!(again["rows"][0]["status"], "duplicate");
 
+    // 3d. Export needs a known format and a fresh approval; the passphrase
+    // stands in for the OS prompt.
+    let (bad_fmt, _, _) = vault_post(
+        "/api/vault/export",
+        json!({ "format": "xml", "passphrase": "in-app-master-pass-2026" }),
+    );
+    assert_eq!(bad_fmt, 400);
+    let (bad_pass, _, bad_pass_body) = vault_post(
+        "/api/vault/export",
+        json!({ "format": "bitwarden", "passphrase": "wrong-pass" }),
+    );
+    assert!(bad_pass >= 400, "{bad_pass_body}");
+    assert!(!bad_pass_body.contains("canary"), "{bad_pass_body}");
+    let (ex_st, _, ex_body) = vault_post(
+        "/api/vault/export",
+        json!({ "format": "bitwarden", "passphrase": "in-app-master-pass-2026" }),
+    );
+    assert_eq!(ex_st, 200, "{ex_body}");
+    let exported: Value = serde_json::from_str(&ex_body).unwrap();
+    let csv_out = exported["csv"].as_str().unwrap();
+    assert!(
+        csv_out.starts_with("folder,favorite,type,name"),
+        "{csv_out}"
+    );
+    assert!(csv_out.contains("canary-import-1"), "{csv_out}");
+    assert!(
+        !csv_out.contains("canary-inapp-recovery-999"),
+        "sensitive notes stay out of the export"
+    );
+    assert!(
+        exported["filename"]
+            .as_str()
+            .unwrap()
+            .starts_with("tablibrary-logins-bitwarden-")
+    );
+    assert_eq!(exported["skipped"], 1);
+
     // 4. Unbind & lock immediately invalidates the ephemeral token.
     let (unbind_st, _, _) = http_request(
         port,

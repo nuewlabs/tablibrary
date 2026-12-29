@@ -41,7 +41,7 @@ strengthens that edge comes first.
 | Weak / reused password report | ✓ | ✓ (Watchtower) | Shipped (§3.1) |
 | Breach alerts | ✓ | ✓ | Missing |
 | Import from browsers, managers, and CSV | ✓ | ✓ | Shipped: CSV (§3.1) |
-| Plaintext export | ✓ | ✓ | Missing (encrypted backup only) |
+| Plaintext export | ✓ | ✓ | Shipped: CSV (§3.1) |
 | Agents use logins without seeing them | — | ✓ (1Password for Agents) | Missing |
 | Developer secrets (API tokens, SSH keys) | — | ✓ | Missing |
 | Copied passwords cleared automatically | ✓ | ✓ | Shipped (§3.1) |
@@ -93,8 +93,13 @@ the same release.
    native host writes the clipboard, so a copied login password never reaches
    browser script, and on Windows the copy is kept out of clipboard history
    and cloud sync. Usernames are copied as plain text and never cleared.
-5. **CSV export** follows import, in the same formats, and only after a fresh
-   presence approval and a warning that the file is unencrypted.
+5. **CSV export** in Bitwarden and 1Password formats (with one-time code
+   keys) and the Chrome / Edge format that Firefox and RoboForm also import.
+   Each export needs a fresh approval: the OS presence prompt where
+   available, otherwise the master passphrase, checked without unlocking
+   again. The dialog warns that the file is unencrypted. Only logins are
+   exported; single sign-on logins and secure notes stay in the vault. Every
+   exported file imports back into TabLibrary unchanged.
 
 ### 3.2 Second: agent sign-in without disclosure
 

@@ -217,11 +217,12 @@ On startup, `apps/tablibrary` initializes the library:
 - **Credential roadmap (Accepted):** The Local Vault (logins, single sign-on
   logins, secure notes, generator, per-login one-time codes, opt-in fill,
   Touch ID / Windows Hello unlock, encrypted backup, CSV import matched to
-  saved pages, an offline password health report, and automatic clipboard
-  clearing) and links to existing password managers ship today; see
+  saved pages, approved CSV export, an offline password health report, and
+  automatic clipboard clearing) and links to existing password managers ship
+  today; see
   [Page Notes & Linked Login Credentials](./decisions/and.261206.page-notes-and-credentials.md).
-  Next come CSV export, then approved agent sign-in
-  through MCP that never discloses the secret. Credentials stay outside
+  Next comes approved agent sign-in through MCP that never discloses the
+  secret. Credentials stay outside
   `notesMarkdown`, library exports, snapshots, and MCP responses; see
   [Credential Roadmap](./decisions/and.261229.credential-roadmap.md).
 - **Direct LLM provider integrations (Phase 2):** Optional direct API & local

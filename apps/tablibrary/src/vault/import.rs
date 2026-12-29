@@ -140,19 +140,19 @@ enum RowStatus {
     Invalid,
 }
 
-struct AnalyzedRow {
+pub(super) struct AnalyzedRow {
     /// 1-based row number in the file, counting the header.
-    line: usize,
-    entry: CredentialEntry,
-    origin: Option<String>,
+    pub(super) line: usize,
+    pub(super) entry: CredentialEntry,
+    pub(super) origin: Option<String>,
     status: RowStatus,
     warnings: Vec<String>,
     error: Option<String>,
 }
 
-struct Analysis {
-    format: &'static str,
-    rows: Vec<AnalyzedRow>,
+pub(super) struct Analysis {
+    pub(super) format: &'static str,
+    pub(super) rows: Vec<AnalyzedRow>,
 }
 
 fn cell(row: &[String], at: Option<usize>) -> Option<String> {
@@ -169,7 +169,7 @@ fn host_label(url: &str) -> Option<String> {
     })
 }
 
-fn analyze(csv: &str, existing: &[CredentialEntry]) -> Result<Analysis, LibraryError> {
+pub(super) fn analyze(csv: &str, existing: &[CredentialEntry]) -> Result<Analysis, LibraryError> {
     let rows = parse_csv(csv)?;
     let (header, body) = rows
         .split_first()
@@ -212,7 +212,12 @@ fn analyze(csv: &str, existing: &[CredentialEntry]) -> Result<Analysis, LibraryE
                 .to_owned()
         });
         let username = cell(row, columns.username);
-        let password = cell(row, columns.password);
+        // Spaces can be part of a password, so only an empty cell is dropped.
+        let password = columns
+            .password
+            .and_then(|i| row.get(i))
+            .filter(|v| !v.is_empty())
+            .cloned();
         if raw_url.is_none() && username.is_none() && password.is_none() {
             continue;
         }
