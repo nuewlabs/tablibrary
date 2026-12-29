@@ -718,7 +718,15 @@
               <div class="cred-kv-row">
                 <span class="cred-kv-label">Emergency kit<small class="vault-form-hint">Encrypted file and printed sheet for someone you trust</small></span>
                 <button id="vault-kit-open" type="button" class="button small">Create…</button>
-              </div>              <div id="vault-agent-row" class="cred-kv-row" hidden>
+              </div>
+              <div class="cred-kv-row">
+                <span class="cred-kv-label">Breach check<small class="vault-form-hint">Sends only the first 5 characters of each password's SHA-1 hash to Have I Been Pwned, and only when you run it</small></span>
+                <div class="logins-actions-row">
+                  <span id="vault-status-breach" class="notes-meta-pill">Off</span>
+                  <button id="vault-breach-btn" type="button" class="button small">Turn on</button>
+                </div>
+              </div>
+              <div id="vault-agent-row" class="cred-kv-row" hidden>
                 <span class="cred-kv-label">Agent sign-in<small id="vault-agent-note" class="vault-form-hint"></small></span>
                 <div id="vault-agent-libraries" class="agent-library-list" role="group" aria-label="Libraries AI agents may sign in to"></div>
               </div>
@@ -791,10 +799,12 @@
           </div>
           <ul id="vh-list" class="vh-list" aria-label="Logins to review"></ul>
           <p id="vh-empty" class="vh-empty" hidden></p>
+          <p id="vh-breach-note" class="vault-form-hint" role="status" hidden></p>
         </div>
         <div class="logins-drawer-foot vault-dlg-foot">
           <span>Reused passwords are matched in memory; no hashes are stored.</span>
           <div class="logins-actions-row">
+            <button id="vh-breach-check" type="button" class="button small">Check for breaches</button>
             <button type="button" class="button small primary" data-close="vault-health-dialog">Done</button>
           </div>
         </div>

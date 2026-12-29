@@ -31,7 +31,9 @@ server. Positioning, licensing, and the platform trajectory are set in
 - **Privacy-first & local-only:** Tab titles and URLs frequently contain private
   links, internal hostnames, and query parameters. All data stays on `127.0.0.1`
   in a local SQLite database with owner-only (`0600`) file permissions. No cloud
-  service, telemetry, remote fonts, or external favicon requests are used.
+  service, telemetry, remote fonts, or external favicon requests are used. The
+  one outbound request, an opt-in breach check the person runs, sends only a
+  5-character password-hash prefix.
 - **Zero external runtime dependencies:** Compiles to a standalone Rust
   executable (`tablibrary`) embedding SQLite and static web assets, with a
   vanilla HTML/CSS/JS frontend and Manifest V3 Chrome extension—no package
@@ -72,8 +74,8 @@ capturing, organizing, and retrieving browser sessions:
 4. **Private Local Boundaries for Sensitive Context:** Open tabs routinely
    expose internal hostnames, runbooks, ticket titles, query strings, and local
    (`localhost`, `file:`, `chrome:`) URLs unsuitable for third-party cloud sync.
-   Binding strictly to `127.0.0.1` with owner-only (`0600`) storage and zero
-   outbound requests makes the library safe for both work and personal browsing.
+   Binding strictly to `127.0.0.1` with owner-only (`0600`) storage and no
+   outbound requests beyond an opt-in breach check makes the library safe for both work and personal browsing.
 5. **Queryable, Versioned Data Ownership:** Stores data in standard normalized
    SQLite tables (`workspaces`, `pages`, `page_tags`, `tab_groups`, `meta`,
    `history`) with automatic 100-version snapshots (`--history` / `--restore`),
@@ -231,7 +233,10 @@ On startup, `apps/tablibrary` initializes the library:
   trusted person every entry in one encrypted HTML file that opens offline
   with its own passphrase, with a printable recovery sheet. Pages and logins
   on sites that accept passkeys say so, from a list bundled with each release.
-  Moving between computers is a documented backup handoff, not sync.
+  Moving between computers is a documented backup handoff, not sync. An
+  opt-in breach check asks Have I Been Pwned about each password by a
+  5-character hash prefix when the person runs it; see
+  [Breach Check](./decisions/and.261229.breach-check.md).
   Credentials stay outside
   `notesMarkdown`, library exports, snapshots, and MCP responses; see
   [Credential Roadmap](./decisions/and.261229.credential-roadmap.md).

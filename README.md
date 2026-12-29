@@ -6,7 +6,7 @@ agents.
 TabLibrary runs quietly on your machine and keeps every page you save, across
 browsers and profiles, in a SQLite library you own. Find any page in a
 keystroke, or let your AI agents search and organize it over MCP. Nothing
-leaves your computer.
+leaves your computer unless you ask.
 
 ## Why TabLibrary
 
@@ -26,7 +26,8 @@ leaves your computer.
   Vivaldi share one library. Separate workspaces keep Personal and each client
   apart, and links open in the profile you are using.
 - **Private by design.** Runs on `127.0.0.1` only. No account, cloud, or
-  telemetry, and no outbound requests. The database file is readable only by
+  telemetry. The only outbound request is an optional breach check you run
+  yourself, which sends 5 characters of a password hash. The database file is readable only by
   you (`0600` on macOS; your per-user `%LOCALAPPDATA%` folder on Windows).
 - **Your data stays open.** Plain SQLite you can query with `sqlite3`, Schema v1
   JSON export and import, and automatic snapshots with undo.

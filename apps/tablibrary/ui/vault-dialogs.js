@@ -594,6 +594,16 @@ export function initVaultDialogs() {
     );
   });
 
+  $("vault-breach-btn").addEventListener("click", () => {
+    const enable = !state.credStatus?.breachCheck;
+    updateCredentialConfig(
+      { breachCheck: enable },
+      enable
+        ? "Breach check on. Run it from Password health"
+        : "Breach check off",
+    );
+  });
+
   $("vault-agent-libraries").addEventListener("change", (event) => {
     const box = event.target;
     const ids = [

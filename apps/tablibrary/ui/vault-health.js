@@ -3,7 +3,8 @@
 
 // Password health: weak, reused, and missing one-time codes, computed by the
 // server in the unlocked session and grouped here by library, plus logins on
-// sites that accept a passkey instead.
+// sites that accept a passkey instead. An on-demand breach check adds
+// passwords found in known data breaches; its results stay in memory.
 
 import { el, toast } from "./dom.js";
 import { iconSvg } from "./icons.js";
@@ -18,6 +19,7 @@ import {
 } from "./vault-ui.js";
 
 const ISSUES = [
+  { id: "breached", label: "Breached" },
   { id: "weak", label: "Weak" },
   { id: "reused", label: "Reused" },
   { id: "totp", label: "No one-time code" },
@@ -28,10 +30,19 @@ const healthState = {
   findings: [],
   issue: "",
   workspaceId: "",
+  // Entry id → { count, updatedAt } from the last breach check, or null
+  // before one runs. A result is dropped once its login is edited.
+  breaches: null,
 };
+
+function breachCountOf(finding) {
+  const result = healthState.breaches?.get(finding.id);
+  return result && result.updatedAt === finding.updatedAt ? result.count : 0;
+}
 
 function issuesOf(finding) {
   const issues = [];
+  if (breachCountOf(finding) > 0) issues.push("breached");
   if (finding.strength === "weak") issues.push("weak");
   if (finding.reusedWith.length) issues.push("reused");
   if (finding.kind === "login" && finding.strength && !finding.hasTotp) {
@@ -65,6 +76,7 @@ async function loadFindings() {
     return {
       ...finding,
       kind: entry?.kind || "login",
+      updatedAt: entry?.updatedAt || "",
       label: entry?.label || "",
       username: entry?.username || "",
       host: hostOf(url),
@@ -108,7 +120,10 @@ function renderWorkspaceSelect() {
 
 function renderSummary() {
   const scoped = healthState.findings.filter(inWorkspace);
-  const buttons = ISSUES.map(({ id, label }) => {
+  const shown = ISSUES.filter(({ id }) =>
+    id !== "breached" || healthState.breaches
+  );
+  const buttons = shown.map(({ id, label }) => {
     const count = scoped.filter((f) => f.issues.includes(id)).length;
     const btn = el("button", "vh-stat");
     btn.type = "button";
@@ -150,6 +165,17 @@ function buildRow(finding) {
   if (sub) meta.append(el("span", "login-card-sub", sub));
 
   const pills = el("div", "notes-meta-pills");
+  if (finding.issues.includes("breached")) {
+    const count = breachCountOf(finding);
+    const pill = el(
+      "span",
+      "notes-meta-pill is-warn",
+      `Breached ×${count.toLocaleString()}`,
+    );
+    pill.dataset.tip =
+      `Seen ${count.toLocaleString()} times in known data breaches. Change it everywhere you use it.`;
+    pills.append(pill);
+  }
   if (finding.issues.includes("weak")) {
     pills.append(el("span", "notes-meta-pill is-warn", "Weak password"));
   } else if (finding.strength === "fair") {
@@ -220,6 +246,60 @@ async function reloadHealth() {
   }
 }
 
+function setBreachNote(text) {
+  const note = $("vh-breach-note");
+  note.textContent = text;
+  note.hidden = !text;
+}
+
+async function runBreachCheck() {
+  if (!state.credStatus?.breachCheck) {
+    setBreachNote(
+      "The breach check is off. Turn it on in Vault settings to compare your passwords with Have I Been Pwned.",
+    );
+    return;
+  }
+  const button = $("vh-breach-check");
+  button.disabled = true;
+  button.textContent = "Checking…";
+  setBreachNote("");
+  try {
+    const result = await vaultApi("/api/vault/breach-check", {});
+    const byId = new Map(healthState.findings.map((f) => [f.id, f]));
+    healthState.breaches = new Map(
+      (result?.entries || []).map((
+        { id, breachCount },
+      ) => [id, { count: breachCount, updatedAt: byId.get(id)?.updatedAt }]),
+    );
+    for (const finding of healthState.findings) {
+      finding.issues = issuesOf(finding);
+    }
+    const checked = healthState.breaches.size;
+    const breached = healthState.findings.filter((f) =>
+      f.issues.includes("breached")
+    ).length;
+    healthState.issue = breached ? "breached" : healthState.issue;
+    renderWorkspaceSelect();
+    renderHealth();
+    setBreachNote(
+      checked
+        ? `Checked ${checked} ${
+          checked === 1 ? "password" : "passwords"
+        } with Have I Been Pwned. ${
+          breached
+            ? ` found in known breaches.`
+            : "None found in known breaches."
+        }`
+        : "No saved passwords to check.",
+    );
+  } catch (error) {
+    setBreachNote(error.message);
+  } finally {
+    button.disabled = false;
+    button.textContent = "Check for breaches";
+  }
+}
+
 export function openVaultHealthDialog() {
   ensureVaultUnlockedThen(async () => {
     healthState.issue = "";
@@ -230,6 +310,7 @@ export function openVaultHealthDialog() {
 }
 
 export function initVaultHealth() {
+  $("vh-breach-check").addEventListener("click", runBreachCheck);
   $("vh-workspace").addEventListener("change", (event) => {
     healthState.workspaceId = event.target.value;
     renderHealth();
@@ -239,6 +320,8 @@ export function initVaultHealth() {
   });
   $("vault-health-dialog").addEventListener("close", () => {
     healthState.findings = [];
+    healthState.breaches = null;
+    setBreachNote("");
     $("vh-list").replaceChildren();
   });
 }

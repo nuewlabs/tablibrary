@@ -1536,6 +1536,36 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
       token: "synthetic-api-token",
     },
   );
+  // The breach check is off until turned on in Vault settings, and the health
+  // dialog says so instead of sending anything.
+  await browser.evaluate('document.getElementById("vault-breach-btn").click()');
+  await browser.waitFor(
+    'document.getElementById("vault-status-breach").textContent === "On"',
+  );
+  await browser.evaluate('document.getElementById("vault-breach-btn").click()');
+  await browser.waitFor(
+    'document.getElementById("vault-breach-btn").textContent === "Turn on"',
+  );
+  await browser.evaluate(
+    '(async () => (await import("/ui/vault-health.js")).openVaultHealthDialog())()',
+  );
+  await browser.waitFor('document.getElementById("vault-health-dialog").open');
+  assert.match(
+    await browser.evaluate(`(() => {
+      document.getElementById("vh-breach-check").click();
+      return document.getElementById("vh-breach-note").textContent;
+    })()`),
+    /Turn it on in Vault settings/,
+  );
+  assert.ok(
+    !(await browser.evaluate(
+      'document.getElementById("vh-summary").textContent',
+    ))
+      .includes("Breached"),
+  );
+  await browser.evaluate(
+    'document.getElementById("vault-health-dialog").close()',
+  );
   // Authenticator setup shows a scannable QR code with the setup key as a fallback.
   await browser.evaluate(
     'document.getElementById("vault-totp-setup-btn").click()',

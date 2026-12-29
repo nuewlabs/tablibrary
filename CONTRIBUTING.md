@@ -107,7 +107,9 @@ record.
 ## Rules
 
 - **Privacy is a hard rule.** No outbound network requests, remote assets, or
-  telemetry. The server binds to `127.0.0.1` only.
+  telemetry. The server binds to `127.0.0.1` only. The opt-in breach check
+  is the one exception; a new request needs a decision record, an off-by-default
+  setting that names it, and a `PRIVACY.md` update first.
 - **Never commit personal data.** Databases and tab exports hold private URLs
   and are gitignored. Use synthetic data in tests and screenshots.
 - **Keep the contracts stable.** Schema v1 JSON, the SQLite schema, the HTTP

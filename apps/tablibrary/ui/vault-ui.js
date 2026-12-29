@@ -776,6 +776,12 @@ export function renderVaultSettingsDialog() {
     ? "Installed"
     : "Not installed yet";
   hostPill.classList.toggle("is-ok", Boolean(status.nativeHostInstalled));
+  const breachPill = $("vault-status-breach");
+  breachPill.textContent = status.breachCheck ? "On" : "Off";
+  breachPill.classList.toggle("is-ok", Boolean(status.breachCheck));
+  $("vault-breach-btn").textContent = status.breachCheck
+    ? "Turn off"
+    : "Turn on";
   renderAgentSignInLibraries(status);
 }
 

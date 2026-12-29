@@ -2136,6 +2136,34 @@ fn credentials_http_metadata_external_links_and_vault_canary_isolation() {
         serde_json::from_str::<Value>(&clear_body).unwrap()["clipboardClearSeconds"],
         60
     );
+    assert_eq!(
+        serde_json::from_str::<Value>(&clear_body).unwrap()["breachCheck"],
+        false
+    );
+    for (body, want) in [
+        (r#"{"breachCheck":"yes"}"#, 400),
+        (r#"{"breachCheck":true}"#, 200),
+    ] {
+        let (st, _, resp) = http_request(
+            port,
+            "PUT",
+            "/api/credentials/config",
+            &config_headers,
+            Some(body),
+        );
+        assert_eq!(st, want, "{resp}");
+    }
+    let (_, _, toggled) = http_request(
+        port,
+        "PUT",
+        "/api/credentials/config",
+        &config_headers,
+        Some(r#"{"breachCheck":false}"#),
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&toggled).unwrap()["breachCheck"],
+        false
+    );
 
     let (cfg_ok, _, cfg_body) = http_request(
         port,
@@ -2519,6 +2547,10 @@ fn in_app_vault_api_enforces_token_origin_reveal_and_canary_isolation() {
     assert_eq!(finding["reusedWith"], json!(["login-a"]));
     assert_eq!(finding["hasTotp"], false);
     assert_eq!(finding["strength"], "weak");
+    // The breach check stays off, and makes no request, until turned on.
+    let (breach_st, _, breach_body) = vault_post("/api/vault/breach-check", json!({}));
+    assert_eq!(breach_st, 403, "{breach_body}");
+    assert!(breach_body.contains("Vault settings"), "{breach_body}");
 
     // 3c. CSV import previews rows without passwords, then imports the chosen
     // rows linked to the page the dashboard matched.

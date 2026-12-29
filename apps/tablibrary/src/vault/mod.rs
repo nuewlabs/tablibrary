@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 mod agent_sign_in;
 mod backup;
+mod breach;
 mod crypto;
 mod dev_secrets;
 mod emergency_kit;
@@ -46,6 +47,7 @@ pub use self::agent_sign_in::{
     AGENT_SIGN_IN_MAX_FILLS, AGENT_SIGN_IN_TTL_SECONDS, AGENT_SIGN_IN_URL_MARKER,
     AgentSignInRequest, AgentSignInStatus, AgentSignInTarget, NewAgentSignIn,
 };
+pub use self::breach::{BreachFinding, BreachQuery, PwnedPasswordsApi, RangeSource};
 pub use self::dev_secrets::find_developer_secret;
 pub use self::emergency_kit::{EmergencyKit, validate_kit_passphrase};
 pub use self::export::{ExportFormat, LoginExport};

@@ -31,7 +31,9 @@ pages, Markdown notes, linked logins, and encrypted secure notes.
 - **Local-only privacy:** All data stays on `127.0.0.1` in owner-only (`0600`
   on Unix; the per-user `%LOCALAPPDATA%` ACL on Windows) SQLite
   (`tablibrary.db`) and encrypted vault (`tablibrary.vault`). Use zero
-  remote fonts, telemetry, CDNs, or external favicon requests.
+  remote fonts, telemetry, CDNs, or external favicon requests. The one
+  outbound request is the opt-in, on-demand Have I Been Pwned breach check,
+  which sends only 5-character SHA-1 prefixes (`and.261229.breach-check`).
 - **Platform boundaries:** OS-specific code stays behind `cfg` in `service`
   (launchd / Task Scheduler), `presence` (Touch ID / Windows Hello),
   `keychain` (Keychain / Credential Manager), `browsers`, `broker`,

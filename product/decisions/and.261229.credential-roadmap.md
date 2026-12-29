@@ -39,7 +39,7 @@ strengthens that edge comes first.
 | Feature | RoboForm | 1Password | TabLibrary |
 | :--- | :---: | :---: | :--- |
 | Weak / reused password report | ✓ | ✓ (Watchtower) | Shipped (§3.1) |
-| Breach alerts | ✓ | ✓ | Missing |
+| Breach alerts | ✓ | ✓ | Shipped: on-demand check (§3.4) |
 | Import from browsers, managers, and CSV | ✓ | ✓ | Shipped: CSV (§3.1) |
 | Plaintext export | ✓ | ✓ | Shipped: CSV (§3.1) |
 | Agents use logins without seeing them | — | ✓ (1Password for Agents) | Shipped (§3.2) |
@@ -165,11 +165,12 @@ page has, next to its login count, so the library shows them while locked.
 
 ### 3.4 Later: opt-in features with privacy trade-offs
 
-- **Breach check** against Have I Been Pwned's range API, which receives only
-  the first five characters of each password's SHA-1 hash. It is
-  TabLibrary's first outgoing request, so it waits until the local-only
-  promise is established, is off by default, and updates
-  [PRIVACY.md](../../PRIVACY.md) before it ships. Email-address breach
+- **Breach check (shipped):** Have I Been Pwned's range API receives only
+  the first five characters of each login password's SHA-1 hash, with
+  response padding. It is TabLibrary's only outgoing request: off until
+  turned on in Vault settings, run only from **Check for breaches** in
+  Password health, and described in [PRIVACY.md](../../PRIVACY.md). See
+  [Breach Check](./and.261229.breach-check.md). Email-address breach
   monitoring is not planned because it sends identifying data.
 - **Emergency kit (shipped):** Vault settings creates a single HTML file
   holding every vault entry, encrypted with AES-256-GCM under a key derived
@@ -242,6 +243,7 @@ without seeing the password.
 | Emergency kit contents | Every vault entry, including secure notes and developer secrets. |
 | Passkey list | Passkeys Directory (CC BY 4.0), bundled and refreshed by a script before each release. |
 | More than one device | Backup handoff through a folder the person syncs; the live data folder is never synced. |
+| Breach check | Have I Been Pwned range API with padding, on demand, off by default; `ureq` with rustls (*ring*). |
 
 ## 6. Sources
 
