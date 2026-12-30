@@ -78,6 +78,7 @@ impl CredentialStore {
             recovery_envelope,
             entries: Vec::new(),
             bindings: Vec::new(),
+            deleted: Vec::new(),
             totp_envelope: None,
             totp_state: TotpRateLimitState::default(),
             user_presence_unlock: false,
@@ -335,6 +336,9 @@ impl CredentialStore {
         {
             eprintln!("tablibrary: could not repair vault page summaries: {err}");
         }
+        if let Err(err) = self.purge_expired_locked(&root_key, &salt, now_unix_seconds()) {
+            eprintln!("tablibrary: could not erase expired deleted entries: {err}");
+        }
         Ok(VaultSession::open(
             Arc::clone(&self.session_monitor),
             vf,
@@ -464,6 +468,7 @@ impl CredentialStore {
         let old_salt = decode_salt(&vf.salt)?;
         let entries = self.decrypt_entries_with(&vf, &root_key, &old_salt)?;
         let bindings = self.decrypt_bindings_with(&vf, &root_key, &old_salt)?;
+        let deleted = self.decrypt_deleted_with(&vf, &root_key, &old_salt)?;
         let old_totp = self.decrypt_totp_with(&vf, &root_key, &old_salt)?;
 
         let mut new_salt = [0u8; 16];
@@ -499,6 +504,7 @@ impl CredentialStore {
         // Re-encrypt records under new salt-derived subkeys.
         vf.entries = self.encrypt_entries_with(&vf.vault_id, &root_key, &new_salt, &entries)?;
         vf.bindings = self.encrypt_bindings_with(&vf.vault_id, &root_key, &new_salt, &bindings)?;
+        vf.deleted = self.encrypt_deleted_with(&vf.vault_id, &root_key, &new_salt, &deleted)?;
         vf.totp_envelope = match old_totp {
             Some(cfg) => Some(self.encrypt_totp_with(&vf.vault_id, &root_key, &new_salt, &cfg)?),
             None => None,

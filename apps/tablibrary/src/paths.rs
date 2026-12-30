@@ -28,6 +28,21 @@ pub struct AppConfig {
     pub browser_profiles: BTreeMap<String, Vec<BrowserProfileInfo>>,
 }
 
+impl AppConfig {
+    /// The settings at `path`, or the defaults when it is missing or invalid.
+    pub fn load(path: &Path) -> Self {
+        fs::read_to_string(path)
+            .ok()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default()
+    }
+
+    /// How many rotated backups to keep; zero keeps them all.
+    pub fn backup_retention(&self) -> usize {
+        self.backup_retention.unwrap_or(DEFAULT_BACKUP_RETENTION)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct AppPaths {
     pub data_dir: PathBuf,
@@ -107,10 +122,7 @@ impl AppPaths {
     }
 
     pub fn load_config(&self) -> AppConfig {
-        fs::read_to_string(&self.config_path)
-            .ok()
-            .and_then(|raw| serde_json::from_str(&raw).ok())
-            .unwrap_or_default()
+        AppConfig::load(&self.config_path)
     }
 }
 

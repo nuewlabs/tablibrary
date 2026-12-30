@@ -193,8 +193,8 @@ impl Backend for SystemClipboard {
 const MAX_COPY_TEXT_BYTES: usize = 128 * 1024;
 
 /// Handles a dashboard or extension copy request in an unlocked session.
-/// `request` names an `entryId` and a `field` (`password`, `secureNote`,
-/// `secret`, or `totp`, which copies the current one-time code), or carries `text` from a
+/// `request` names an `entryId` and a `field` (`password`, `previousPassword`
+/// with its `previousId`, `secureNote`, `secret`, or `totp`, which copies the current one-time code), or carries `text` from a
 /// secure-note editor that may not be saved yet.
 pub fn copy_vault_secret(
     store: &CredentialStore,
@@ -243,6 +243,15 @@ fn entry_secret(
         .ok_or_else(|| LibraryError::NotFound(format!("Entry '{entry_id}' not found.")))?;
     let (value, name) = match field {
         "password" => (entry.password.take(), "password"),
+        "previousPassword" => {
+            let id = request.get("previousId").and_then(Value::as_str);
+            let previous = entry
+                .previous_passwords
+                .iter()
+                .find(|p| Some(p.id.as_str()) == id)
+                .map(|p| p.password.clone());
+            (previous, "previous password")
+        }
         "secureNote" => (entry.secure_note.take(), "secure note"),
         "secret" if entry.kind == EntryKind::SshKey => (entry.secret.take(), "SSH key"),
         "secret" => (entry.secret.take(), "API token"),
@@ -257,7 +266,8 @@ fn entry_secret(
         }
         _ => {
             return Err(LibraryError::Validation(
-                "field must be 'password', 'secureNote', 'secret', or 'totp'.".into(),
+                "field must be 'password', 'previousPassword', 'secureNote', 'secret', or 'totp'."
+                    .into(),
             ));
         }
     };
@@ -326,6 +336,7 @@ mod tests {
                     username: Some("alice@acme.example".into()),
                     password: None,
                     pending_password: None,
+                    previous_passwords: Vec::new(),
                     login_url: Some("https://login.acme.example/".into()),
                     approved_origins: vec![],
                     match_path_prefix: None,
@@ -349,7 +360,14 @@ mod tests {
                 json!({ "entryId": entry.id, "field": "username" }),
                 &mut session
             ),
-            "field must be 'password', 'secureNote', 'secret', or 'totp'."
+            "field must be 'password', 'previousPassword', 'secureNote', 'secret', or 'totp'."
+        );
+        assert_eq!(
+            error(
+                json!({ "entryId": entry.id, "field": "previousPassword", "previousId": "none" }),
+                &mut session
+            ),
+            "No previous password saved."
         );
         assert_eq!(
             error(

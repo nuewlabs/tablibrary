@@ -2058,6 +2058,7 @@ fn credentials_http_metadata_external_links_and_vault_canary_isolation() {
                 username: Some("canary-user@acme.example".into()),
                 password: Some("canary-secret-pass-404".into()),
                 pending_password: None,
+                previous_passwords: Vec::new(),
                 login_url: Some("https://login.acme.example/sign-in".into()),
                 approved_origins: vec![],
                 match_path_prefix: None,
@@ -2551,6 +2552,71 @@ fn in_app_vault_api_enforces_token_origin_reveal_and_canary_isolation() {
     let (breach_st, _, breach_body) = vault_post("/api/vault/breach-check", json!({}));
     assert_eq!(breach_st, 403, "{breach_body}");
     assert!(breach_body.contains("Vault settings"), "{breach_body}");
+
+    // A replaced password is kept, and only its own route returns it.
+    let (st, _, body) = vault_post(
+        "/api/vault/entries/upsert",
+        json!({ "entry": { "id": "login-b", "password": "canary-replacement" } }),
+    );
+    assert_eq!(st, 200, "{body}");
+    let (_, _, list_body) = vault_post("/api/vault/entries/list", json!({}));
+    let (_, _, reveal_body) = vault_post("/api/vault/entries/login-b/reveal", json!({}));
+    assert!(!list_body.contains("canary12") && !reveal_body.contains("canary12"));
+    let revealed: Value = serde_json::from_str(&reveal_body).unwrap();
+    assert_eq!(revealed["entry"]["previousPasswordCount"], 1);
+    let (_, _, body) = vault_post("/api/vault/entries/login-b/password-history", json!({}));
+    let history: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(history["previousPasswords"][0]["password"], "canary12");
+
+    // A deleted login is listed without its password and can be restored,
+    // until it is erased.
+    for (step, status) in [("restore", 200), ("purge", 200), ("restore", 404)] {
+        let deleted_id = if status == 404 {
+            "gone".to_string()
+        } else {
+            let (st, _, body) = vault_post("/api/vault/entries/login-b/delete", json!({}));
+            assert_eq!(st, 200, "{body}");
+            let deleted: Value = serde_json::from_str(&body).unwrap();
+            deleted["deletedId"].as_str().unwrap().to_string()
+        };
+        let (_, _, body) = vault_post("/api/vault/deleted/list", json!({}));
+        assert_eq!(body.contains(&deleted_id), status == 200, "{body}");
+        assert!(!body.contains("canary"), "{body}");
+        let (st, _, body) = vault_post(
+            &format!("/api/vault/deleted/{deleted_id}/{step}"),
+            json!({}),
+        );
+        assert_eq!(st, status, "{body}");
+    }
+    let (locked_st, _, _) = http_request(
+        port,
+        "POST",
+        "/api/vault/deleted/list",
+        &[("Origin", &origin), ("Content-Type", "application/json")],
+        Some("{}"),
+    );
+    assert_eq!(locked_st, 401);
+
+    // Backing up works without a vault session, but needs the library token.
+    let backup = |token: &str| {
+        http_request(
+            port,
+            "POST",
+            "/api/vault/backup",
+            &[
+                ("Origin", &origin),
+                ("Content-Type", "application/json"),
+                ("X-Library-Token", token),
+            ],
+            Some("{}"),
+        )
+    };
+    assert_eq!(backup("wrong").0, 403);
+    let (st, _, body) = backup(&lib_token);
+    assert_eq!(st, 200, "{body}");
+    let backed_up: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(backed_up["status"]["vaultBackup"]["count"], 1);
+    assert!(backed_up["status"]["vaultBackup"]["lastEpoch"].is_u64());
 
     // 3c. CSV import previews rows without passwords, then imports the chosen
     // rows linked to the page the dashboard matched.

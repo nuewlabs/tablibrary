@@ -12,8 +12,8 @@ use tablibrary::extension::{BrowserTarget, extension_command};
 use tablibrary::mcp::{AgentSignIn, McpServer, render_mcp_config_snippet, run_stdio_loop};
 use tablibrary::model::{DEFAULT_CATEGORY, LibraryError, load_seed_library, read_json_library};
 use tablibrary::paths::{
-    AppConfig, AppPaths, DEFAULT_BACKUP_RETENTION, DEFAULT_DEV_PORT, DEFAULT_LIVE_PORT,
-    default_repo_db_candidate, find_dev_assets_dir, find_repo_seed_candidates,
+    AppConfig, AppPaths, DEFAULT_DEV_PORT, DEFAULT_LIVE_PORT, default_repo_db_candidate,
+    find_dev_assets_dir, find_repo_seed_candidates,
 };
 use tablibrary::presence::request_user_presence;
 use tablibrary::run::{RunRequest, SecretBinding, run_with_secrets};
@@ -440,8 +440,7 @@ fn run() -> Result<(), LibraryError> {
         } => {
             let paths = location.paths(db)?;
             let config = paths.load_config();
-            let retention =
-                retain.unwrap_or(config.backup_retention.unwrap_or(DEFAULT_BACKUP_RETENTION));
+            let retention = retain.unwrap_or(config.backup_retention());
             let library = open_library(&paths, None, None)?;
             let settings = CredentialStore::new(&paths.data_dir).load_or_create_settings()?;
             let dest = library.create_rotated_backup(

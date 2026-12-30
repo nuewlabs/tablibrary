@@ -43,6 +43,8 @@ import {
   setSelectedLibraries,
 } from "./search.js";
 import { $, ALL_WORKSPACES, IS_MAC, MOD_KEY, state } from "./state.js";
+import { backUpVaultNow } from "./vault-backup.js";
+import { openVaultDeletedDialog } from "./vault-deleted.js";
 import { openVaultHealthDialog } from "./vault-health.js";
 import { openVaultImportDialog } from "./vault-import.js";
 import { openVaultExportDialog } from "./vault-export.js";
@@ -694,6 +696,18 @@ function getCommandMatches(raw = state.query) {
         meta: "Unencrypted file",
         icon: () => iconSvg("export"),
         action: () => openVaultExportDialog(),
+      }, {
+        group: "Tools",
+        title: "Back up Local Vault now",
+        meta: "Encrypted copy on this computer",
+        icon: () => iconSvg("export"),
+        action: () => backUpVaultNow(),
+      }, {
+        group: "Tools",
+        title: "Recently deleted vault items…",
+        meta: "Restore within 30 days",
+        icon: () => iconSvg("trash"),
+        action: () => openVaultDeletedDialog(),
       }]
       : []),
     {
