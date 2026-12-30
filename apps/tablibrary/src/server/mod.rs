@@ -182,6 +182,7 @@ pub fn start_server(library: Library, config: ServerConfig) -> Result<ServerHand
 
     let thread = thread::spawn(move || {
         rt.block_on(async move {
+            tokio::spawn(vault::back_up_vault_daily(state.clone()));
             let app = build_router(state);
             let _ = axum::serve(listener, app)
                 .with_graceful_shutdown(async {
@@ -224,6 +225,11 @@ const STATIC_ASSETS: &[(&str, &str, &[u8])] = &[
         "ui/password-history.js",
         JS_MIME,
         include_bytes!("../../ui/password-history.js"),
+    ),
+    (
+        "ui/vault-backup.js",
+        JS_MIME,
+        include_bytes!("../../ui/vault-backup.js"),
     ),
     (
         "ui/vault-deleted.js",

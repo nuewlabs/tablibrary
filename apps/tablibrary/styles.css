@@ -5023,6 +5023,11 @@ dialog .diff-row {
   display: block;
   margin-top: 2px;
 }
+
+.cred-kv-label .vault-backup-note {
+  overflow-wrap: anywhere;
+}
+
 .agent-library-list {
   display: flex;
   flex-wrap: wrap;

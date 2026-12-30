@@ -719,6 +719,13 @@
                 <span class="cred-kv-label">Emergency kit<small class="vault-form-hint">Encrypted file and printed sheet for someone you trust</small></span>
                 <button id="vault-kit-open" type="button" class="button small">Create…</button>
               </div>
+              <div id="vault-backup-row" class="cred-kv-row" hidden>
+                <span class="cred-kv-label">Backups<small id="vault-backup-note" class="vault-form-hint vault-backup-note"></small></span>
+                <div class="logins-actions-row">
+                  <span id="vault-status-backup" class="notes-meta-pill">Checking…</span>
+                  <button id="vault-backup-btn" type="button" class="button small">Back up now</button>
+                </div>
+              </div>
               <div class="cred-kv-row">
                 <span class="cred-kv-label">Recently deleted<small class="vault-form-hint">Deleted logins, notes, and secrets can be restored for 30 days</small></span>
                 <button id="vault-deleted-open" type="button" class="button small">View…</button>
@@ -821,7 +828,7 @@
           <h2>Recently deleted</h2>
           <button type="button" class="dialog-close" data-tip="Close" data-close="vault-deleted-dialog" aria-label="Close">×</button>
         </div>
-        <p class="dialog-sub">Deleted vault items stay encrypted here for 30 days, then they are erased.</p>
+        <p class="dialog-sub">Deleted vault items stay encrypted here for 30 days, then they are erased. Vault backups may keep them longer.</p>
         <div class="vault-form-stack">
           <ul id="vd-list" class="vh-list" aria-label="Recently deleted vault items"></ul>
           <p id="vd-empty" class="vh-empty" hidden>Nothing deleted in the last 30 days.</p>

@@ -111,7 +111,7 @@ function buildRow(item) {
     }
     await vaultApi(deletedPath(item.id, "purge"), {});
     await reloadDeleted();
-    toast("Erased permanently");
+    toast("Erased from Local Vault");
   });
 
   const restore = el("button", "button small", "Restore");

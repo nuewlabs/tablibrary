@@ -78,7 +78,9 @@ pages, Markdown notes, linked logins, and encrypted secure notes.
 - **Vault changes are recoverable:** The server keeps a login's last five
   passwords inside its encrypted entry, and a deleted entry stays restorable
   for 30 days in the vault's separate `deleted` list
-  (`and.261230.vault-recovery`). Features that list, fill, check, or export
+  (`and.261230.vault-recovery`). The service also keeps daily rotating
+  encrypted copies under `backups/`; an unchanged vault only refreshes the
+  newest copy's date (`and.261230.vault-backups`). Features that list, fill, check, or export
   entries read live entries only.
 
 ## Scoped Rules

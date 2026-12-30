@@ -4,7 +4,7 @@
 use super::*;
 use crate::storage::VaultRestoreLibrary;
 use data_encoding::BASE32_NOPAD;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use tempfile::TempDir;
 
 fn fast_kdf() -> KdfParams {
@@ -980,6 +980,62 @@ fn a_backup_carries_deleted_entries_without_blocking_its_restore() {
             links == 1
         );
     }
+}
+
+#[test]
+fn rotated_backups_keep_distinct_versions_and_restore() {
+    let dir = TempDir::new().unwrap();
+    let clean = TempDir::new().unwrap();
+    let store = CredentialStore::with_test_kdf(dir.path());
+    assert!(store.back_up_vault_if_due(2).unwrap().is_none());
+    assert_eq!(store.vault_backup_summary().unwrap().last_epoch, None);
+
+    let pass = "synthetic master passphrase";
+    let (_, mut session) = store.init_vault(pass, fast_kdf()).unwrap();
+    let first = store.back_up_vault_if_due(2).unwrap().unwrap();
+    let make_old = |path: &Path| {
+        fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(86_400))
+            .unwrap();
+    };
+
+    // An unchanged vault refreshes the date of its backup instead of copying.
+    make_old(&first);
+    let stale = store.vault_backup_summary().unwrap().last_epoch.unwrap();
+    assert_eq!(store.back_up_vault_if_due(2).unwrap(), Some(first.clone()));
+    let summary = store.vault_backup_summary().unwrap();
+    assert_eq!(summary.count, 1);
+    assert!(summary.last_epoch.unwrap() > stale);
+
+    // A changed vault waits a day for its automatic backup, not for a manual one.
+    let save = |session: &mut VaultSession, id: &str| {
+        store
+            .upsert_entry(session, test_entry(id, EntryKind::Login))
+            .unwrap();
+    };
+    save(&mut session, "one");
+    assert!(store.back_up_vault_if_due(2).unwrap().is_none());
+    let second = store.create_rotated_vault_backup(2).unwrap();
+    save(&mut session, "two");
+    make_old(&second);
+    let third = store.back_up_vault_if_due(2).unwrap().unwrap();
+    assert!(!first.exists() && second.exists() && third.exists());
+    assert_eq!(store.vault_backup_summary().unwrap().count, 2);
+
+    // A vault that cannot be read never replaces good backups.
+    fs::write(store.vault_path(), "damaged").unwrap();
+    assert!(store.create_rotated_vault_backup(1).is_err());
+    assert!(second.exists() && third.exists());
+
+    let target = CredentialStore::with_test_kdf(clean.path());
+    target
+        .restore_encrypted_backup(&third, pass, None, false, false)
+        .unwrap();
+    let mut session = target.unlock_with_passphrase(pass, None).unwrap();
+    assert_eq!(target.list_entries(&mut session).unwrap().len(), 2);
 }
 
 #[test]

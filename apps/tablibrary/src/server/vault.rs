@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::model::LibraryError;
+use crate::paths::AppConfig;
 use crate::presence::{PRESENCE_NAME, request_user_presence, user_presence_available};
 use crate::storage::now_iso_utc;
 use crate::vault::{
@@ -18,7 +19,9 @@ use axum::response::Response;
 use axum::routing::post;
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::time::Duration;
 use subtle::ConstantTimeEq;
+use tokio::time::MissedTickBehavior;
 use zeroize::Zeroizing;
 
 use super::credentials::{committed_vault_response, credential_store_for};
@@ -33,6 +36,7 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/api/vault/init", post(post_vault_init))
         .route("/api/vault/unlock", post(post_vault_unlock))
         .route("/api/vault/lock", post(post_vault_lock))
+        .route("/api/vault/backup", post(post_vault_backup))
         .route("/api/vault/generate", post(post_vault_generate))
         .route("/api/vault/entries/list", post(post_vault_entries_list))
         .route(
@@ -367,6 +371,62 @@ async fn post_vault_lock(State(state): State<AppState>, headers: HeaderMap) -> R
         active.session.lock();
     }
     json_response(StatusCode::OK, json!({ "locked": true }))
+}
+
+fn backup_retention(state: &AppState) -> usize {
+    state
+        .config_path
+        .as_deref()
+        .map(AppConfig::load)
+        .unwrap_or_default()
+        .backup_retention()
+}
+
+/// Checks hourly, so a computer that was asleep or off catches up soon after
+/// it returns.
+pub(super) async fn back_up_vault_daily(state: AppState) {
+    let mut hourly = tokio::time::interval(Duration::from_secs(3_600));
+    hourly.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    loop {
+        hourly.tick().await;
+        let state = state.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            let Ok(store) = credential_store_for(&state) else {
+                return;
+            };
+            if let Err(err) = store.back_up_vault_if_due(backup_retention(&state)) {
+                eprintln!("tablibrary: automatic vault backup failed: {err}");
+            }
+        })
+        .await;
+    }
+}
+
+/// The copy stays encrypted, so backing up works while the vault is locked.
+async fn post_vault_backup(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(resp) = verify_vault_request_headers(&state, &headers) {
+        return *resp;
+    }
+    if let Err(resp) = verify_token(&state, &headers) {
+        return *resp;
+    }
+    let store = match credential_store_for(&state) {
+        Ok(s) => s,
+        Err(resp) => return *resp,
+    };
+    if !store.vault_exists() {
+        return json_response(
+            StatusCode::NOT_FOUND,
+            json!({ "error": "There is no Local Vault to back up yet." }),
+        );
+    }
+    match store.create_rotated_vault_backup(backup_retention(&state)) {
+        Ok(_) => json_response(
+            StatusCode::OK,
+            committed_vault_response(&store, json!({ "backedUp": true })),
+        ),
+        Err(err) => map_library_error("Vault backup failed", err),
+    }
 }
 
 async fn post_vault_generate(

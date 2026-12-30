@@ -49,6 +49,7 @@ pub use self::agent_sign_in::{
     AGENT_SIGN_IN_MAX_FILLS, AGENT_SIGN_IN_TTL_SECONDS, AGENT_SIGN_IN_URL_MARKER,
     AgentSignInRequest, AgentSignInStatus, AgentSignInTarget, NewAgentSignIn,
 };
+pub use self::backup::VaultBackupSummary;
 pub use self::breach::{BreachFinding, BreachQuery, PwnedPasswordsApi, RangeSource};
 pub use self::deleted::{DELETED_RETENTION_SECONDS, DeletedEntry};
 pub use self::dev_secrets::find_developer_secret;

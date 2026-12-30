@@ -125,7 +125,10 @@ export function initSecureNote() {
       await send({ type: "VAULT_DELETE_ENTRY", entryId: entry.id });
       showView("main");
       await reloadEntries();
-      showStatus("Secure note deleted. Restore it in TabLibrary within 30 days.", { ok: true });
+      showStatus(
+        "Secure note deleted. Restore it in TabLibrary within 30 days.",
+        { ok: true },
+      );
     } catch (error) {
       showStatus(error.message);
     }
