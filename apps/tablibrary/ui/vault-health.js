@@ -4,10 +4,13 @@
 // Password health: weak, reused, and missing one-time codes, computed by the
 // server in the unlocked session and grouped here by library, plus logins on
 // sites that accept a passkey instead. An on-demand breach check adds
-// passwords found in known data breaches; its results stay in memory.
+// passwords found in known data breaches; its results stay in memory. Logins
+// with a password problem get a Change password button that opens the site.
 
+import { changePasswordUrl, pageForLogin } from "./change-password.js";
 import { el, toast } from "./dom.js";
 import { iconSvg } from "./icons.js";
+import { openSingleTab } from "./opening.js";
 import { loadPasskeySites, passkeySupportFor } from "./passkeys.js";
 import { $, state } from "./state.js";
 import {
@@ -25,6 +28,7 @@ const ISSUES = [
   { id: "totp", label: "No one-time code" },
   { id: "passkey", label: "Passkey available" },
 ];
+const PASSWORD_ISSUES = ["breached", "weak", "reused"];
 
 const healthState = {
   findings: [],
@@ -33,6 +37,8 @@ const healthState = {
   // Entry id → { count, updatedAt } from the last breach check, or null
   // before one runs. A result is dropped once its login is edited.
   breaches: null,
+  // Ids of logins whose site was opened to change the password.
+  changing: new Set(),
 };
 
 function breachCountOf(finding) {
@@ -79,7 +85,9 @@ async function loadFindings() {
       updatedAt: entry?.updatedAt || "",
       label: entry?.label || "",
       username: entry?.username || "",
+      url,
       host: hostOf(url),
+      linkedPageIds: entry?.linkedPageIds || [],
       passkey: passkeySupportFor(url, passkeySites),
       workspaceIds: workspaceIdsFor(entry),
       issues: [],
@@ -146,8 +154,58 @@ function labelFor(id) {
   return f ? (f.username || f.label || "another login") : "another login";
 }
 
+function openForLogin(finding, url) {
+  const linked = new Set(finding.linkedPageIds);
+  const page = pageForLogin(
+    finding.url,
+    (state.allTabs || []).filter((tab) => linked.has(tab.libraryId)),
+    healthState.workspaceId,
+  );
+  return openSingleTab({ ...page, url });
+}
+
+function buildChangeNote(finding) {
+  const note = el(
+    "p",
+    "vault-form-hint vh-note",
+    "Save the new password here once the site accepts it. Page not found? ",
+  );
+  const signIn = el("button", "link-btn", "Open the sign-in page");
+  signIn.type = "button";
+  signIn.dataset.act = "sign-in";
+  signIn.addEventListener("click", () => openForLogin(finding, finding.url));
+  note.append(signIn);
+  return note;
+}
+
+function buildChangeButton(finding, row) {
+  const url = changePasswordUrl(finding.url);
+  if (!url || !finding.issues.some((id) => PASSWORD_ISSUES.includes(id))) {
+    return null;
+  }
+  const button = el("button", "button small", "Change password");
+  button.type = "button";
+  button.dataset.act = "change";
+  button.dataset.tip = `Open ${finding.host}'s change-password page`;
+  button.setAttribute(
+    "aria-label",
+    `Change password for ${
+      finding.username || finding.label || "saved login"
+    } on ${finding.host}`,
+  );
+  button.addEventListener("click", () => {
+    if (!healthState.changing.has(finding.id)) {
+      healthState.changing.add(finding.id);
+      row.append(buildChangeNote(finding));
+    }
+    openForLogin(finding, url);
+  });
+  return button;
+}
+
 function buildRow(finding) {
   const row = el("li", "vh-row");
+  row.dataset.entryId = finding.id;
   const meta = el("div", "login-card-meta");
   const title = el("span", "login-card-title");
   title.append(
@@ -202,9 +260,11 @@ function buildRow(finding) {
     pills.append(pill);
   }
   meta.append(pills);
+  const change = buildChangeButton(finding, row);
 
   const edit = el("button", "app-pw-icon");
   edit.type = "button";
+  edit.dataset.act = "edit";
   edit.dataset.tip = "Edit login";
   edit.setAttribute("aria-label", "Edit login");
   edit.append(iconSvg("edit"));
@@ -212,7 +272,10 @@ function buildRow(finding) {
     "click",
     () => openVaultEntryDialog({ kind: finding.kind, entryId: finding.id }),
   );
-  row.append(meta, edit);
+  row.append(meta, ...(change ? [change] : []), edit);
+  if (change && healthState.changing.has(finding.id)) {
+    row.append(buildChangeNote(finding));
+  }
   return row;
 }
 
@@ -244,6 +307,23 @@ async function reloadHealth() {
   } catch (error) {
     toast(error.message);
   }
+}
+
+/**
+ * The extension may have saved a new password while the site was open, so the
+ * report refreshes on return, keeping the focused control.
+ */
+async function refreshAfterChange() {
+  if (
+    !healthState.changing.size || !vaultUiState.unlocked ||
+    !$("vault-health-dialog").open
+  ) return;
+  const act = document.activeElement?.dataset.act;
+  const id = document.activeElement?.closest(".vh-row")?.dataset.entryId;
+  await reloadHealth();
+  if (!id || document.activeElement !== document.body) return;
+  [...$("vh-list").children].find((row) => row.dataset.entryId === id)
+    ?.querySelector(`[data-act="${act}"]`)?.focus();
 }
 
 function setBreachNote(text) {
@@ -300,9 +380,18 @@ async function runBreachCheck() {
   }
 }
 
+function resetHealth() {
+  healthState.issue = "";
+  healthState.findings = [];
+  healthState.breaches = null;
+  healthState.changing.clear();
+  setBreachNote("");
+  $("vh-list").replaceChildren();
+}
+
 export function openVaultHealthDialog() {
   ensureVaultUnlockedThen(async () => {
-    healthState.issue = "";
+    resetHealth();
     await reloadHealth();
     const dlg = $("vault-health-dialog");
     if (!dlg.open) dlg.showModal();
@@ -318,10 +407,9 @@ export function initVaultHealth() {
   $("vault-entry-dialog").addEventListener("close", () => {
     if ($("vault-health-dialog").open) reloadHealth();
   });
+  globalThis.addEventListener("focus", refreshAfterChange);
   $("vault-health-dialog").addEventListener("close", () => {
-    healthState.findings = [];
-    healthState.breaches = null;
-    setBreachNote("");
-    $("vh-list").replaceChildren();
+    // The event can arrive after the dialog was opened again.
+    if (!$("vault-health-dialog").open) resetHealth();
   });
 }

@@ -86,7 +86,12 @@ the same release.
    without one-time codes, computed inside the unlocked vault. The dashboard
    shows totals per library and marks the affected logins, each with an Edit
    action. No password or password hash leaves the vault session; reuse is
-   detected in memory.
+   detected in memory. A breached, weak, or reused password also has **Change
+   password**, which opens the site's `/.well-known/change-password` address in
+   the browser profile of a page linked to the login. TabLibrary does not check
+   whether the site supports that address, because asking would be a network
+   request; the row then offers the sign-in page instead. The report refreshes
+   when the person returns, so a password the extension saved clears its row.
 4. **Clipboard clearing.** A secret copied from the dashboard or popup is
    cleared after 30 seconds (adjustable from 10 to 120) if the clipboard
    still holds it, and right away when the vault locks. The local server or
@@ -231,6 +236,7 @@ without seeing the password.
 | Question | Choice |
 | :--- | :--- |
 | Strength scoring | Estimated guessing effort, shown as Weak / Fair / Strong. |
+| Changing a password | Opens the site's standard change-password address in the browser; the app sends nothing itself. |
 | Password age | Not flagged on its own; current NIST guidance (SP 800-63B) discourages routine rotation. |
 | Clipboard clear timeout | 30 seconds, adjustable from 10 to 120. |
 | Agent approval scope | One sign-in per approval, turned on per library. |
@@ -250,4 +256,5 @@ without seeing the password.
 - [RoboForm Premium](https://www.roboform.com/premium) (retrieved 2026-12-28)
 - [1Password for Individuals & Families](https://1password.com/personal-family-security)
   (retrieved 2026-12-28)
+- [A Well-Known URL for Changing Passwords](https://w3c.github.io/webappsec-change-password-url/)
 - [Have I Been Pwned: Pwned Passwords range API](https://haveibeenpwned.com/API/v3#PwnedPasswords)

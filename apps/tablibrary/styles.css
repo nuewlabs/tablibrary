@@ -4563,6 +4563,19 @@ dialog .diff-row {
   min-width: 0;
   gap: 4px;
 }
+.vh-row > button {
+  flex: none;
+}
+.vh-row:has(> .vh-note) {
+  flex-wrap: wrap;
+}
+.vh-note {
+  flex-basis: 100%;
+  margin: 0;
+}
+.vh-note .link-btn {
+  font-size: inherit;
+}
 .vh-empty {
   margin: 0;
   padding: 18px 0;

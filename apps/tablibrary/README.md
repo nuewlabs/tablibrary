@@ -450,6 +450,14 @@ the health report marks logins on those sites with **Passkey available**.
 Refresh the list before a release with
 `deno run --allow-net=passkeys-api.2fa.directory --allow-write=apps/tablibrary/ui/passkey-sites.json ops/release/update-passkey-sites.js`.
 
+In Password health, **Change password** on a breached, weak, or reused login
+opens the site's standard change-password address
+(`/.well-known/change-password`) in the browser profile of a linked page. The app
+does not contact the site itself, so it cannot tell whether the site supports
+that address: if the page is not found, use **Open the sign-in page** on the same
+row. Save the new password with the extension or the edit button; the old one
+stays in the login's previous passwords.
+
 The breach check is the app's only request to another service, and it is off
 until you turn on **Vault settings → Breach check**. Then **Check for
 breaches** in Password health sends the first 5 characters of each login

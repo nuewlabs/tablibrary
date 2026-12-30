@@ -222,7 +222,8 @@ On startup, `apps/tablibrary` initializes the library:
 - **Credential roadmap (Accepted):** The Local Vault (logins, single sign-on
   logins, secure notes, generator, per-login one-time codes, opt-in fill,
   Touch ID / Windows Hello unlock, encrypted backup, CSV import matched to
-  saved pages, approved CSV export, an offline password health report, and
+  saved pages, approved CSV export, an offline password health report that opens
+  a site's change-password page, and
   automatic clipboard clearing) and links to existing password managers ship
   today; see
   [Page Notes & Linked Login Credentials](./decisions/and.261206.page-notes-and-credentials.md).
