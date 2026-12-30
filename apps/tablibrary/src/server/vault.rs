@@ -50,6 +50,19 @@ pub(super) fn routes() -> Router<AppState> {
             "/api/vault/entries/{entry_id}/delete",
             post(post_vault_entry_delete),
         )
+        .route(
+            "/api/vault/entries/{entry_id}/password-history",
+            post(post_vault_password_history),
+        )
+        .route("/api/vault/deleted/list", post(post_vault_deleted_list))
+        .route(
+            "/api/vault/deleted/{deleted_id}/restore",
+            post(post_vault_deleted_restore),
+        )
+        .route(
+            "/api/vault/deleted/{deleted_id}/purge",
+            post(post_vault_deleted_purge),
+        )
         .route("/api/vault/bindings/bind", post(post_vault_bind_page))
         .route("/api/vault/bindings/unbind", post(post_vault_unbind_page))
         .route("/api/vault/totp/begin", post(post_vault_totp_begin))
@@ -459,6 +472,7 @@ async fn post_vault_entry_reveal(
                 "approvedOrigins": entry.approved_origins,
                 "matchPathPrefix": entry.match_path_prefix,
                 "tenantHint": entry.tenant_hint,
+                "previousPasswordCount": entry.previous_passwords.len(),
                 "updatedAt": entry.updated_at
             }
         }))
@@ -845,11 +859,100 @@ async fn post_vault_entry_delete(
         Err(resp) => return *resp,
     };
     match with_unlocked_vault_session(&state, &headers, |session| {
-        store.delete_entry(session, &entry_id)?;
+        let deleted_id = store.delete_entry(session, &entry_id)?;
         Ok(committed_vault_response(
             &store,
-            json!({ "deleted": true, "entryId": entry_id }),
+            json!({ "deleted": true, "entryId": entry_id, "deletedId": deleted_id }),
         ))
+    }) {
+        Ok(payload) => json_response(StatusCode::OK, payload),
+        Err(resp) => *resp,
+    }
+}
+
+async fn post_vault_password_history(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(entry_id): Path<String>,
+) -> Response {
+    let store = match credential_store_for(&state) {
+        Ok(s) => s,
+        Err(resp) => return *resp,
+    };
+    match with_unlocked_vault_session(&state, &headers, |session| {
+        let entries = store.list_entries(session)?;
+        let entry = entries
+            .iter()
+            .find(|e| e.id == entry_id)
+            .ok_or_else(|| LibraryError::NotFound(format!("Entry '{entry_id}' not found.")))?;
+        Ok(json!({ "previousPasswords": entry.previous_passwords }))
+    }) {
+        Ok(payload) => json_response(StatusCode::OK, payload),
+        Err(resp) => *resp,
+    }
+}
+
+async fn post_vault_deleted_list(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let store = match credential_store_for(&state) {
+        Ok(s) => s,
+        Err(resp) => return *resp,
+    };
+    match with_unlocked_vault_session(&state, &headers, |session| {
+        // Labels and usernames only: a deleted secret is read by restoring it.
+        let deleted: Vec<Value> = store
+            .list_deleted_entries(session)?
+            .iter()
+            .map(|d| {
+                json!({
+                    "id": d.id,
+                    "kind": d.entry.kind,
+                    "label": d.entry.label,
+                    "username": d.entry.username,
+                    "deletedEpoch": d.deleted_epoch,
+                    "expiresEpoch": d.expires_epoch()
+                })
+            })
+            .collect();
+        Ok(json!({ "deleted": deleted }))
+    }) {
+        Ok(payload) => json_response(StatusCode::OK, payload),
+        Err(resp) => *resp,
+    }
+}
+
+async fn post_vault_deleted_restore(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(deleted_id): Path<String>,
+) -> Response {
+    let store = match credential_store_for(&state) {
+        Ok(s) => s,
+        Err(resp) => return *resp,
+    };
+    match with_unlocked_vault_session(&state, &headers, |session| {
+        let entry = store.restore_deleted_entry(session, &deleted_id)?;
+        Ok(committed_vault_response(
+            &store,
+            json!({ "restored": true, "entryId": entry.id }),
+        ))
+    }) {
+        Ok(payload) => json_response(StatusCode::OK, payload),
+        Err(resp) => *resp,
+    }
+}
+
+async fn post_vault_deleted_purge(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(deleted_id): Path<String>,
+) -> Response {
+    let store = match credential_store_for(&state) {
+        Ok(s) => s,
+        Err(resp) => return *resp,
+    };
+    match with_unlocked_vault_session(&state, &headers, |session| {
+        store.purge_deleted_entry(session, &deleted_id)?;
+        Ok(json!({ "purged": true }))
     }) {
         Ok(payload) => json_response(StatusCode::OK, payload),
         Err(resp) => *resp,

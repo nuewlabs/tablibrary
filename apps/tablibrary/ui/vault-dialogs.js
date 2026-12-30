@@ -34,6 +34,7 @@ import { copy, dot } from "./page-rows.js";
 import { render } from "./render.js";
 import { clearSecureNote, secureState } from "./secure-notes.js";
 import { $, PRESENCE_NAME, state } from "./state.js";
+import { toastDeleted } from "./vault-deleted.js";
 import {
   defaultVeLabel,
   ensureVaultUnlockedThen,
@@ -367,7 +368,7 @@ export function initVaultDialogs() {
       $("vault-entry-dialog").close();
       render();
       renderPageCredentialPanels();
-      toast("Deleted entry from Local Vault");
+      toastDeleted(res.deletedId);
     } catch (error) {
       $("ve-error").textContent = error.message;
     }

@@ -58,6 +58,7 @@ impl CredentialStore {
         let root = unwrap_root_with_passphrase(&vf, &salt, passphrase)?;
         let entries = self.decrypt_entries_with(&vf, &root, &salt)?;
         let mut bindings = self.decrypt_bindings_with(&vf, &root, &salt)?;
+        let mut deleted = self.decrypt_deleted_with(&vf, &root, &salt)?;
         if let Some(cfg) = self.decrypt_totp_with(&vf, &root, &salt)? {
             cfg.validated_secret()?;
         }
@@ -108,6 +109,24 @@ impl CredentialStore {
                     .clone_from(&settings.library_instance_id);
             }
         }
+        // Links of deleted entries are kept only where they still apply, since
+        // a deleted entry must not block restoring the live ones.
+        for item in &mut deleted {
+            item.bindings.retain_mut(|b| {
+                let applies = !entries_only
+                    && library.is_some_and(|library| {
+                        let source = library
+                            .backup_identity
+                            .as_deref()
+                            .unwrap_or(&settings.library_instance_id);
+                        b.library_instance_id == source && library.page_ids.contains(&b.page_id)
+                    });
+                b.library_instance_id
+                    .clone_from(&settings.library_instance_id);
+                applies
+            });
+        }
+        vf.deleted = self.encrypt_deleted_with(&vf.vault_id, &root, &salt, &deleted)?;
         vf.bindings = self.encrypt_bindings_with(&vf.vault_id, &root, &salt, &bindings)?;
         vf.session_epoch = Some(Uuid::new_v4().to_string());
         vf.quick_unlock = None;

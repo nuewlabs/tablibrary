@@ -720,6 +720,10 @@
                 <button id="vault-kit-open" type="button" class="button small">Create…</button>
               </div>
               <div class="cred-kv-row">
+                <span class="cred-kv-label">Recently deleted<small class="vault-form-hint">Deleted logins, notes, and secrets can be restored for 30 days</small></span>
+                <button id="vault-deleted-open" type="button" class="button small">View…</button>
+              </div>
+              <div class="cred-kv-row">
                 <span class="cred-kv-label">Breach check<small class="vault-form-hint">Sends only the first 5 characters of each password's SHA-1 hash to Have I Been Pwned, and only when you run it</small></span>
                 <div class="logins-actions-row">
                   <span id="vault-status-breach" class="notes-meta-pill">Off</span>
@@ -807,6 +811,25 @@
             <button id="vh-breach-check" type="button" class="button small">Check for breaches</button>
             <button type="button" class="button small primary" data-close="vault-health-dialog">Done</button>
           </div>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="vault-deleted-dialog" class="wide">
+      <div class="dialog-panel">
+        <div class="dialog-heading">
+          <h2>Recently deleted</h2>
+          <button type="button" class="dialog-close" data-tip="Close" data-close="vault-deleted-dialog" aria-label="Close">×</button>
+        </div>
+        <p class="dialog-sub">Deleted vault items stay encrypted here for 30 days, then they are erased.</p>
+        <div class="vault-form-stack">
+          <ul id="vd-list" class="vh-list" aria-label="Recently deleted vault items"></ul>
+          <p id="vd-empty" class="vh-empty" hidden>Nothing deleted in the last 30 days.</p>
+          <p id="vd-error" class="form-error" role="alert"></p>
+        </div>
+        <div class="logins-drawer-foot vault-dlg-foot">
+          <span>Restoring an item brings back its page links.</span>
+          <button type="button" class="button small primary" data-close="vault-deleted-dialog">Done</button>
         </div>
       </div>
     </dialog>
@@ -1038,6 +1061,11 @@
               </button>
             </div>
           </label>
+
+          <div id="ve-history" class="ve-history" hidden>
+            <button id="ve-history-toggle" type="button" class="ve-adv-toggle" aria-expanded="false" aria-controls="ve-history-list">Previous passwords</button>
+            <ul id="ve-history-list" class="vh-list" aria-label="Previous passwords" hidden></ul>
+          </div>
 
           <label id="ve-token-wrap" class="vault-form-field" hidden>
             <span>API token</span>

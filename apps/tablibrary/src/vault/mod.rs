@@ -16,6 +16,7 @@ mod agent_sign_in;
 mod backup;
 mod breach;
 mod crypto;
+mod deleted;
 mod dev_secrets;
 mod emergency_kit;
 mod entries;
@@ -29,6 +30,7 @@ mod login_totp;
 mod origins;
 mod page_links;
 mod pairings;
+mod password_history;
 mod secrets;
 mod session;
 #[cfg(test)]
@@ -48,6 +50,7 @@ pub use self::agent_sign_in::{
     AgentSignInRequest, AgentSignInStatus, AgentSignInTarget, NewAgentSignIn,
 };
 pub use self::breach::{BreachFinding, BreachQuery, PwnedPasswordsApi, RangeSource};
+pub use self::deleted::{DELETED_RETENTION_SECONDS, DeletedEntry};
 pub use self::dev_secrets::find_developer_secret;
 pub use self::emergency_kit::{EmergencyKit, validate_kit_passphrase};
 pub use self::export::{ExportFormat, LoginExport};
@@ -64,6 +67,8 @@ pub use self::origins::{
     origin_matches_approved, path_matches_prefix, validate_manager_item_uri,
 };
 
+use self::password_history::record_replaced_password;
+pub use self::password_history::{MAX_PREVIOUS_PASSWORDS, PreviousPassword};
 use self::secrets::fill_random;
 pub use self::secrets::{
     generate_secret, generate_totp_secret_b32, hash_token_sha256, mint_ephemeral_token,

@@ -1416,6 +1416,103 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
       actions: ["Copy username", "Copy password", "Edit login"],
     },
   );
+  // A replaced password stays in the editor's history and can be used again.
+  const loginCard = "#logins-builtin-view .external-link-card";
+  const openLoginEditor = async () => {
+    await browser.evaluate(
+      `document.querySelector('${loginCard} [data-tip="Edit login"]').click()`,
+    );
+    await browser.waitFor('document.getElementById("vault-entry-dialog").open');
+  };
+  const saveLogin = async () => {
+    await browser.evaluate('document.getElementById("ve-submit").click()');
+    await browser.waitFor(
+      '!document.getElementById("vault-entry-dialog").open',
+    );
+  };
+  await openLoginEditor();
+  assert.equal(
+    await browser.evaluate('document.getElementById("ve-history").hidden'),
+    true,
+  );
+  await browser.evaluate(
+    'document.getElementById("ve-pass").value = "synthetic-replacement"',
+  );
+  await saveLogin();
+  await openLoginEditor();
+  assert.equal(
+    await browser.evaluate(
+      'document.getElementById("ve-history-toggle").textContent',
+    ),
+    "Previous passwords (1)",
+  );
+  await browser.evaluate(
+    'document.getElementById("ve-history-toggle").click()',
+  );
+  await browser.waitFor('!document.getElementById("ve-history-list").hidden');
+  assert.deepEqual(
+    await browser.evaluate(`(() => {
+      const row = document.querySelector("#ve-history-list li");
+      const value = row.querySelector(".ve-history-value");
+      const masked = value.textContent;
+      row.querySelector('[data-tip="Show previous password"]').click();
+      const shown = value.textContent;
+      [...row.querySelectorAll("button")].find((b) => b.textContent === "Use").click();
+      return { masked, shown, filled: document.getElementById("ve-pass").value };
+    })()`),
+    {
+      masked: "••••••••••",
+      shown: "synthetic-password",
+      filled: "synthetic-password",
+    },
+  );
+  await saveLogin();
+  assert.equal(
+    await browser.evaluate(
+      'document.getElementById("ve-history-list").childElementCount',
+    ),
+    0,
+  );
+  // A deleted login comes back with its page link, from the toast or the
+  // recently deleted list.
+  const deleteLogin = async () => {
+    await openLoginEditor();
+    await browser.evaluate(`(() => {
+      const button = document.getElementById("ve-delete-btn");
+      button.click();
+      button.click();
+    })()`);
+    await browser.waitFor(
+      `!document.getElementById("vault-entry-dialog").open && !document.querySelector("${loginCard}")`,
+    );
+  };
+  await deleteLogin();
+  await browser.waitFor(
+    'document.querySelector("#toast .toast-action")?.textContent === "Undo"',
+  );
+  await browser.evaluate(
+    'document.querySelector("#toast .toast-action").click()',
+  );
+  await browser.waitFor(`!!document.querySelector("${loginCard}")`);
+  await deleteLogin();
+  await browser.evaluate(
+    'document.getElementById("vault-deleted-open").click()',
+  );
+  await browser.waitFor('document.getElementById("vault-deleted-dialog").open');
+  assert.match(
+    await browser.evaluate('document.getElementById("vd-list").textContent'),
+    /^synthetic\.fixture.*30 days left/,
+  );
+  await browser.evaluate(`(() => {
+    [...document.querySelectorAll("#vd-list button")]
+      .find((b) => b.textContent === "Restore").click();
+  })()`);
+  await browser.waitFor(
+    `!document.getElementById("vd-empty").hidden && !!document.querySelector("${loginCard}")`,
+  );
+  await browser.evaluate(
+    'document.getElementById("vault-deleted-dialog").close()',
+  );
   // API tokens are added from the same dialog and listed with the page's logins.
   await browser.evaluate(`(() => {
       document.getElementById("logins-add-btn").click();

@@ -157,6 +157,7 @@ mod tests {
             username: Some("ada".into()),
             password: password.map(Into::into),
             pending_password: None,
+            previous_passwords: Vec::new(),
             login_url: Some("https://example.com/login".into()),
             approved_origins: vec!["https://example.com".into()],
             match_path_prefix: None,

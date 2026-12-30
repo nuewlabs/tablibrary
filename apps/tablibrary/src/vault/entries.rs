@@ -14,7 +14,7 @@ use super::{
     LoginTotp, PageBinding, PageCredentialCount, TotpSecretConfig, VAULT_FORMAT_VERSION, VaultFile,
     VaultSession, decode_salt, decrypt_aead, derive_hkdf_subkey, encrypt_aead,
     normalize_https_login_url, normalize_https_origin, normalize_path_prefix,
-    origin_matches_approved,
+    origin_matches_approved, record_replaced_password,
 };
 
 /// Validates the label and canonicalizes the login URL, approved origins, and
@@ -233,6 +233,7 @@ impl CredentialStore {
         if entry.created_at.is_empty() {
             entry.created_at.clone_from(&now);
         }
+        record_replaced_password(&mut entry, stored.map(|at| &entries[at]), &now);
         entry.updated_at = now;
         match stored {
             Some(at) => entries[at] = entry.clone(),
@@ -281,31 +282,6 @@ impl CredentialStore {
         vf.entries = self.encrypt_entries_with(&vf.vault_id, &root_key, &salt, &entries)?;
         self.commit_linked_vault(&mut vf, &settings.library_instance_id, &entries, &bindings)?;
         Ok(updated)
-    }
-
-    pub fn delete_entry(
-        &self,
-        session: &mut VaultSession,
-        entry_id: &str,
-    ) -> Result<(), LibraryError> {
-        let _lock = self.lock_writes()?;
-        let settings = self.settings_locked()?;
-        let mut vf = self.read_session_vault(session)?;
-        let salt = decode_salt(&vf.salt)?;
-        let root_key = session.root_key_copy()?;
-        let mut entries = self.decrypt_entries_with(&vf, &root_key, &salt)?;
-        let before = entries.len();
-        entries.retain(|e| e.id != entry_id);
-        if entries.len() == before {
-            return Err(LibraryError::NotFound(format!(
-                "Credential entry '{entry_id}' not found."
-            )));
-        }
-        let mut bindings = self.decrypt_bindings_with(&vf, &root_key, &salt)?;
-        bindings.retain(|b| b.entry_id != entry_id);
-        vf.entries = self.encrypt_entries_with(&vf.vault_id, &root_key, &salt, &entries)?;
-        vf.bindings = self.encrypt_bindings_with(&vf.vault_id, &root_key, &salt, &bindings)?;
-        self.commit_linked_vault(&mut vf, &settings.library_instance_id, &entries, &bindings)
     }
 
     pub fn bind_entry_to_page(

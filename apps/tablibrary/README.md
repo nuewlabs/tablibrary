@@ -319,6 +319,16 @@ master passphrase cannot verify the separate recovery-key envelope; keep the
 recovery key offline and verify it separately. An incorrect key, damaged record,
 or different library leaves an existing vault intact.
 
+### Previous passwords and deleted items
+
+Changing a login's password keeps the old one. Open the login's editor and
+choose **Previous passwords** to show, copy, or use any of the last five.
+
+A deleted login, secure note, API token, or SSH key can be restored for 30
+days: choose **Undo** right after deleting it, or **Vault settings → Recently
+deleted → View…** later. **Erase** there removes it for good. Both stay
+encrypted in the vault, including in vault backups.
+
 ### Emergency kit
 
 **Vault settings → Emergency kit → Create…** saves

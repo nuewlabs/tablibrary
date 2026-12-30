@@ -13,8 +13,8 @@ use zeroize::{Zeroize, Zeroizing};
 use super::{
     DEFAULT_IDLE_LOCK_SECONDS, DEFAULT_KDF_ITERATIONS, DEFAULT_KDF_MEMORY_KIB,
     DEFAULT_KDF_PARALLELISM, DEFAULT_PASSWORD_LENGTH, MAX_KDF_ITERATIONS, MAX_KDF_MEMORY_KIB,
-    MAX_KDF_PARALLELISM, MIN_KDF_ITERATIONS, MIN_KDF_MEMORY_KIB, MIN_KDF_PARALLELISM, TOTP_DIGITS,
-    TOTP_PERIOD_SECONDS,
+    MAX_KDF_PARALLELISM, MIN_KDF_ITERATIONS, MIN_KDF_MEMORY_KIB, MIN_KDF_PARALLELISM,
+    PreviousPassword, TOTP_DIGITS, TOTP_PERIOD_SECONDS,
 };
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -307,6 +307,9 @@ pub(super) struct VaultFile {
     pub(super) entries: Vec<EncryptedRecord>,
     #[serde(default)]
     pub(super) bindings: Vec<EncryptedRecord>,
+    /// Recently deleted entries with their page links.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) deleted: Vec<EncryptedRecord>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) totp_envelope: Option<EncryptedBlob>,
     #[serde(default)]
@@ -341,6 +344,9 @@ pub struct CredentialEntry {
     pub password: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pending_password: Option<String>,
+    /// Passwords this login used before, newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub previous_passwords: Vec<PreviousPassword>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub login_url: Option<String>,
     #[serde(default)]
@@ -457,6 +463,9 @@ impl EntryUpsert {
                 &mut self.pending_password,
                 stored.and_then(|s| s.pending_password.as_ref()),
             ),
+            previous_passwords: stored
+                .map(|s| s.previous_passwords.clone())
+                .unwrap_or_default(),
             login_url: merged(
                 &mut self.login_url,
                 stored.and_then(|s| s.login_url.as_ref()),
@@ -486,7 +495,7 @@ impl EntryUpsert {
     }
 }
 
-/// Replaces every field, as when restoring or creating a complete entry.
+/// Replaces every field a client can set, as when creating a complete entry.
 impl From<CredentialEntry> for EntryUpsert {
     fn from(mut entry: CredentialEntry) -> Self {
         Self {
