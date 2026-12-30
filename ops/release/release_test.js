@@ -17,15 +17,15 @@ async function run(script, args, env = {}) {
   }).output();
 }
 
+async function computedVersion(component) {
+  const result = await run("version.sh", [component]);
+  assert(result.success, decoder.decode(result.stderr));
+  return decoder.decode(result.stdout).trim();
+}
+
 async function artifacts(directory) {
-  const version =
-    (await Deno.readTextFile(join(root, "apps/tablibrary/Cargo.toml")))
-      .match(/^version = "([^"]+)"/m)[1];
-  const extension = JSON.parse(
-    await Deno.readTextFile(
-      join(root, "apps/browser-extension/extension/manifest.json"),
-    ),
-  ).version;
+  const version = await computedVersion("app");
+  const extension = await computedVersion("extension");
   const files = [
     `TabLibrary-${version}.dmg`,
     `tablibrary-${version}-macos-universal.tar.gz`,
@@ -61,6 +61,7 @@ Deno.test("store package omits the unpacked key and preserves runtime files", as
       await Deno.readTextFile(join(source, "manifest.json")),
     );
     delete manifest.key;
+    manifest.version = await computedVersion("extension");
     assert.deepEqual(
       JSON.parse(await Deno.readTextFile(join(packaged, "manifest.json"))),
       manifest,
@@ -141,6 +142,102 @@ printf '%s\\n' "$CI_RESULT"
         assert(decoder.decode(result.stderr).includes(`latest: ${state}`));
       }
     }
+  } finally {
+    await Deno.remove(temp, { recursive: true });
+  }
+});
+
+Deno.test("major releases need their version typed; other releases use the computed one", async () => {
+  const temp = await Deno.makeTempDir({ prefix: "tablibrary-tag-test-" });
+  try {
+    const bash = async (script, input = "") => {
+      const child = new Deno.Command("/bin/bash", {
+        args: ["-c", `set -euo pipefail\n${script}`],
+        cwd: temp,
+        env: {
+          SOURCE: root,
+          GIT_AUTHOR_NAME: "Test",
+          GIT_AUTHOR_EMAIL: "test@example.com",
+          GIT_COMMITTER_NAME: "Test",
+          GIT_COMMITTER_EMAIL: "test@example.com",
+        },
+        stdin: "piped",
+        stdout: "piped",
+        stderr: "piped",
+      }).spawn();
+      const writer = child.stdin.getWriter();
+      await writer.write(new TextEncoder().encode(input)).catch(() => {});
+      await writer.close().catch(() => {});
+      const { success, stdout, stderr } = await child.output();
+      return {
+        success,
+        stdout: decoder.decode(stdout),
+        stderr: decoder.decode(stderr),
+      };
+    };
+    const setup = await bash(`
+      git init --quiet --bare origin.git
+      git init --quiet -b main repo
+      cd repo
+      git config commit.gpgsign false
+      git config tag.gpgsign false
+      mkdir -p ops/release apps/tablibrary apps/browser-extension/extension
+      cp "$SOURCE"/ops/release/{version,tag-release,extension-major}.sh ops/release/
+      cp -R "$SOURCE/apps/tablibrary/build" apps/tablibrary/build
+      cp "$SOURCE/apps/browser-extension/extension/manifest.json" apps/browser-extension/extension/
+      git add .
+      git commit --quiet -m "chore: start"
+      git tag v0.3.1
+      git commit --quiet --allow-empty -m "feat: add search"
+      git remote add origin ../origin.git
+      git push --quiet origin main v0.3.1
+    `);
+    assert(setup.success, setup.stderr);
+    const release = (args, input) =>
+      bash(`cd repo && bash ops/release/tag-release.sh ${args}`, input);
+    const tags = async () =>
+      (await bash("git -C origin.git tag --list")).stdout.trim().split("\n");
+
+    for (const answer of ["", "yes\n", "0.4.0\n"]) {
+      const refused = await release("--major", answer);
+      assert(!refused.success, answer);
+      assert.match(refused.stderr, /Major release cancelled/);
+    }
+    assert.deepEqual(await tags(), ["v0.3.1"]);
+
+    const minor = await release("");
+    assert(minor.success, minor.stderr);
+    assert.deepEqual(await tags(), ["v0.3.1", "v0.4.0"]);
+    const repeated = await release("");
+    assert(!repeated.success);
+    assert.match(repeated.stderr, /already tagged/);
+
+    const major = await release("--major", "1.0.0\n");
+    assert(major.success, major.stderr);
+    assert.deepEqual(await tags(), ["v0.3.1", "v0.4.0", "v1.0.0"]);
+
+    const unpushed = await bash(
+      'cd repo && git commit --quiet --allow-empty -m "fix: sort" && bash ops/release/tag-release.sh',
+    );
+    assert(!unpushed.success);
+    assert.match(unpushed.stderr, /current origin\/main/);
+
+    const manifest = join(
+      temp,
+      "repo/apps/browser-extension/extension/manifest.json",
+    );
+    const before = await Deno.readTextFile(manifest);
+    const next = `${Number(JSON.parse(before).version.split(".")[0]) + 1}.0.0`;
+    const extensionMajor = (input) =>
+      bash("cd repo && bash ops/release/extension-major.sh", input);
+    assert(!(await extensionMajor("yes\n")).success);
+    assert.equal(await Deno.readTextFile(manifest), before);
+    const confirmed = await extensionMajor(`${next}\n`);
+    assert(confirmed.success, confirmed.stderr);
+    assert.equal(
+      await Deno.readTextFile(manifest),
+      before.replace(/"version": "[^"]+"/, `"version": "${next}"`),
+    );
   } finally {
     await Deno.remove(temp, { recursive: true });
   }

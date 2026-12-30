@@ -229,7 +229,7 @@ fn launch_app_macos(paths: &AppPaths, port: u16) -> Result<(), LibraryError> {
         .as_ref()
         .and_then(|value| value.get("version"))
         .and_then(serde_json::Value::as_str)
-        != Some(env!("CARGO_PKG_VERSION"))
+        != Some(crate::VERSION)
     {
         service_command(
             if health.is_some() { "restart" } else { "start" },
@@ -242,7 +242,7 @@ fn launch_app_macos(paths: &AppPaths, port: u16) -> Result<(), LibraryError> {
         crate::server::probe_health(port)
             .and_then(|health| health.get("version")?.as_str().map(str::to_owned))
             .as_deref()
-            == Some(env!("CARGO_PKG_VERSION"))
+            == Some(crate::VERSION)
     });
     if ready {
         return Ok(crate::browsers::open_dashboard(port, None, None)?);
@@ -250,7 +250,7 @@ fn launch_app_macos(paths: &AppPaths, port: u16) -> Result<(), LibraryError> {
 
     Err(LibraryError::Other(format!(
         "TabLibrary did not become ready with version {} within 5 seconds.",
-        env!("CARGO_PKG_VERSION")
+        crate::VERSION
     )))
 }
 

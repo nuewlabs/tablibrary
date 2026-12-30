@@ -29,7 +29,7 @@ use zeroize::Zeroizing;
 #[derive(Parser)]
 #[command(
     name = "tablibrary",
-    version,
+    version = tablibrary::VERSION,
     about = "Local-first personal tab and bookmark library"
 )]
 struct Cli {

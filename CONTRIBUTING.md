@@ -95,14 +95,21 @@ record.
   pull requests.
 - **CI runs the checks above** on every pull request, checks that every
   target compiles on Rust 1.89, and builds the locked release on stable.
-  Both required jobs must pass.
+  All required jobs must pass.
 - **The CLA check** asks each commit author who has not yet accepted the CLA
   to reply with the exact sentence it gives. Commits must use an email linked
   to your GitHub account.
 - **A maintainer reviews** every pull request. A new push after approval
   needs a fresh approval, and every review thread must be resolved.
 - **Pull requests merge by squash.** The pull request title becomes the
-  commit title on `main`, so write it as one imperative line.
+  commit title on `main`, so write it as one imperative line that starts with
+  a change type, such as `feat: add CSV export` or
+  `fix(vault): keep the lock timer`.
+- **The change type sets the next version.** `feat` raises the minor version.
+  `fix`, `build`, `chore`, `ci`, `docs`, `perf`, `refactor`, `revert`, and
+  `test` raise the patch. The PR title check fails without one of these types.
+  Do not edit version numbers; maintainers start major releases from the
+  [release runbook](ops/runbook/release.md#versions).
 
 ## Rules
 

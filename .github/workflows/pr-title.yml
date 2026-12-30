@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# A pull request's title becomes its commit on main, and its type sets the
+# next version. The PR title job is a required status check in
+# ops/github/rulesets/main.json; rename it in both places.
+name: PR title
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-title-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  title:
+    name: PR title
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash ops/release/version.sh check-title "$TITLE"
+        env:
+          TITLE: ${{ github.event.pull_request.title }}

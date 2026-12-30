@@ -33,7 +33,7 @@ fi
 if $SIGN; then
   : "${SIGNING_IDENTITY:?Set SIGNING_IDENTITY to a Developer ID Application identity.}"
 fi
-for tool in cargo cargo-deny cargo-about rustup python3 lipo codesign hdiutil \
+for tool in git cargo rustc cargo-deny cargo-about rustup python3 lipo codesign hdiutil \
   plutil ditto zip shasum otool; do
   command -v "$tool" >/dev/null || { echo "Missing tool: $tool" >&2; exit 1; }
 done
@@ -64,13 +64,9 @@ for target in aarch64-apple-darwin x86_64-apple-darwin; do
     exit 1
   fi
 done
-VERSION="$(cargo read-manifest --manifest-path "$MANIFEST" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')"
-if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  echo "A stable x.y.z package version is required for the Mac bundle." >&2
-  exit 1
-fi
+VERSION="$(bash "$ROOT/ops/release/version.sh" app)"
 if [[ -n "${RELEASE_TAG:-}" && "$RELEASE_TAG" != "v$VERSION" ]]; then
-  echo "Tag $RELEASE_TAG does not match Cargo version v$VERSION." >&2
+  echo "Tag $RELEASE_TAG does not match the computed version v$VERSION." >&2
   exit 1
 fi
 mkdir -p "$OUTPUT"
@@ -149,7 +145,8 @@ if $NOTARIZE; then
   notarize "$DMG" disk-image
   xcrun stapler staple "$DMG"
 fi
-bash "$ROOT/ops/release/package-extension.sh" "$ARTIFACTS/tablibrary-extension-$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$ROOT/apps/browser-extension/extension/manifest.json").zip"
+EXT_VERSION="$(bash "$ROOT/ops/release/version.sh" extension)"
+bash "$ROOT/ops/release/package-extension.sh" "$ARTIFACTS/tablibrary-extension-$EXT_VERSION.zip"
 cp "$ROOT/LICENSE" "$WORK/THIRD-PARTY-NOTICES.md" "$ARTIFACTS/"
 (cd "$ARTIFACTS" && shasum -a 256 ./*.dmg ./*.tar.gz ./*.zip LICENSE THIRD-PARTY-NOTICES.md > SHA256SUMS)
 if $NOTARIZE; then

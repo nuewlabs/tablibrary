@@ -1,6 +1,8 @@
 [package]
 name = "tablibrary"
-version = "0.3.1"
+# Placeholder: build.rs computes the version from the merges since the last
+# release tag. Builds without that history report this one.
+version = "0.0.0"
 edition = "2024"
 rust-version = "1.89"
 description = "Private browsing memory for you and your AI agents: local service, CLI, and MCP server"

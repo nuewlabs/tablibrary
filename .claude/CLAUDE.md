@@ -60,6 +60,14 @@ pages, Markdown notes, linked logins, and encrypted secure notes.
 - **Versioned schema:** `PRAGMA user_version` records the SQLite schema;
   `storage/migrations.rs` applies each numbered migration once, and a database
   with a newer schema is refused rather than written.
+- **Computed versions:** App and extension versions are computed from the
+  squash-merge titles on `main` by `apps/tablibrary/build/version.rs`, which
+  `build.rs` and `ops/release/version.sh` share. A `feat` title raises the
+  minor and any other title raises the patch, so every pull request title
+  starts with a change type (`CONTRIBUTING.md`). Leave `Cargo.toml` at
+  `0.0.0` and the `manifest.json` version alone; code reads
+  `tablibrary::VERSION`. Only a person starts a major release, by typing its
+  version into `tag-release.sh --major` or `extension-major.sh`.
 - **Vault boundaries:** Regular Markdown notes are unencrypted and editable
   while the vault is locked. Logins and secure notes stay encrypted in
   `tablibrary.vault` and require explicit unlock (Touch ID, Windows Hello, or

@@ -8,6 +8,8 @@ on:
   pull_request:
     paths:
       - "ops/release/**"
+      - "apps/tablibrary/build.rs"
+      - "apps/tablibrary/build/**"
       - ".github/workflows/release.yml"
   workflow_dispatch:
     inputs:
@@ -29,6 +31,8 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # build.rs counts merges since the last release tag
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: stable
@@ -56,7 +60,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name == 'push'
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - name: Require the next computed or major version
+        if: github.event_name == 'push'
+        run: bash ops/release/version.sh check-release "$GITHUB_REF_NAME"
       - name: Require successful CI for the tagged commit
         if: github.event_name == 'push'
         env:
@@ -74,6 +82,8 @@ jobs:
       attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # build.rs counts merges since the last release tag
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: stable

@@ -234,9 +234,9 @@ The DMG and the CLI archive each include `LICENSE` and
 from the locked dependency tree. Before building, `cargo deny check` confirms
 every dependency license is on the allow list in `apps/tablibrary/deny.toml`.
 
-The app version comes from `apps/tablibrary/Cargo.toml`. The extension keeps
-its own `manifest.json` version, because the stores release it on their own
-schedule.
+The app and extension versions are computed from the changes merged to `main`;
+see [Computed Versions](./and.261229.computed-versions.md). The two numbers are
+separate, because the stores release the extension on their own schedule.
 
 The output directory must be empty; `--output` selects another directory.
 Rehearsals use ad-hoc signatures and are not public distribution artifacts.
@@ -248,7 +248,7 @@ bare executables cannot carry stapled notarization tickets.
 - `.github/workflows/release.yml` runs on a `v*` tag on a macOS runner. It
   calls `ops/release/dist-macos.sh --sign --notarize`, verifies the artifacts,
   adds build-provenance attestations, and creates a draft GitHub Release for
-  owner review. The tag must match the Cargo version.
+  owner review. The tag must be the computed version or the next major version.
 - The `macos-release` environment holds signing secrets and requires owner
   approval. Pull requests and unsigned manual rehearsals do not use secrets.
 - A signed manual rehearsal does not create a GitHub Release. Repository

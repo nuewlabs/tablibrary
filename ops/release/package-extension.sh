@@ -5,7 +5,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 SOURCE="$ROOT/apps/browser-extension/extension"
-VERSION="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$SOURCE/manifest.json")"
+VERSION="$(bash "$ROOT/ops/release/version.sh" extension)"
 OUTPUT="${1:-$ROOT/dist/tablibrary-extension-$VERSION.zip}"
 mkdir -p "$(dirname "$OUTPUT")"
 OUTPUT="$(cd "$(dirname "$OUTPUT")" && pwd)/$(basename "$OUTPUT")"
@@ -21,12 +21,13 @@ cp "$SOURCE/manifest.json" "$SOURCE"/popup.{html,css} "$SOURCE"/*.js "$STAGE/"
 cp "$SOURCE"/popup/*.js "$STAGE/popup/"
 cp "$SOURCE"/icons/icon-{16,32,48,128}.png "$STAGE/icons/"
 cp "$ROOT/apps/tablibrary/design-tokens.css" "$STAGE/"
-python3 - "$STAGE/manifest.json" <<'PY'
+python3 - "$STAGE/manifest.json" "$VERSION" <<'PY'
 import json, sys
 path = sys.argv[1]
 with open(path) as source:
     manifest = json.load(source)
 manifest.pop("key", None)
+manifest["version"] = sys.argv[2]
 with open(path, "w") as output:
     json.dump(manifest, output, indent=2)
     output.write("\n")

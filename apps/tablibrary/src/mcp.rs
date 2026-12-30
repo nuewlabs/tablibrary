@@ -185,7 +185,7 @@ impl McpServer {
             },
             "serverInfo": {
                 "name": "tablibrary",
-                "version": env!("CARGO_PKG_VERSION")
+                "version": crate::VERSION
             },
             "instructions": format!(
                 "TabLibrary local MCP server.\n{write_mode}\nWorkflow: list_workspaces -> get_workspace_summary -> get_workspace_pages (paginated) -> stage_organization_plan.\n\n{CATEGORIZATION_GUIDELINES}"

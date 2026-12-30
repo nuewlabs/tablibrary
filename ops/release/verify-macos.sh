@@ -11,8 +11,8 @@ if (($# > 1)); then
   if [[ "$2" != --signed || $# -ne 2 ]]; then echo "Unknown arguments." >&2; exit 1; fi
   SIGNED=true
 fi
-VERSION="$(cargo read-manifest --manifest-path "$ROOT/apps/tablibrary/Cargo.toml" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')"
-EXT_VERSION="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$ROOT/apps/browser-extension/extension/manifest.json")"
+VERSION="$(bash "$ROOT/ops/release/version.sh" app)"
+EXT_VERSION="$(bash "$ROOT/ops/release/version.sh" extension)"
 DMG="$OUTPUT/TabLibrary-$VERSION.dmg"
 TAR="$OUTPUT/tablibrary-$VERSION-macos-universal.tar.gz"
 ZIP="$OUTPUT/tablibrary-extension-$EXT_VERSION.zip"
