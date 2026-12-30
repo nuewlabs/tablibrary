@@ -1708,6 +1708,59 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
   await browser.evaluate(
     'document.getElementById("vault-health-dialog").close()',
   );
+  // A weak password offers its site's change-password page, with the sign-in
+  // page for sites without one. Saving a new password clears the row on return.
+  await browser.evaluate(`(async () => {
+      const { vaultApi } = await import("/ui/vault-ui.js");
+      globalThis.saveWeakLogin = (password) => vaultApi("/api/vault/entries/upsert", {
+        entry: {
+          id: "weak-login", kind: "login", label: "Weak", username: "weak.user",
+          loginUrl: "https://weak.example.test/sign-in", password,
+        },
+      });
+      await saveWeakLogin("letmein");
+      (await import("/ui/vault-health.js")).openVaultHealthDialog();
+    })()`);
+  await browser.waitFor(
+    'document.querySelector("#vh-list [data-act=change]") !== null',
+  );
+  assert.deepEqual(
+    await browser.evaluate(`(() => {
+      const opened = [];
+      const open = globalThis.open;
+      globalThis.open = (url) => { opened.push(url); };
+      const buttons = document.querySelectorAll("#vh-list [data-act=change]");
+      buttons[0].click();
+      buttons[0].click();
+      const signIn = document.querySelectorAll("#vh-list [data-act=sign-in]");
+      signIn[0].click();
+      globalThis.open = open;
+      return { opened, name: buttons[0].getAttribute("aria-label"), buttons: buttons.length, signIn: signIn.length };
+    })()`),
+    {
+      opened: [
+        "https://weak.example.test/.well-known/change-password",
+        "https://weak.example.test/.well-known/change-password",
+        "https://weak.example.test/sign-in",
+      ],
+      name: "Change password for weak.user on weak.example.test",
+      buttons: 1,
+      signIn: 1,
+    },
+  );
+  await browser.evaluate(`(async () => {
+      await saveWeakLogin("v9$Lq2!rX7@pZ4&kM1^w");
+      globalThis.dispatchEvent(new Event("focus"));
+    })()`);
+  await browser.waitFor(
+    'document.querySelector("#vh-list [data-act=change]") === null',
+  );
+  await browser.evaluate(`(async () => {
+      document.getElementById("vault-health-dialog").close();
+      const { refreshVaultEntriesInApp, vaultApi } = await import("/ui/vault-ui.js");
+      await vaultApi("/api/vault/entries/weak-login/delete", {});
+      await refreshVaultEntriesInApp();
+    })()`);
   // Authenticator setup shows a scannable QR code with the setup key as a fallback.
   await browser.evaluate(
     'document.getElementById("vault-totp-setup-btn").click()',

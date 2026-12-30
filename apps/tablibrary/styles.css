@@ -4514,6 +4514,7 @@ dialog .vault-form-field select {
 }
 .vh-summary {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 .vh-stat {
@@ -4569,6 +4570,22 @@ dialog .vault-form-field select {
   flex: 1;
   min-width: 0;
   gap: 4px;
+}
+.vh-row > button {
+  flex: none;
+}
+.vh-row:has(> .vh-change) {
+  flex-wrap: wrap;
+}
+.vh-row:has(> .vh-change) .login-card-meta {
+  flex-basis: 200px;
+}
+.vh-note {
+  flex-basis: 100%;
+  margin: 0;
+}
+.vh-note .link-btn {
+  font-size: inherit;
 }
 .vh-empty {
   margin: 0;
