@@ -81,6 +81,9 @@ tablibrary service install
 tablibrary extension update   # then click Reload on the extension card
 ```
 
+`extension update` also refreshes the Local Vault connection of each browser
+set up with `vault install-host`, so the extension can still reach the vault.
+
 Stopping first matters on Windows, which refuses to replace a running
 `tablibrary.exe`; on macOS it makes sure the new binary is the one running.
 `service stop` lets TabLibrary finish open requests and close the database

@@ -443,7 +443,7 @@ fn platform_service_command(action: &str, paths: &AppPaths, port: u16) -> Result
 
 #[cfg(target_os = "macos")]
 fn platform_service_command(action: &str, paths: &AppPaths, port: u16) -> Result<(), LibraryError> {
-    use crate::extension::stage_extension;
+    use crate::extension::update_extension;
     use crate::paths::LAUNCHD_LABEL;
     use crate::server::probe_health;
     use std::env;
@@ -482,7 +482,7 @@ fn platform_service_command(action: &str, paths: &AppPaths, port: u16) -> Result
                 println!("Plist: {}", paths.service_definition_path.display());
                 println!("Database: {}", paths.db_path.display());
                 println!("Logs: {}", paths.log_path.display());
-                if let Err(err) = stage_extension(&paths.extension_dir, port) {
+                if let Err(err) = update_extension(paths, port) {
                     eprintln!("Warning: could not stage browser extension: {err}");
                 } else {
                     println!("Extension: {}", paths.extension_dir.display());
@@ -613,7 +613,7 @@ fn write_utf16_file(path: &Path, text: &str) -> Result<(), LibraryError> {
 
 #[cfg(windows)]
 fn platform_service_command(action: &str, paths: &AppPaths, port: u16) -> Result<(), LibraryError> {
-    use crate::extension::stage_extension;
+    use crate::extension::update_extension;
     use crate::paths::WINDOWS_TASK_NAME;
     use crate::server::probe_health;
 
@@ -687,7 +687,7 @@ fn platform_service_command(action: &str, paths: &AppPaths, port: u16) -> Result
             println!("Task definition: {definition}");
             println!("Database: {}", paths.db_path.display());
             println!("Logs: {}", paths.log_path.display());
-            if let Err(err) = stage_extension(&paths.extension_dir, port) {
+            if let Err(err) = update_extension(paths, port) {
                 eprintln!("Warning: could not stage browser extension: {err}");
             } else {
                 println!("Extension: {}", paths.extension_dir.display());

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use crate::broker::refresh_native_hosts;
 use crate::model::LibraryError;
 use crate::paths::AppPaths;
 use crate::storage::ensure_private_dir;
@@ -112,6 +113,8 @@ pub enum BrowserTarget {
 }
 
 impl BrowserTarget {
+    pub const ALL: [Self; 4] = [Self::Chrome, Self::Edge, Self::Brave, Self::Arc];
+
     pub fn app_name(self) -> &'static str {
         match self {
             BrowserTarget::Chrome => "Google Chrome",
@@ -240,6 +243,14 @@ fn open_extensions_page(browser: BrowserTarget) -> bool {
     }
 }
 
+/// Updates the staged extension and the vault connections of browsers that
+/// already have one, so a changed extension ID keeps reaching the vault.
+pub fn update_extension(paths: &AppPaths, port: u16) -> Result<(), LibraryError> {
+    stage_extension(&paths.extension_dir, port)?;
+    refresh_native_hosts(&paths.data_dir);
+    Ok(())
+}
+
 pub fn extension_command(
     action: &str,
     paths: &AppPaths,
@@ -252,7 +263,7 @@ pub fn extension_command(
             Ok(())
         }
         "update" => {
-            stage_extension(&paths.extension_dir, port)?;
+            update_extension(paths, port)?;
             println!(
                 "Updated browser extension bundle (port {port}): {}",
                 paths.extension_dir.display()
@@ -264,7 +275,7 @@ pub fn extension_command(
             Ok(())
         }
         "install" => {
-            stage_extension(&paths.extension_dir, port)?;
+            update_extension(paths, port)?;
             let ext_str = paths.extension_dir.display().to_string();
             let copied = copy_to_clipboard(&ext_str);
 

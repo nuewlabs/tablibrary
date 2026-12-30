@@ -164,7 +164,9 @@ Clicking the toolbar icon opens a compact light/dark-adaptive popup:
     the chosen browser's extensions page), and prints the 3-step Load Unpacked
     instructions.
   - `tab-library extension update [--port PORT]` — Refreshes staged files
-    (also invoked automatically by `tab-library service install`).
+    and the native messaging manifests of browsers already connected to this
+    data folder's vault (also invoked automatically by
+    `tab-library service install`).
   - `tab-library extension path` — Prints the staged extension folder path.
 - Retire and remove `apps/chrome-tab-exporter/install.sh` and its wrapper test
   `install_test.js`.
