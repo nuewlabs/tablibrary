@@ -396,6 +396,8 @@ listing.
 - [ ] Confirm the latest release link opens the published release and lists
       the expected downloads. Link to the Chrome Web Store only after the
       listing is live and a store-installed copy passes a smoke test.
+- [ ] Update the version in the site's home page notice (`site/index.html`), and
+      confirm the Homebrew tap and winget serve the new version.
 - [ ] Refresh the bundled passkey list with
       `deno run --allow-net=passkeys-api.2fa.directory --allow-write=apps/tablibrary/ui/passkey-sites.json ops/release/update-passkey-sites.js`
       and review the diff.
