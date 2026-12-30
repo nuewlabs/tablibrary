@@ -4593,6 +4593,10 @@ dialog .vault-form-field select {
   color: var(--muted);
   text-align: center;
 }
+/* A log entry shows its whole detail line: the login used comes late in it. */
+#al-list .login-card-sub {
+  white-space: normal;
+}
 .vi-summary {
   flex: 1;
   min-width: 0;

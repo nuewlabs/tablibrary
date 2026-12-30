@@ -48,6 +48,9 @@ are kept in memory only until you close Password health.
 - Encrypted copies of the vault, made daily when it has changed and kept in the
   app's `backups` folder: the newest 14 by default. Erased items and older
   passwords stay in these copies until newer ones replace them.
+- A log of the sign-ins AI agents asked for in the last 90 days: the agent,
+  page, login name, site, time, and outcome, never a password. It
+  is an unencrypted owner-only file (`agent-sign-in-log.json`).
 - An emergency kit, if you create one: a single HTML file with every vault
   entry, encrypted with a kit passphrase you choose. It is saved where your
   browser saves downloads, and you decide who gets a copy.

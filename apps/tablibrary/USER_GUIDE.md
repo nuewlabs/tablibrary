@@ -188,6 +188,8 @@ Your assistant can sign in to a saved page using the login linked to it, without
 
 TabLibrary opens the page in the browser it normally opens in, and asks you to approve with Touch ID or Windows Hello, naming the assistant, page, and login. If the vault is locked and Touch ID / Windows Hello unlock is on, that approval also unlocks it. The extension then fills and submits the form, including username-first forms, and the assistant hears only whether it worked. Each approval covers one sign-in and expires after two minutes.
 
+**Vault settings → Agent sign-in log** lists what agents asked to sign in to in the last 90 days: the assistant, page, login, time, and outcome. It never holds passwords.
+
 ### API Tokens and SSH Keys (`tablibrary run`)
 
 Keep API tokens and SSH keys in the vault next to the page where you manage them, such as a provider's token settings page. Open the page's **Logins** tab, click **Add login**, and choose **API token** or **SSH key**. Each card copies the secret (cleared from the clipboard like a password) or a ready-made `tablibrary run` command.

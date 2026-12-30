@@ -231,7 +231,8 @@ On startup, `apps/tablibrary` initializes the library:
   today; see
   [Page Notes & Linked Login Credentials](./decisions/and.261206.page-notes-and-credentials.md).
   Agents sign in to saved pages through MCP (`sign_in_to_page`) after a
-  Touch ID / Windows Hello approval, without ever receiving the secret.
+  Touch ID / Windows Hello approval, without ever receiving the secret, and a
+  local log keeps what they asked for and how it ended for 90 days.
   API tokens and SSH keys live with their pages, and `tablibrary run` hands
   them to one command after the same approval. An emergency kit gives a
   trusted person every entry in one encrypted HTML file that opens offline

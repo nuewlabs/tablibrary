@@ -227,6 +227,16 @@ const STATIC_ASSETS: &[(&str, &str, &[u8])] = &[
         include_bytes!("../../ui/password-history.js"),
     ),
     (
+        "ui/agent-sign-in-log.js",
+        JS_MIME,
+        include_bytes!("../../ui/agent-sign-in-log.js"),
+    ),
+    (
+        "ui/sign-in-outcome.js",
+        JS_MIME,
+        include_bytes!("../../ui/sign-in-outcome.js"),
+    ),
+    (
         "ui/vault-backup.js",
         JS_MIME,
         include_bytes!("../../ui/vault-backup.js"),

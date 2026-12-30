@@ -2597,6 +2597,20 @@ fn in_app_vault_api_enforces_token_origin_reveal_and_canary_isolation() {
     );
     assert_eq!(locked_st, 401);
 
+    // The agent sign-in log holds no secrets, so it needs no vault session,
+    // but another site still cannot read it.
+    for (from, status) in [(origin.as_str(), 200), ("https://evil.example", 403)] {
+        let (st, _, body) = http_request(
+            port,
+            "POST",
+            "/api/vault/agent-sign-ins/list",
+            &[("Origin", from), ("Content-Type", "application/json")],
+            Some("{}"),
+        );
+        assert_eq!(st, status, "{body}");
+        assert_eq!(body.contains("signIns"), status == 200, "{body}");
+    }
+
     // Backing up works without a vault session, but needs the library token.
     let backup = |token: &str| {
         http_request(

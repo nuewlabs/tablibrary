@@ -741,6 +741,10 @@
                 <span class="cred-kv-label">Agent sign-in<small id="vault-agent-note" class="vault-form-hint"></small></span>
                 <div id="vault-agent-libraries" class="agent-library-list" role="group" aria-label="Libraries AI agents may sign in to"></div>
               </div>
+              <div id="vault-agent-log-row" class="cred-kv-row" hidden>
+                <span class="cred-kv-label">Agent sign-in log<small class="vault-form-hint">What agents asked to sign in to in the last 90 days, kept on this computer</small></span>
+                <button id="vault-agent-log-open" type="button" class="button small">View…</button>
+              </div>
               <div class="cred-kv-row">
                 <span class="cred-kv-label">Browser extension bridge</span>
                 <span id="vault-status-host" class="notes-meta-pill">Checking…</span>
@@ -837,6 +841,24 @@
         <div class="logins-drawer-foot vault-dlg-foot">
           <span>Restoring an item brings back its page links.</span>
           <button type="button" class="button small primary" data-close="vault-deleted-dialog">Done</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="agent-log-dialog" class="wide">
+      <div class="dialog-panel">
+        <div class="dialog-heading">
+          <h2>Agent sign-in log</h2>
+          <button type="button" class="dialog-close" data-tip="Close" data-close="agent-log-dialog" aria-label="Close">×</button>
+        </div>
+        <p class="dialog-sub">Sign-ins AI agents asked for in the last 90 days. The log never holds passwords.</p>
+        <div class="vault-form-stack">
+          <ul id="al-list" class="vh-list" aria-label="Agent sign-ins"></ul>
+          <p id="al-empty" class="vh-empty" hidden>No agent has asked to sign in in the last 90 days.</p>
+        </div>
+        <div class="logins-drawer-foot vault-dlg-foot">
+          <span>Kept in a file on this computer, which other programs you run can change.</span>
+          <button type="button" class="button small primary" data-close="agent-log-dialog">Done</button>
         </div>
       </div>
     </dialog>
