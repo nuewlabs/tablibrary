@@ -1,9 +1,30 @@
 # macOS release
 
 TabLibrary ships a universal Apple Silicon/Intel app and CLI for macOS 13 or
-later. The extension keeps its own version. Signing, notarization, store
-approval, and a fresh-Mac install are release gates, not properties of an
-unsigned build.
+later. Signing, notarization, store approval, and a fresh-Mac install are
+release gates, not properties of an unsigned build.
+
+## Versions
+
+The app and the extension each have a computed version that rises with every
+merge to `main`: the minor for a `feat` pull request title, the patch for any
+other. Nobody edits a version for a patch or minor release.
+[Computed Versions](../../product/decisions/and.261229.computed-versions.md)
+has the rules. Computing one needs `git`, `rustc`, and a full clone with tags.
+
+```sh
+bash ops/release/version.sh app
+bash ops/release/version.sh extension
+```
+
+A major release is always a person's choice:
+
+- **App:** `bash ops/release/tag-release.sh --major` asks you to type the next
+  major version, then tags it. See [Release tags](#release-tags).
+- **Extension:** `bash ops/release/extension-major.sh` asks the same, then
+  writes the version to `manifest.json`. Merge that change in its own pull
+  request. The extension has that exact version at that merge and counts up
+  from it.
 
 ## Build a rehearsal
 
@@ -215,16 +236,26 @@ and running `signing.sh github` again.
 - Pull requests affecting packaging run an unsigned rehearsal.
 - Manual dispatch defaults to unsigned; selecting `sign` requests an
   environment-approved signed/notarized rehearsal without creating a release.
-- A `v*` tag must match the Cargo package version. The release workflow checks
-  that the most recent `main` push CI run for the tagged commit passed before
-  requesting signing approval. It builds signed artifacts, adds GitHub
-  build-provenance attestations, and creates a **draft** GitHub Release.
+- A `v*` tag must be the computed version of its commit or the next major
+  version. The release workflow checks that, and that the most recent `main`
+  push CI run for the tagged commit passed, before requesting signing approval.
+  It builds signed artifacts, adds GitHub build-provenance attestations, and
+  creates a **draft** GitHub Release.
 - Attestations depend on the repository's GitHub plan while it is private. A
   missing entitlement must not be worked around by publishing unattested
   artifacts.
 
-Push a new release tag only after the reviewed commit passes hosted CI on
-`main`. The [release tag ruleset](../github/rulesets/release-tags.json) blocks
+### Release tags
+
+After the reviewed commit passes hosted CI on `main`, check it out and run:
+
+```sh
+bash ops/release/tag-release.sh          # the computed version
+bash ops/release/tag-release.sh --major  # the next major version, once typed
+```
+
+The script tags the current `origin/main` commit and pushes the tag, which
+starts the release workflow. The [release tag ruleset](../github/rulesets/release-tags.json) blocks
 moving or deleting `v*` tags. Release immutability locks assets when a release
 is published. If CI has not finished, wait for it to pass and rerun the release
 workflow. If the tag points to the wrong commit, fix it in the next version.
@@ -251,10 +282,9 @@ publication, and end-user installation are owner gates.
 
 ## Chrome Web Store submission
 
-The extension version in
-[manifest.json](../../apps/browser-extension/extension/manifest.json) is
-independent of the app version. To package a reviewed extension update
-without rebuilding the macOS app and CLI, run:
+The extension's version is computed separately from the app's (see
+[Versions](#versions)). To package a reviewed extension update without
+rebuilding the macOS app and CLI, run:
 
 ```sh
 bash ops/release/package-extension.sh

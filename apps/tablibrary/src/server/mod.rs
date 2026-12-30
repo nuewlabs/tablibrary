@@ -154,7 +154,7 @@ pub fn start_server(library: Library, config: ServerConfig) -> Result<ServerHand
         let runtime_doc = json!({
             "pid": std::process::id(),
             "port": actual_port,
-            "version": env!("CARGO_PKG_VERSION"),
+            "version": crate::VERSION,
             "startedAt": now_iso_utc(),
         });
         let _ = fs::write(
@@ -512,7 +512,7 @@ async fn get_health(State(state): State<AppState>) -> Response {
         StatusCode::OK,
         json!({
             "ok": true,
-            "version": env!("CARGO_PKG_VERSION"),
+            "version": crate::VERSION,
             "pid": std::process::id(),
             "uptimeSeconds": state.started.elapsed().as_secs()
         }),

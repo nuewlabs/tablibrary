@@ -22,3 +22,6 @@ pub mod storage;
 pub mod vault;
 #[cfg(windows)]
 pub mod win;
+
+/// The version `build.rs` computed for this build.
+pub const VERSION: &str = env!("TABLIBRARY_VERSION");

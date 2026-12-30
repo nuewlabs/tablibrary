@@ -10,7 +10,7 @@ use std::path::Path;
 const EXT_FILES: &[(&str, &[u8])] = &[
     (
         "manifest.json",
-        include_bytes!("../../browser-extension/extension/manifest.json"),
+        include_bytes!(concat!(env!("OUT_DIR"), "/extension-manifest.json")),
     ),
     (
         "background.js",

@@ -6,7 +6,7 @@ if (($# != 2)); then echo "Usage: $0 ARTIFACT_DIRECTORY OUTPUT_DIRECTORY" >&2; e
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 ARTIFACTS="$(cd "$1" && pwd)"
 OUTPUT="$2"
-VERSION="$(cargo read-manifest --manifest-path "$ROOT/apps/tablibrary/Cargo.toml" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')"
+VERSION="$(bash "$ROOT/ops/release/version.sh" app)"
 (cd "$ARTIFACTS" && shasum -a 256 -c SHA256SUMS)
 TAR="tablibrary-$VERSION-macos-universal.tar.gz"
 DMG="TabLibrary-$VERSION.dmg"
