@@ -86,6 +86,10 @@ Stopping first matters on Windows, which refuses to replace a running
 `service stop` lets TabLibrary finish open requests and close the database
 before it exits.
 
+Cargo prints `tablibrary v0.0.0` while it installs because the version is
+computed during the build. Run `tablibrary --version` to see the installed
+version.
+
 ## Documentation
 
 - [User Guide](apps/tablibrary/USER_GUIDE.md): AI organization, MCP setup,

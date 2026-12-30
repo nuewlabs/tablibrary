@@ -31,6 +31,8 @@ fn main() {
         |version| version.to_string(),
     );
     println!("cargo:rustc-env=TABLIBRARY_VERSION={app}");
+    #[cfg(windows)]
+    embed_version_resource(&app);
 
     let manifest = fs::read_to_string(&manifest_path).unwrap();
     let manifest = match version::extension(root) {
@@ -39,4 +41,25 @@ fn main() {
     };
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     fs::write(out_dir.join("extension-manifest.json"), manifest).unwrap();
+}
+
+/// Records the version where Windows reads it: Explorer's Details tab and
+/// PowerShell's `Get-Command`.
+#[cfg(windows)]
+fn embed_version_resource(app: &str) {
+    use winresource::{VersionInfo, WindowsResource};
+
+    let version = version::Version::parse(app).unwrap();
+    let number = version.major << 48 | version.minor << 32 | version.patch << 16;
+    let mut resource = WindowsResource::new();
+    resource
+        .set_version_info(VersionInfo::FILEVERSION, number)
+        .set_version_info(VersionInfo::PRODUCTVERSION, number)
+        .set("FileVersion", app)
+        .set("ProductVersion", app)
+        .set("ProductName", "TabLibrary")
+        .set("FileDescription", "TabLibrary");
+    if let Err(err) = resource.compile_for("tablibrary") {
+        println!("cargo:warning=Building without Windows version details: {err}");
+    }
 }
