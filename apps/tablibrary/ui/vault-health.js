@@ -183,7 +183,7 @@ function buildChangeButton(finding, row) {
   if (!url || !finding.issues.some((id) => PASSWORD_ISSUES.includes(id))) {
     return null;
   }
-  const button = el("button", "button small", "Change password");
+  const button = el("button", "button small vh-change", "Change password");
   button.type = "button";
   button.dataset.act = "change";
   button.dataset.tip = `Open ${finding.host}'s change-password page`;

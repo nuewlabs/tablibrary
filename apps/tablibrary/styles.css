@@ -4507,6 +4507,7 @@ dialog .diff-row {
 }
 .vh-summary {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 .vh-stat {
@@ -4566,8 +4567,11 @@ dialog .diff-row {
 .vh-row > button {
   flex: none;
 }
-.vh-row:has(> .vh-note) {
+.vh-row:has(> .vh-change) {
   flex-wrap: wrap;
+}
+.vh-row:has(> .vh-change) .login-card-meta {
+  flex-basis: 200px;
 }
 .vh-note {
   flex-basis: 100%;
