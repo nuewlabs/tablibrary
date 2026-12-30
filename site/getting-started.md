@@ -14,7 +14,7 @@ open tabs.
 **TabLibrary runs on macOS 13 or later and Windows 10 or 11.** On macOS, install
 the signed app or CLI with Homebrew, or download them from the
 [latest GitHub release](https://github.com/nuewlabs/tablibrary/releases/latest).
-Windows downloads start with the first release after 0.3.1; until then,
+Windows downloads start with version 0.4.0; until then,
 [build from source](#build-from-source).
 The Chrome Web Store listing is not available yet, so browser capture requires
 manual extension installation using the CLI.
@@ -69,7 +69,7 @@ directory on your `PATH`.
 ## Windows
 
 TabLibrary runs on 64-bit Windows 10 and 11. It needs no administrator rights.
-The two install methods below work from the first release after 0.3.1.
+The two install methods below work from version 0.4.0.
 
 **With winget**, once the package is listed:
 

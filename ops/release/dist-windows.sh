@@ -31,7 +31,7 @@ for tool in git cargo rustc cargo-deny cargo-about pwsh sha256sum cygpath; do
 done
 VERSION="$(bash "$ROOT/ops/release/version.sh" app)"
 if [[ -n "${RELEASE_TAG:-}" && "$RELEASE_TAG" != "v$VERSION" ]]; then
-  echo "Tag $RELEASE_TAG does not match the computed version v$VERSION." >&2
+  echo "Tag $RELEASE_TAG does not match this commit's version v$VERSION; fetch tags and check out the tag." >&2
   exit 1
 fi
 mkdir -p "$OUTPUT"

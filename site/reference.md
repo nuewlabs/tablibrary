@@ -28,7 +28,7 @@ permalink: /reference/
 | `tablibrary vault backup <path>`                | Export an encrypted vault backup   |
 | `tablibrary vault restore <path> --replace`     | Restore a verified vault backup    |
 
-Versions newer than 0.3.1 also have
+Version 0.4.0 adds
 `tablibrary run --env NAME="<entry>" -- <command>`, which gives a secret from the
 vault to one command after you approve it.
 

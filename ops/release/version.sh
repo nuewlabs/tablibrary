@@ -4,7 +4,8 @@
 # Computes versions from the changes merged to main; see
 # product/decisions/and.261229.computed-versions.md.
 #
-#   ops/release/version.sh app                  app version at HEAD
+#   ops/release/version.sh app                  version a build at HEAD carries
+#   ops/release/version.sh release              version to release HEAD as
 #   ops/release/version.sh extension            extension version at HEAD
 #   ops/release/version.sh check-release TAG    fail unless TAG is the next release
 #   ops/release/version.sh check-title TITLE    fail unless TITLE has a change type

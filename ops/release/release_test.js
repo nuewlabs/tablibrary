@@ -147,7 +147,7 @@ printf '%s\\n' "$CI_RESULT"
   }
 });
 
-Deno.test("major releases need their version typed; other releases use the computed one", async () => {
+Deno.test("major releases need their version typed; other releases use the next version", async () => {
   const temp = await Deno.makeTempDir({ prefix: "tablibrary-tag-test-" });
   try {
     const bash = async (script, input = "") => {
@@ -189,6 +189,7 @@ Deno.test("major releases need their version typed; other releases use the compu
       git commit --quiet -m "chore: start"
       git tag v0.3.1
       git commit --quiet --allow-empty -m "feat: add search"
+      git commit --quiet --allow-empty -m "feat: add filters"
       git remote add origin ../origin.git
       git push --quiet origin main v0.3.1
     `);

@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Computes the app and extension versions from the changes merged to `main`.
 //!
-//! Every merge is one commit titled by its pull request. A `feat` title raises
-//! the minor version and any other title raises the patch. `build.rs` and
+//! Every merge is one commit titled by its pull request. Between releases each
+//! commit raises the app's patch, and the next release raises the minor once if
+//! any of them is a `feat`. The extension has no release tags, so each `feat`
+//! raises its minor and any other title its patch. `build.rs` and
 //! `ops/release/version.sh` share this file, so it uses only the standard
 //! library.
 
@@ -37,16 +39,20 @@ impl Version {
 
     fn after(self, title: &str) -> Self {
         if change_type(title) == Some("feat") {
-            Self {
-                minor: self.minor + 1,
-                patch: 0,
-                ..self
-            }
+            self.next_minor()
         } else {
             Self {
                 patch: self.patch + 1,
                 ..self
             }
+        }
+    }
+
+    fn next_minor(self) -> Self {
+        Self {
+            minor: self.minor + 1,
+            patch: 0,
+            ..self
         }
     }
 
@@ -81,14 +87,36 @@ pub fn change_type(title: &str) -> Option<&str> {
     (CHANGE_TYPES.contains(&name) && !summary.trim().is_empty()).then_some(name)
 }
 
-/// The app version at `HEAD`: the latest release tag plus the merges since.
+/// The version a build at `HEAD` carries: the latest release, with its patch
+/// raised by every commit since. A tagged commit has its tag's version.
 pub fn app(root: &Path) -> Result<Version, String> {
-    require_full_history(root)?;
-    let latest = releases(root)?
-        .into_iter()
-        .max()
-        .ok_or("no v* release tag found; run git fetch --tags")?;
-    replay(root, latest, &format!("refs/tags/v{latest}"))
+    let latest = latest_release(root)?;
+    Ok(build_after(latest, &titles_since(root, latest)?))
+}
+
+/// The version to release `HEAD` as: the next minor when a feature merged since
+/// the latest release, otherwise the version its build already carries.
+pub fn release(root: &Path) -> Result<Version, String> {
+    let latest = latest_release(root)?;
+    Ok(release_after(latest, &titles_since(root, latest)?))
+}
+
+fn build_after(release: Version, titles: &[String]) -> Version {
+    Version {
+        patch: release.patch + titles.len() as u64,
+        ..release
+    }
+}
+
+fn release_after(previous: Version, titles: &[String]) -> Version {
+    if titles
+        .iter()
+        .any(|title| change_type(title) == Some("feat"))
+    {
+        previous.next_minor()
+    } else {
+        build_after(previous, titles)
+    }
 }
 
 /// The extension version at `HEAD`: the manifest's version plus the merges
@@ -113,11 +141,13 @@ pub fn extension(root: &Path) -> Result<Version, String> {
     match set_in.trim() {
         // The version is still uncommitted, so no merge counts toward it yet.
         "" => Ok(field.version),
-        commit => replay(root, field.version, commit),
+        commit => Ok(titles(root, commit)?
+            .iter()
+            .fold(field.version, |version, title| version.after(title))),
     }
 }
 
-/// Accepts a release tag only when it is the computed version or the next
+/// Accepts a release tag only when it is the next release version or the next
 /// major version.
 pub fn check_release(root: &Path, tag: &str) -> Result<(), String> {
     require_full_history(root)?;
@@ -130,7 +160,7 @@ pub fn check_release(root: &Path, tag: &str) -> Result<(), String> {
         .filter(|release| *release < version)
         .max()
         .ok_or_else(|| format!("no release comes before {tag}"))?;
-    let expected = replay(root, previous, &format!("refs/tags/v{previous}"))?;
+    let expected = release_after(previous, &titles_since(root, previous)?);
     let major = expected.next_major();
     if version == expected || version == major {
         return Ok(());
@@ -203,9 +233,21 @@ fn releases(root: &Path) -> Result<Vec<Version>, String> {
         .collect())
 }
 
-fn replay(root: &Path, from: Version, since: &str) -> Result<Version, String> {
+fn latest_release(root: &Path) -> Result<Version, String> {
+    require_full_history(root)?;
+    releases(root)?
+        .into_iter()
+        .max()
+        .ok_or_else(|| "no v* release tag found; run git fetch --tags".into())
+}
+
+fn titles_since(root: &Path, release: Version) -> Result<Vec<String>, String> {
+    titles(root, &format!("refs/tags/v{release}"))
+}
+
+fn titles(root: &Path, since: &str) -> Result<Vec<String>, String> {
     let range = format!("{since}..HEAD");
-    let titles = git(
+    let log = git(
         root,
         &[
             "log",
@@ -216,7 +258,7 @@ fn replay(root: &Path, from: Version, since: &str) -> Result<Version, String> {
             "--",
         ],
     )?;
-    Ok(titles.lines().fold(from, Version::after))
+    Ok(log.lines().map(str::to_owned).collect())
 }
 
 fn git(root: &Path, args: &[&str]) -> Result<String, String> {

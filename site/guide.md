@@ -7,8 +7,8 @@ permalink: /guide/
 
 # User guide
 
-This guide covers macOS and Windows. Sections marked **Newer than 0.3.1** need
-the next release, or a build
+This guide covers macOS and Windows. Sections marked **New in 0.4.0** need
+that release or, until it is out, a build
 [from source]({{ '/getting-started/' | relative_url }}#build-from-source).
 
 Most tools open from the commands popup: press **Ctrl+>** (**⌘>** on macOS) and
@@ -59,7 +59,7 @@ Filling happens only when you ask, and does not submit the form. Review the
 [privacy policy]({{ '/privacy/' | relative_url }}) for the extension's
 permission and data boundaries.
 
-The rest of this section is **Newer than 0.3.1**.
+The rest of this section is **New in 0.4.0**.
 
 ### Fill with the keyboard
 
@@ -124,7 +124,7 @@ unless you explicitly enable them.
 
 ### Agent sign-in
 
-**Newer than 0.3.1.** An assistant can sign in to a saved page with its linked
+**New in 0.4.0.** An assistant can sign in to a saved page with its linked
 login, without seeing the user name or password.
 
 1. In the extension, turn on Local Vault, pair the browser, and turn on
@@ -144,7 +144,7 @@ history** to create a named checkpoint, restore a prior library state, or export
 a snapshot as JSON.
 
 The SQLite library and encrypted Local Vault are separate files. Back them up
-and restore them separately. In versions newer than 0.3.1, the service copies the
+and restore them separately. From version 0.4.0, the service copies the
 encrypted vault every day it changes, and keeps the newest 14 copies in the data
 folder's `backups` folder. Those copies are on the same computer, so keep one
 somewhere else too.

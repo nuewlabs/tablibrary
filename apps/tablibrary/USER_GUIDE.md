@@ -18,7 +18,7 @@ Organizing dozens or hundreds of saved browser tabs by hand gets tiring fast. Ta
 ## Install on Windows
 
 TabLibrary runs on 64-bit Windows 10 and 11 without administrator rights.
-Windows downloads start with the first release after 0.3.1. Until then, build it
+Windows downloads start with version 0.4.0. Until then, build it
 from source as the [README](../../README.md#get-started) describes.
 
 With winget, once the package is listed:

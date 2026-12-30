@@ -6,14 +6,17 @@ release gates, not properties of an unsigned build.
 
 ## Versions
 
-The app and the extension each have a computed version that rises with every
-merge to `main`: the minor for a `feat` pull request title, the patch for any
-other. Nobody edits a version for a patch or minor release.
+Versions are computed; nobody edits one for a patch or minor release. After
+0.3.1, builds are 0.3.2, 0.3.3, and so on, one higher for every commit. The
+release that follows is 0.4.0 if any `feat` pull request merged, however many
+did, and otherwise the version of the build being released. The extension counts
+separately: the minor for every `feat` title, the patch for any other.
 [Computed Versions](../../product/decisions/and.261229.computed-versions.md)
 has the rules. Computing one needs `git`, `rustc`, and a full clone with tags.
 
 ```sh
-bash ops/release/version.sh app
+bash ops/release/version.sh app        # the version a build here carries
+bash ops/release/version.sh release    # the version to release it as
 bash ops/release/version.sh extension
 ```
 
@@ -257,7 +260,7 @@ and running `signing.sh github` again.
   Windows.
 - Manual dispatch defaults to unsigned; selecting `sign` requests an
   environment-approved signed/notarized rehearsal without creating a release.
-- A `v*` tag must be the computed version of its commit or the next major
+- A `v*` tag must be the next release version or the next major
   version. The release workflow checks that, and that the most recent `main`
   push CI run for the tagged commit passed, before requesting signing approval.
   It builds the signed macOS artifacts and the unsigned Windows archive, adds
@@ -272,12 +275,12 @@ and running `signing.sh github` again.
 After the reviewed commit passes hosted CI on `main`, check it out and run:
 
 ```sh
-bash ops/release/tag-release.sh          # the computed version
+bash ops/release/tag-release.sh          # the next release version
 bash ops/release/tag-release.sh --major  # the next major version, once typed
 ```
 
 The script tags the current `origin/main` commit and pushes the tag, which
-starts the release workflow. The [release tag ruleset](../github/rulesets/release-tags.json) blocks
+starts the release workflow. Once tagged, the commit builds as that version. The [release tag ruleset](../github/rulesets/release-tags.json) blocks
 moving or deleting `v*` tags. Release immutability locks assets when a release
 is published. If CI has not finished, wait for it to pass and rerun the release
 workflow. If the tag points to the wrong commit, fix it in the next version.

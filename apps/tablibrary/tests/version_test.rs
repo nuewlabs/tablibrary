@@ -56,32 +56,66 @@ fn app(repo: &TempDir) -> String {
     version::app(repo.path()).unwrap().to_string()
 }
 
+fn release(repo: &TempDir) -> String {
+    version::release(repo.path()).unwrap().to_string()
+}
+
 fn extension(repo: &TempDir) -> String {
     version::extension(repo.path()).unwrap().to_string()
 }
 
 #[test]
-fn features_raise_the_minor_and_every_other_merge_raises_the_patch() {
+fn builds_count_up_to_a_release_that_raises_the_minor_once() {
     let repo = released_repo();
-    assert_eq!(app(&repo), "0.3.1");
+    assert_eq!(
+        (app(&repo), release(&repo)),
+        ("0.3.1".into(), "0.3.1".into())
+    );
 
+    // Without a feature, the release is the build that was tested.
     merge(repo.path(), &["fix: keep the lock timer", "docs: tidy"]);
     assert_eq!(
-        (app(&repo), extension(&repo)),
-        ("0.3.3".into(), "2.1.3".into())
+        (app(&repo), release(&repo)),
+        ("0.3.3".into(), "0.3.3".into())
     );
+
+    merge(
+        repo.path(),
+        &[
+            "feat: add search",
+            "fix: sort results",
+            "feat(vault): export",
+        ],
+    );
+    assert_eq!(
+        (app(&repo), release(&repo)),
+        ("0.3.6".into(), "0.4.0".into())
+    );
+
+    git(repo.path(), &["tag", "v0.4.0"]);
+    assert_eq!(
+        (app(&repo), release(&repo)),
+        ("0.4.0".into(), "0.4.0".into())
+    );
+    merge(repo.path(), &["feat: import bookmarks"]);
+    assert_eq!(
+        (app(&repo), release(&repo)),
+        ("0.4.1".into(), "0.5.0".into())
+    );
+}
+
+#[test]
+fn each_feature_raises_the_extension_minor_and_other_merges_the_patch() {
+    let repo = released_repo();
+
+    merge(repo.path(), &["fix: keep the lock timer", "docs: tidy"]);
+    assert_eq!(extension(&repo), "2.1.3");
 
     merge(repo.path(), &["feat(vault): export logins"]);
-    assert_eq!(
-        (app(&repo), extension(&repo)),
-        ("0.4.0".into(), "2.2.0".into())
-    );
+    assert_eq!(extension(&repo), "2.2.0");
 
     merge(repo.path(), &["Untyped title", "build(deps): bump url"]);
-    assert_eq!(
-        (app(&repo), extension(&repo)),
-        ("0.4.2".into(), "2.2.2".into())
-    );
+    assert_eq!(extension(&repo), "2.2.2");
 }
 
 #[test]
@@ -105,7 +139,7 @@ fn a_major_extension_version_applies_from_the_merge_that_sets_it() {
     set_extension_version(repo.path(), "3.0.0", "feat: rebuild the popup");
     assert_eq!(
         (app(&repo), extension(&repo)),
-        ("0.5.0".into(), "3.0.0".into())
+        ("0.3.3".into(), "3.0.0".into())
     );
 
     merge(repo.path(), &["fix: sort results"]);
@@ -113,18 +147,18 @@ fn a_major_extension_version_applies_from_the_merge_that_sets_it() {
 }
 
 #[test]
-fn release_tags_must_be_the_computed_version_or_the_next_major() {
+fn release_tags_must_be_the_next_release_or_the_next_major() {
     let repo = released_repo();
     merge(repo.path(), &["feat: add search", "fix: sort results"]);
     let check = |tag: &str| version::check_release(repo.path(), tag);
 
     // The release workflow runs after the tag exists, so it must not count
     // itself as the previous release.
-    git(repo.path(), &["tag", "v0.4.1"]);
-    assert_eq!(check("v0.4.1"), Ok(()));
+    git(repo.path(), &["tag", "v0.4.0"]);
+    assert_eq!(check("v0.4.0"), Ok(()));
     assert_eq!(check("v1.0.0"), Ok(()));
     for tag in [
-        "v0.3.2", "v0.4.2", "v0.5.0", "v1.0.1", "v2.0.0", "v0.4", "0.4.1",
+        "v0.3.2", "v0.3.3", "v0.4.1", "v0.5.0", "v1.0.1", "v2.0.0", "v0.4", "0.4.0",
     ] {
         assert!(check(tag).is_err(), "{tag}");
     }
