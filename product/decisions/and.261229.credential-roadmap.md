@@ -70,8 +70,15 @@ Import is what lets a person try TabLibrary, and right after import the
 vault is full of weak and reused passwords, so the health report ships in
 the same release.
 
-1. **CSV import.** Chrome / Edge, Firefox, 1Password, Bitwarden, RoboForm,
-   and generic CSV exports (up to 8 MiB); KeePass / KeePassXC follows. The
+1. **CSV import.** Chrome / Edge, Firefox, Apple Passwords, 1Password,
+   Bitwarden, RoboForm, LastPass, Dashlane, NordPass, Proton Pass, KeePass,
+   KeePassXC, and generic exports separated by commas, semicolons, or tabs (up
+   to 8 MiB). Every HTTPS address a login lists becomes an approved address,
+   and the preview names the extra ones. Bitwarden and NordPass custom fields,
+   and a second username or email, are added to the login's encrypted note.
+   Secure notes are not imported, because a secure note belongs to a page and
+   an unlinked one could not be found again; the preview counts them, other
+   items that are not logins, and columns with no place in the vault. The
    server previews every row without its password, and the dashboard proposes
    a page link for each by origin, preferring the current library. Nothing is
    saved until the person imports the checked rows; the server re-reads the
