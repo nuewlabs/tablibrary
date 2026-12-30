@@ -744,10 +744,17 @@ fn touch_id_quick_unlock_needs_approval_and_expires_after_30_days() {
     assert!(!store.has_user_presence_unlock().unwrap());
 }
 
+fn random_password() -> String {
+    generate_secret(&GeneratorPolicy::default())
+        .unwrap()
+        .value
+        .clone()
+}
+
 fn save_password(
     store: &CredentialStore,
     session: &mut VaultSession,
-    password: serde_json::Value,
+    password: Option<&str>,
 ) -> CredentialEntry {
     let changes: EntryUpsert = serde_json::from_value(serde_json::json!({
         "id": "login", "kind": "login", "label": "Login", "password": password
@@ -771,51 +778,41 @@ fn replaced_passwords_are_kept_newest_first_without_repeats() {
     let (_, mut session) = store
         .init_vault("synthetic master passphrase", fast_kdf())
         .unwrap();
-    assert!(previous(&save_password(&store, &mut session, "one".into())).is_empty());
-    assert!(previous(&save_password(&store, &mut session, "one".into())).is_empty());
+    let (one, two) = (random_password(), random_password());
+    assert!(previous(&save_password(&store, &mut session, Some(&one))).is_empty());
+    assert!(previous(&save_password(&store, &mut session, Some(&one))).is_empty());
     assert_eq!(
-        previous(&save_password(&store, &mut session, "two".into())),
-        ["one"]
+        previous(&save_password(&store, &mut session, Some(&two))),
+        [&one]
     );
     // Going back to an earlier password swaps the two.
     assert_eq!(
-        previous(&save_password(&store, &mut session, "one".into())),
-        ["two"]
+        previous(&save_password(&store, &mut session, Some(&one))),
+        [&two]
     );
     // Clearing a password keeps it; an edit that omits it changes nothing.
     assert_eq!(
-        previous(&save_password(
-            &store,
-            &mut session,
-            serde_json::Value::Null
-        )),
-        ["one", "two"]
+        previous(&save_password(&store, &mut session, None)),
+        [&one, &two]
     );
     let rename: EntryUpsert =
         serde_json::from_value(serde_json::json!({ "id": "login", "label": "Renamed" })).unwrap();
     assert_eq!(
         previous(&store.upsert_entry(&mut session, rename).unwrap()),
-        ["one", "two"]
+        [&one, &two]
     );
-    for n in 0..MAX_PREVIOUS_PASSWORDS + 2 {
-        save_password(&store, &mut session, format!("rotated-{n}").into());
+    // Only the newest are kept; the last password saved is the current one.
+    let rotated: Vec<String> = (0..MAX_PREVIOUS_PASSWORDS + 2)
+        .map(|_| random_password())
+        .collect();
+    for password in &rotated {
+        save_password(&store, &mut session, Some(password));
     }
     let entries = store.list_entries(&mut session).unwrap();
-    assert_eq!(
-        previous(&entries[0]),
-        [
-            "rotated-5",
-            "rotated-4",
-            "rotated-3",
-            "rotated-2",
-            "rotated-1"
-        ]
-    );
-    assert!(
-        !fs::read_to_string(store.vault_path())
-            .unwrap()
-            .contains("rotated-")
-    );
+    let kept: Vec<&str> = rotated.iter().rev().skip(1).map(String::as_str).collect();
+    assert_eq!(previous(&entries[0]), kept[..MAX_PREVIOUS_PASSWORDS]);
+    let disk = fs::read_to_string(store.vault_path()).unwrap();
+    assert!(rotated.iter().all(|p| !disk.contains(p)));
 }
 
 #[test]
@@ -824,8 +821,9 @@ fn deleted_entries_restore_with_their_page_links() {
     let store = CredentialStore::with_test_kdf(dir.path());
     let pass = "synthetic master passphrase";
     let (_, mut session) = store.init_vault(pass, fast_kdf()).unwrap();
-    save_password(&store, &mut session, "old-canary".into());
-    save_password(&store, &mut session, "new-canary".into());
+    let (old, new) = (random_password(), random_password());
+    save_password(&store, &mut session, Some(&old));
+    save_password(&store, &mut session, Some(&new));
     store
         .bind_entry_to_page(&mut session, "page-1", "login", true)
         .unwrap();
@@ -836,7 +834,11 @@ fn deleted_entries_restore_with_their_page_links() {
     assert!(store.list_bindings(&mut session).unwrap().is_empty());
     assert!(store.public_page_counts().unwrap().is_empty());
     let disk = fs::read_to_string(store.vault_path()).unwrap();
-    assert!(!disk.contains("canary") && !disk.contains("Login"));
+    assert!(
+        ![old.as_str(), new.as_str(), "Login"]
+            .iter()
+            .any(|s| disk.contains(s))
+    );
 
     // Changing the passphrase re-encrypts deleted entries too.
     store
@@ -867,12 +869,13 @@ fn restoring_never_replaces_an_entry_or_preferred_login_added_since() {
     let (_, mut session) = store
         .init_vault("synthetic master passphrase", fast_kdf())
         .unwrap();
-    for password in ["first", "second"] {
-        save_password(&store, &mut session, password.into());
+    let (first, second) = (random_password(), random_password());
+    for password in [&first, &second] {
+        save_password(&store, &mut session, Some(password));
         store
             .bind_entry_to_page(&mut session, "page-1", "login", true)
             .unwrap();
-        if password == "first" {
+        if password == &first {
             store.delete_entry(&mut session, "login").unwrap();
         }
     }
@@ -889,7 +892,7 @@ fn restoring_never_replaces_an_entry_or_preferred_login_added_since() {
             .iter()
             .map(|e| e.password.as_deref().unwrap())
             .collect::<Vec<_>>(),
-        ["second", "first"]
+        [&second, &first]
     );
     assert_eq!(
         bindings
