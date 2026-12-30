@@ -70,7 +70,8 @@ the native messaging host. On Windows it writes the manifest to
 
 After upgrading `tablibrary`, run `tablibrary extension update` (also run
 automatically during `tablibrary service install`) and click Reload on the
-extension card.
+extension card. Both also refresh the native messaging host of each browser
+already registered for this data folder; they never register a new browser.
 
 ## Privacy & Permissions
 

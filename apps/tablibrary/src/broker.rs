@@ -94,22 +94,29 @@ fn shell_single_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
+fn native_host_launcher_path(data_dir: &Path) -> PathBuf {
+    data_dir.join(if cfg!(windows) {
+        "vault-host.cmd"
+    } else {
+        "vault-host.sh"
+    })
+}
+
 pub fn write_native_host_launcher(
     data_dir: &Path,
     exe_path: &Path,
 ) -> Result<PathBuf, LibraryError> {
     fs::create_dir_all(data_dir)?;
+    let launcher = native_host_launcher_path(data_dir);
     #[cfg(windows)]
     {
         // Browsers pass the caller origin as arguments; the launcher drops them.
-        let launcher = data_dir.join("vault-host.cmd");
         let exe = exe_path.to_string_lossy().replace('%', "%%");
         fs::write(&launcher, format!("@echo off\r\n\"{exe}\" vault-host\r\n"))?;
         Ok(launcher)
     }
     #[cfg(not(windows))]
     {
-        let launcher = data_dir.join("vault-host.sh");
         let quoted_exe = shell_single_quote(&exe_path.to_string_lossy());
         let script = format!("#!/bin/sh\nexec {quoted_exe} vault-host\n");
         fs::write(&launcher, script)?;
@@ -143,31 +150,64 @@ pub fn install_native_host_manifest(
     Ok(dest)
 }
 
-fn native_host_installed(browser: BrowserTarget) -> bool {
+/// The manifest `browser` reads, when one is registered.
+fn registered_native_host_manifest(browser: BrowserTarget) -> Option<PathBuf> {
     #[cfg(windows)]
-    {
-        crate::win::reg_get_string(
-            crate::win::RegRoot::CurrentUser,
-            &native_host_registry_key(browser),
-            None,
-        )
-        .is_some_and(|path| Path::new(&path).is_file())
-    }
+    let path = crate::win::reg_get_string(
+        crate::win::RegRoot::CurrentUser,
+        &native_host_registry_key(browser),
+        None,
+    )
+    .map(PathBuf::from);
     #[cfg(not(windows))]
-    {
-        native_host_manifest_path(browser).is_ok_and(|p| p.is_file())
+    let path = native_host_manifest_path(browser).ok();
+    path.filter(|path| path.is_file())
+}
+
+fn native_host_installed(browser: BrowserTarget) -> bool {
+    registered_native_host_manifest(browser).is_some()
+}
+
+/// Rewrites an outdated manifest that starts `launcher` and reports whether it
+/// changed. A missing manifest, or one that starts another installation's
+/// launcher, is left alone.
+fn refresh_native_host_manifest(path: &Path, launcher: &Path) -> Result<bool, LibraryError> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(err.into()),
+    };
+    let saved: Value = serde_json::from_slice(&bytes)?;
+    let current =
+        render_native_host_manifest(launcher, &[DEFAULT_EXTENSION_ID, LEGACY_EXTENSION_ID]);
+    if saved["path"] != current["path"] || saved == current {
+        return Ok(false);
+    }
+    fs::write(path, serde_json::to_vec_pretty(&current)?)?;
+    Ok(true)
+}
+
+/// Brings the browsers already connected to the vault in `data_dir` up to date
+/// with this version's extension IDs. Never connects a new browser.
+pub fn refresh_native_hosts(data_dir: &Path) {
+    let launcher = native_host_launcher_path(data_dir);
+    for browser in BrowserTarget::ALL {
+        let Some(path) = registered_native_host_manifest(browser) else {
+            continue;
+        };
+        match refresh_native_host_manifest(&path, &launcher) {
+            Ok(true) => println!("Updated the Local Vault connection: {}", path.display()),
+            Ok(false) => {}
+            Err(err) => eprintln!(
+                "Warning: could not update the Local Vault connection {}: {err}",
+                path.display()
+            ),
+        }
     }
 }
 
 pub fn is_any_native_host_installed() -> bool {
-    [
-        BrowserTarget::Chrome,
-        BrowserTarget::Edge,
-        BrowserTarget::Brave,
-        BrowserTarget::Arc,
-    ]
-    .into_iter()
-    .any(native_host_installed)
+    BrowserTarget::ALL.into_iter().any(native_host_installed)
 }
 
 /// Reads a single length-prefixed Chrome native messaging JSON frame.
@@ -1395,6 +1435,46 @@ mod tests {
                 format!("chrome-extension://{LEGACY_EXTENSION_ID}/")
             ])
         );
+    }
+
+    #[test]
+    fn refreshing_a_manifest_allows_the_current_extension_id_once() {
+        let dir = TempDir::new().unwrap();
+        let launcher = native_host_launcher_path(dir.path());
+        let path = dir.path().join("host.json");
+        let old = render_native_host_manifest(&launcher, &[LEGACY_EXTENSION_ID]);
+        fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
+
+        assert!(refresh_native_host_manifest(&path, &launcher).unwrap());
+        let saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(
+            saved,
+            render_native_host_manifest(&launcher, &[DEFAULT_EXTENSION_ID, LEGACY_EXTENSION_ID])
+        );
+        assert!(!refresh_native_host_manifest(&path, &launcher).unwrap());
+    }
+
+    #[test]
+    fn refreshing_leaves_missing_and_foreign_manifests_alone() {
+        let dir = TempDir::new().unwrap();
+        let launcher = native_host_launcher_path(dir.path());
+        let missing = dir.path().join("missing.json");
+        assert!(!refresh_native_host_manifest(&missing, &launcher).unwrap());
+        assert!(!missing.exists());
+
+        // Another data folder's registration belongs to that installation.
+        let other = native_host_launcher_path(&dir.path().join("other"));
+        let path = dir.path().join("host.json");
+        let foreign =
+            serde_json::to_vec(&render_native_host_manifest(&other, &[LEGACY_EXTENSION_ID]))
+                .unwrap();
+        fs::write(&path, &foreign).unwrap();
+        assert!(!refresh_native_host_manifest(&path, &launcher).unwrap());
+        assert_eq!(fs::read(&path).unwrap(), foreign);
+
+        fs::write(&path, b"not json").unwrap();
+        assert!(refresh_native_host_manifest(&path, &launcher).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"not json");
     }
 
     #[test]
