@@ -988,9 +988,44 @@ export function createVaultBridge({ chrome, sleep = wait }) {
     }
   }
 
+  /**
+   * Fills the active tab when exactly one login is approved for its address,
+   * and reports whether it did. A locked vault, several matches, or a page
+   * without a login form is left for the popup, where the person decides.
+   */
+  async function fillOnlyMatch() {
+    try {
+      const [tab] = await chrome.tabs.query({
+        active: true,
+        currentWindow: true,
+      });
+      const url = tab?.url || tab?.pendingUrl || "";
+      const origin = normalizeHttpsOrigin(url);
+      if (!origin) return false;
+      const data = await sendBrokerMessage({
+        op: "list_all_entries",
+        ...(await pairedAuthFields()),
+      });
+      const matches = (data?.entries || []).filter((entry) =>
+        classifyEntryForUrl(entry, url)?.tier === "exact"
+      );
+      if (matches.length !== 1) return false;
+      const outcome = await handleVaultMessage({
+        type: "VAULT_FILL_ACTIVE_TAB",
+        entryId: matches[0].id,
+        expectedOrigin: origin,
+      });
+      return outcome.filledUsername || outcome.filledPassword;
+    } catch (error) {
+      console.warn("The fill shortcut could not fill this page:", error);
+      return false;
+    }
+  }
+
   return {
     disconnectVaultPort,
     ensureAutoMonitorSynced,
+    fillOnlyMatch,
     handleTabRemovedForVault,
     handleTabUpdatedForVault,
     handleVaultMessage,

@@ -429,6 +429,23 @@ export function startBackground({
     }
   }
 
+  /** Opens the popup, or marks the toolbar icon where the browser cannot. */
+  async function openPopupToFill() {
+    try {
+      await chrome.action.openPopup();
+    } catch {
+      const [tab] = await chrome.tabs.query({
+        active: true,
+        currentWindow: true,
+      });
+      await chrome.action.setBadgeText({ tabId: tab?.id, text: "!" });
+      await chrome.action.setTitle({
+        tabId: tab?.id,
+        title: "Open TabLibrary to fill a login",
+      });
+    }
+  }
+
   async function openTabSet(message) {
     if (!Array.isArray(message?.urls)) {
       return { ok: false, error: "Expected a list of URLs to open." };
@@ -698,6 +715,8 @@ export function startBackground({
         await focusOrOpenLibrary(port);
       } else if (command === "save-current-tab") {
         await saveCurrentTab(port);
+      } else if (command === "fill-login") {
+        if (!(await vault.fillOnlyMatch())) await openPopupToFill();
       }
     } catch (error) {
       console.error(`Command ${command} failed:`, error);
