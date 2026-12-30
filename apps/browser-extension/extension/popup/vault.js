@@ -12,9 +12,11 @@ import {
 import { openLoginForm } from "./login-form.js";
 import {
   describeLoginRow,
+  fillTip,
   hostOf,
   pageEntries,
   secureNoteSubtitle,
+  vaultLockButton,
   vaultStage,
   vaultStateLabel,
 } from "./model.js";
@@ -26,7 +28,7 @@ import {
 } from "./page.js";
 import { openSecureView } from "./secure-note.js";
 import { $, state, vaultReady, vaultUnlocked } from "./state.js";
-import { renderLocked } from "./unlock.js";
+import { renderLocked, startUnlock } from "./unlock.js";
 import {
   clearStatus,
   copySecret,
@@ -157,7 +159,7 @@ function actionButton(className, text, handler) {
   return btn;
 }
 
-function buildLoginRow(match) {
+function buildLoginRow(match, tip) {
   const { entry } = match;
   const row = describeLoginRow(match, {
     tabUrl: state.tab.url,
@@ -174,9 +176,13 @@ function buildLoginRow(match) {
 
   const acts = element("div", "row-acts");
   if (row.action === "fill") {
-    acts.append(
-      actionButton("btn primary sm", "Fill", () => fillLogin(entry)),
+    const fill = actionButton(
+      "btn primary sm",
+      "Fill",
+      () => fillLogin(entry),
     );
+    fill.title = tip;
+    acts.append(fill);
   } else if (row.action === "trust") {
     const trust = actionButton(
       "btn sm",
@@ -248,13 +254,27 @@ function renderUnlockedSections() {
     tabUrl: state.tab.url,
   });
   const httpsPage = Boolean(state.tab.httpsOrigin);
-  $("logins-list").replaceChildren(...logins.map(buildLoginRow));
+  const tip = fillTip(logins, state.fillShortcut);
+  $("logins-list").replaceChildren(
+    ...logins.map((match) => buildLoginRow(match, tip)),
+  );
   $("logins-empty").hidden = logins.length > 0 || !httpsPage;
   $("logins-empty-host").textContent = hostOf(state.tab.url);
   $("login-add").hidden = !httpsPage || logins.length === 0;
   $("logins-http-hint").hidden = httpsPage;
   $("secure-list").replaceChildren(...notes.map(buildSecureRow));
   $("secure-empty").hidden = notes.length > 0;
+}
+
+function renderLockButton() {
+  const btn = $("lock-btn");
+  const view = vaultLockButton(state.vault.stage);
+  btn.hidden = !view;
+  if (!view) return;
+  btn.title = view.label;
+  btn.setAttribute("aria-label", view.label);
+  btn.classList.toggle("is-unlocked", view.unlocked);
+  btn.replaceChildren(icon(view.icon));
 }
 
 function showSetup(box) {
@@ -269,7 +289,7 @@ export function renderVault() {
   for (const id of ["logins-sec", "secure-sec", "locked-sec", "setup-sec"]) {
     $(id).hidden = true;
   }
-  $("lock-btn").hidden = !vaultUnlocked();
+  renderLockButton();
   renderCaptureBanner();
   if (!state.tab.isWebPage) return;
   switch (state.vault.stage) {
@@ -301,6 +321,10 @@ export function initVault() {
   onClick("logins-empty", () => openLoginForm());
   onClick("secure-empty", () => openSecureView());
   onClick("lock-btn", async () => {
+    if (!vaultUnlocked()) {
+      startUnlock();
+      return;
+    }
     clearStatus();
     try {
       await send({ type: "VAULT_LOCK" });

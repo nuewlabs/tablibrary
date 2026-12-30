@@ -66,6 +66,26 @@ export function vaultStage(status) {
   return status.broker.locked ? "locked" : "unlocked";
 }
 
+/** The header's lock button, or null until this browser can use the vault. */
+export function vaultLockButton(stage) {
+  if (stage === "unlocked") {
+    return { label: "Lock vault", icon: "lock-open", unlocked: true };
+  }
+  if (stage === "locked") {
+    return { label: "Unlock vault", icon: "lock", unlocked: false };
+  }
+  return null;
+}
+
+/**
+ * The Fill button's tip naming the shortcut. Empty when the browser has no key
+ * set, or when several logins match and the shortcut only opens the popup.
+ */
+export function fillTip(logins, shortcut) {
+  const matches = logins.filter((login) => login.tier === "exact").length;
+  return shortcut && matches === 1 ? `Fill · ${shortcut}` : "";
+}
+
 export function vaultStateLabel(stage) {
   if (stage === "unlocked") return "Unlocked";
   if (stage === "locked") return "Locked";
@@ -157,7 +177,8 @@ export function secureNoteSubtitle(entry) {
     : "Encrypted";
 }
 
-export function lockedSummary({ hasCapture, pageContext }) {
+export function lockedSummary({ hasCapture, pageContext, isWebPage = true }) {
+  if (!isWebPage) return "Unlock your vault";
   if (hasCapture) return "Unlock to save the sign-in you just used.";
   const count = Number(pageContext?.loginCount || 0);
   const note = Boolean(pageContext?.hasSecureNote);

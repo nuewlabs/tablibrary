@@ -19,6 +19,7 @@ export function renderLocked() {
   $("locked-sum").textContent = lockedSummary({
     hasCapture: Boolean(state.capture.pending),
     pageContext: state.page.context,
+    isWebPage: state.tab.isWebPage,
   });
   const options = unlockOptions(broker, state.unlock);
   $("quick-unlock-box").hidden = !options.quick;
@@ -51,6 +52,17 @@ async function unlockWith(fields, { presence = false } = {}) {
   } finally {
     state.unlock.inFlight = false;
   }
+}
+
+/** Starts the OS prompt, or shows the passphrase form when that is the way in. */
+export function startUnlock() {
+  $("locked-sec").hidden = false;
+  renderLocked();
+  if (!$("quick-unlock-box").hidden) {
+    unlockWith({ quickUnlock: true }, { presence: true });
+    return;
+  }
+  $(state.unlock.usingRecoveryKey ? "unlock-recovery" : "unlock-pass").focus();
 }
 
 export function initUnlock() {

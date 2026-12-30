@@ -2530,8 +2530,16 @@ Deno.test({
     ),
     noteText.trim(),
   );
+  assert.equal(
+    await fillPopup.evaluate('document.getElementById("lock-btn").title'),
+    "Lock vault",
+  );
   await fillPopup.evaluate('document.getElementById("lock-btn").click()');
   await fillPopup.waitFor('!document.getElementById("locked-sec").hidden');
+  assert.equal(
+    await fillPopup.evaluate('document.getElementById("lock-btn").title'),
+    "Unlock vault",
+  );
   await fillPopup.evaluate(`(() => {
     document.getElementById("notes-edit").click();
     document.getElementById("notes-editor").value = "Saved while the vault is locked.";

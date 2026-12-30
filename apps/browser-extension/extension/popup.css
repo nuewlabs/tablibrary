@@ -118,6 +118,10 @@ code {
 .icon-btn.accent {
   color: var(--accent);
 }
+#lock-btn.is-unlocked {
+  background: var(--ok-bg);
+  color: var(--ok-ink);
+}
 .icon-btn svg {
   width: 16px;
   height: 16px;

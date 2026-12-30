@@ -18,7 +18,9 @@ Chrome, Microsoft Edge, Brave, Arc, Vivaldi) supporting the local
 - **Fill shortcut (`Alt+Shift+F`):** Fills the active HTTPS page when exactly
   one login is approved for its address. Otherwise, such as when the vault is
   locked or several logins match, it opens the popup so you can choose. It
-  never submits the form.
+  never submits the form. Point at **Fill** in the popup to see the key.
+- **Lock button:** The popup's header shows an open green lock while the vault
+  is unlocked and a closed one while it is locked. Click it to lock or unlock.
 - **Open TabLibrary:** Focuses an existing local TabLibrary tab in the current
   browser profile (raising its window) or opens a new one.
 - **Save page:** Opens TabLibrary's page dialog pre-filled with the
