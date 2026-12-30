@@ -84,7 +84,8 @@ Every page resolves its opening target from most specific to broadest:
 - **Page title click:** clicking a page title opens it in its resolved saved
   profile. Cmd/Ctrl-click retains the browser's background-tab behavior.
 - **Page pane:** clicking outside the title and other controls on a page row
-  opens its page pane. Each row also has a visible **Page** button.
+  opens its page pane. Each row also has a visible **Page** button. The pane
+  closes only on its Close button or `Esc`; clicking outside it keeps it open.
 - **Keyboard actions:** **Enter** opens the selected page, **Cmd/Ctrl+I** opens
   its pane, **Cmd/Ctrl+K** opens its action menu, and **Cmd/Ctrl+Enter** opens
   the page in a background tab when the extension is connected. Cmd is used on

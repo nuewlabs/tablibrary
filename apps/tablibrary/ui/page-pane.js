@@ -456,10 +456,6 @@ export async function closeNotesDrawer() {
 export function initPagePane() {
   $("notes-close-btn").addEventListener("click", () => closeNotesDrawer());
 
-  $("notes-backdrop").addEventListener("click", (event) => {
-    if (event.target === $("notes-backdrop")) closeNotesDrawer();
-  });
-
   $("notes-expand-btn").addEventListener("click", () => {
     setNotesWide(!notesState.wide);
   });
