@@ -245,8 +245,11 @@ impl CredentialStore {
         Ok(request)
     }
 
+    /// Saves the request and logs its state. The broker saves an approval
+    /// before it releases the login, so no fill goes unlogged.
     pub fn save_agent_sign_in(&self, request: &AgentSignInRequest) -> Result<(), LibraryError> {
         let path = self.agent_sign_in_path(&request.id)?;
+        self.record_agent_sign_in(request)?;
         write_atomic_private(&path, &serde_json::to_vec(request)?)
     }
 

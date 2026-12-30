@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 mod agent_sign_in;
+mod agent_sign_in_log;
 mod backup;
 mod breach;
 mod crypto;
@@ -49,6 +50,7 @@ pub use self::agent_sign_in::{
     AGENT_SIGN_IN_MAX_FILLS, AGENT_SIGN_IN_TTL_SECONDS, AGENT_SIGN_IN_URL_MARKER,
     AgentSignInRequest, AgentSignInStatus, AgentSignInTarget, NewAgentSignIn,
 };
+pub use self::agent_sign_in_log::{AGENT_SIGN_IN_LOG_FILE_NAME, AgentSignInLogEntry};
 pub use self::backup::VaultBackupSummary;
 pub use self::breach::{BreachFinding, BreachQuery, PwnedPasswordsApi, RangeSource};
 pub use self::deleted::{DELETED_RETENTION_SECONDS, DeletedEntry};

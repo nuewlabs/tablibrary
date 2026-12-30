@@ -767,9 +767,16 @@ impl VaultBroker {
                 LibraryError::Validation("The sign-in request expired.".into()),
             ));
         }
-        let target = self
+        let (target, page_title) = self
             .agent_sign_in_target_for(&request)
             .map_err(|err| fail(&self.store, err))?;
+        // The approval prompt and the log name the real page and login, not
+        // what the request file claims.
+        if request.entry_label != target.entry_label || request.page_title != page_title {
+            request.entry_label.clone_from(&target.entry_label);
+            request.page_title = page_title;
+            self.store.save_agent_sign_in(&request)?;
+        }
         if !target.fills_at(page_url) {
             return Ok(json!({ "ready": false }));
         }
@@ -810,21 +817,27 @@ impl VaultBroker {
 
     /// Re-checks the request against current settings and page links, since
     /// the request file is only as trustworthy as the process that wrote it.
+    /// Returns the login and the page's title.
     fn agent_sign_in_target_for(
         &self,
         request: &AgentSignInRequest,
-    ) -> Result<AgentSignInTarget, LibraryError> {
+    ) -> Result<(AgentSignInTarget, String), LibraryError> {
         let db_path = self.store.data_dir().join(DB_FILE_NAME);
         let conn = Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        let workspace_id: String = conn
+        let (workspace_id, title): (String, String) = conn
             .query_row(
-                "SELECT workspace_id FROM pages WHERE library_id = ?1",
+                "SELECT workspace_id, COALESCE(NULLIF(TRIM(title), ''), url, '')
+                 FROM pages WHERE library_id = ?1",
                 [&request.page_id],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .map_err(|_| LibraryError::NotFound("The saved page no longer exists.".into()))?;
-        self.store
-            .agent_sign_in_target(&workspace_id, &request.page_id, Some(&request.entry_id))
+        let target = self.store.agent_sign_in_target(
+            &workspace_id,
+            &request.page_id,
+            Some(&request.entry_id),
+        )?;
+        Ok((target, title))
     }
 
     fn approve_agent_sign_in(&mut self, reason: &str) -> Result<(), LibraryError> {
@@ -1672,6 +1685,34 @@ mod tests {
         assert_eq!(
             store.load_agent_sign_in(&declined).unwrap().status,
             AgentSignInStatus::Failed
+        );
+
+        // A request file that misnames the page and login cannot mislead the
+        // approval prompt or the log.
+        broker.approve = |reason| {
+            assert_eq!(reason, "let Claude sign in to Acme as Ops");
+            Ok(())
+        };
+        let forged_id = new_request();
+        let mut forged = store.load_agent_sign_in(&forged_id).unwrap();
+        forged.entry_label = "Harmless".into();
+        forged.page_title = "Weather".into();
+        store.save_agent_sign_in(&forged).unwrap();
+        let filled = broker.handle_message(&auth("agent_sign_in", &forged_id, login_url));
+        assert_eq!(filled["data"]["ready"], true, "{filled}");
+        let log = store.agent_sign_in_log().unwrap();
+        assert_eq!(
+            (log[0].entry_label.as_str(), log[0].page_title.as_str()),
+            ("Ops", "Acme")
+        );
+        assert!(log[0].filled);
+        assert_eq!(log[0].status, AgentSignInStatus::Approved);
+        let signed_in = log.iter().find(|e| e.id == id).unwrap();
+        assert_eq!(signed_in.status, AgentSignInStatus::SignedIn);
+        assert!(
+            !fs::read_to_string(dir.path().join(crate::vault::AGENT_SIGN_IN_LOG_FILE_NAME))
+                .unwrap()
+                .contains("canary")
         );
 
         // Turning the library off stops pending requests.

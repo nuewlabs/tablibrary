@@ -130,12 +130,21 @@ linked login. The agent never receives the username or password.
 5. The extension records the outcome, and the tool returns only `signedIn`,
    a status, and a message. A call waits up to 45 seconds; after that the
    agent keeps waiting with `get_sign_in_status`.
+6. Every request is kept for 90 days, up to 500, in `agent-sign-in-log.json`
+   and listed under Vault settings: agent, page, login name, site, time, and
+   outcome, never a password. The host logs an approval before it
+   releases the login, and does not release it if the log cannot be written.
+   Requests that never reached a login are dropped first when the log is
+   full. The log is readable while the vault is locked, and is a record for
+   the person rather than tamper-proof evidence: a program running as them can
+   change the file.
 
 The approval happens in the native host, not the MCP server, because an
 agent running as the person could write request files itself but cannot
 answer the OS presence prompt. For the same reason the host checks the
 library setting, the page's library, the link, and the page's origin again
-from its own copy of the data before it releases a secret. The extension
+from its own copy of the data before it releases a secret, and takes the page
+and login names in the prompt and the log from there. The extension
 fills only with the optional `https://*/*` access granted, because it acts
 without a click on the page.
 

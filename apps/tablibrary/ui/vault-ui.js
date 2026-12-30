@@ -803,6 +803,7 @@ export function renderVaultSettingsDialog() {
 function renderAgentSignInLibraries(status) {
   const row = $("vault-agent-row");
   row.hidden = !status.vaultInitialized || !status.touchIdAvailable;
+  $("vault-agent-log-row").hidden = row.hidden;
   if (row.hidden) return;
   $("vault-agent-note").textContent =
     `Each sign-in asks for ${PRESENCE_NAME} in the browser. Agents never see the password.`;

@@ -58,6 +58,10 @@ pub(super) fn routes() -> Router<AppState> {
             "/api/vault/entries/{entry_id}/password-history",
             post(post_vault_password_history),
         )
+        .route(
+            "/api/vault/agent-sign-ins/list",
+            post(post_vault_agent_sign_ins),
+        )
         .route("/api/vault/deleted/list", post(post_vault_deleted_list))
         .route(
             "/api/vault/deleted/{deleted_id}/restore",
@@ -949,6 +953,24 @@ async fn post_vault_password_history(
     }) {
         Ok(payload) => json_response(StatusCode::OK, payload),
         Err(resp) => *resp,
+    }
+}
+
+/// The log holds no secrets, so it is readable while the vault is locked.
+async fn post_vault_agent_sign_ins(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(resp) = verify_vault_request_headers(&state, &headers) {
+        return *resp;
+    }
+    let store = match credential_store_for(&state) {
+        Ok(s) => s,
+        Err(resp) => return *resp,
+    };
+    match store.agent_sign_in_log() {
+        Ok(entries) => json_response(StatusCode::OK, json!({ "signIns": entries })),
+        Err(err) => json_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": format!("Could not read the agent sign-in log: {err}") }),
+        ),
     }
 }
 

@@ -1523,6 +1523,47 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
     ),
     / 1 copy in .*backups$/,
   );
+  // The agent sign-in log lists who asked, for what, and how it ended.
+  const startedEpoch = Math.floor(Date.now() / 1000) - 600;
+  const logged = (fields) => ({
+    agent: "Claude",
+    pageTitle: "Acme portal",
+    entryId: "entry-1",
+    entryLabel: "Work",
+    origin: "https://login.acme.example",
+    startedEpoch,
+    expiresEpoch: startedEpoch + 120,
+    ...fields,
+  });
+  await Deno.writeTextFile(
+    join(homeDir, "agent-sign-in-log.json"),
+    JSON.stringify([
+      logged({ id: "a1", status: "signed-in", filled: true }),
+      logged({ id: "a2", status: "approved", filled: true }),
+      logged({
+        id: "a3",
+        status: "failed",
+        filled: false,
+        reason: "Approval was cancelled.",
+      }),
+    ]),
+  );
+  await browser.evaluate(
+    'document.getElementById("vault-agent-log-open").click()',
+  );
+  await browser.waitFor('document.getElementById("agent-log-dialog").open');
+  assert.deepEqual(
+    await browser.evaluate(`[...document.querySelectorAll("#al-list li")]
+      .map((row) => row.querySelector(".notes-meta-pill").textContent)`),
+    ["Not signed in", "Filled, result unknown", "Signed in"],
+  );
+  assert.match(
+    await browser.evaluate('document.getElementById("al-list").textContent'),
+    /Claude · Login: Work · login\.acme\.example.*Approval was cancelled\./,
+  );
+  await browser.evaluate(
+    'document.getElementById("agent-log-dialog").close()',
+  );
   // Selects that drop the native arrow must still show one.
   assert.equal(
     await browser.evaluate(`[...document.querySelectorAll("select")]
