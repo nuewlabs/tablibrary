@@ -336,6 +336,24 @@ fn custom_field_lines(cell: &str) -> String {
         .join("\n")
 }
 
+/// The HTTPS address and origin of a website cell. KeePass and others often
+/// hold a bare domain such as `example.com`, which is read as HTTPS; other
+/// schemes, IP addresses, and one-word names are not guessed at.
+fn https_address(raw: &str) -> Option<(String, String)> {
+    if let Ok(found) = normalize_https_login_url(raw) {
+        return Some(found);
+    }
+    if raw.contains("://") || raw.contains('@') || raw.contains(char::is_whitespace) {
+        return None;
+    }
+    let url = format!("https://{raw}");
+    let is_domain = url::Url::parse(&url)
+        .is_ok_and(|u| matches!(u.host(), Some(url::Host::Domain(host)) if host.contains('.')));
+    is_domain
+        .then(|| normalize_https_login_url(&url).ok())
+        .flatten()
+}
+
 fn host_label(url: &str) -> Option<String> {
     url::Url::parse(url).ok().and_then(|u| {
         u.host_str()
@@ -349,24 +367,27 @@ pub(super) fn analyze(csv: &str, existing: &[CredentialEntry]) -> Result<Analysi
         .split_first()
         .ok_or_else(|| LibraryError::Validation("The CSV file is empty.".into()))?;
     let columns = detect_columns(header)?;
-    let key = |origin: &Option<String>, label: &str, username: &Option<String>| {
+    // A name is weaker evidence than a site, so two logins without one count
+    // as the same only when their passwords match too.
+    let key = |origin: &Option<String>, entry: &CredentialEntry| {
         (
-            origin.clone().unwrap_or_else(|| label.to_lowercase()),
-            username.as_deref().unwrap_or("").to_lowercase(),
+            origin.clone().unwrap_or_else(|| entry.label.to_lowercase()),
+            entry.username.as_deref().unwrap_or("").to_lowercase(),
+            match origin {
+                Some(_) => None,
+                None => Some(entry.password.clone().unwrap_or_default()),
+            },
         )
     };
-    let mut seen: HashSet<(String, String)> = HashSet::new();
+    let mut seen: HashSet<(String, String, Option<String>)> = HashSet::new();
     for e in existing
         .iter()
         .filter(|e| matches!(e.kind, EntryKind::Login | EntryKind::Sso))
     {
-        let origins: Vec<Option<String>> = if e.approved_origins.is_empty() {
-            vec![None]
-        } else {
-            e.approved_origins.iter().cloned().map(Some).collect()
-        };
-        for origin in origins {
-            seen.insert(key(&origin, &e.label, &e.username));
+        // The name counts too: a site may have been added after an import.
+        let origins = e.approved_origins.iter().cloned().map(Some);
+        for origin in origins.chain([None]) {
+            seen.insert(key(&origin, e));
         }
     }
 
@@ -419,10 +440,8 @@ pub(super) fn analyze(csv: &str, existing: &[CredentialEntry]) -> Result<Analysi
             continue;
         }
         let mut warnings = Vec::new();
-        let https: Vec<(String, String)> = urls
-            .iter()
-            .filter_map(|url| normalize_https_login_url(url).ok())
-            .collect();
+        let https: Vec<(String, String)> =
+            urls.iter().filter_map(|url| https_address(url)).collect();
         let (login_url, origin) = https.first().cloned().unzip();
         if urls.is_empty() {
             warnings.push("No website address, so it won't autofill.".to_owned());
@@ -490,9 +509,7 @@ pub(super) fn analyze(csv: &str, existing: &[CredentialEntry]) -> Result<Analysi
         };
         let (status, error) = match normalize_entry(&mut entry) {
             Err(e) => (RowStatus::Invalid, Some(e.to_string())),
-            Ok(()) if !seen.insert(key(&origin, &entry.label, &entry.username)) => {
-                (RowStatus::Duplicate, None)
-            }
+            Ok(()) if !seen.insert(key(&origin, &entry)) => (RowStatus::Duplicate, None),
             Ok(()) => (RowStatus::New, None),
         };
         analyzed.push(AnalyzedRow {
@@ -769,6 +786,47 @@ note,Ideas,,,,,,text,,1,1,Personal
         );
         assert_eq!(analysis.skipped_notes, 1);
         assert_eq!(analysis.unused_columns, ["vault"]);
+    }
+
+    #[test]
+    fn keeps_keepass_logins_without_a_website() {
+        let keepass = r#""Account","Login Name","Password","Web Site","Comments"
+"Bank","ada","one","","PIN is in the safe"
+"Bank","ada","two","",""
+"Bank","ada","two","",""
+"Shop","ada","three","shop.example/sign-in",""
+"Router","admin","four","192.168.0.1",""
+"Server","root","five","ssh://host.example",""
+"#;
+        let analysis = analyze(keepass, &[]).unwrap();
+        assert_eq!(analysis.format, "KeePass");
+        let rows: Vec<_> = analysis
+            .rows
+            .iter()
+            .map(|r| (r.entry.label.as_str(), r.status, r.origin.as_deref()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("Bank", RowStatus::New, None),
+                ("Bank", RowStatus::New, None),
+                ("Bank", RowStatus::Duplicate, None),
+                ("Shop", RowStatus::New, Some("https://shop.example")),
+                ("Router", RowStatus::New, None),
+                ("Server", RowStatus::New, None),
+            ]
+        );
+        assert_eq!(
+            analysis.rows[0].entry.secure_note.as_deref(),
+            Some("PIN is in the safe")
+        );
+
+        // Importing again after a site was added finds the same login.
+        let mut saved = analysis.rows[0].entry.clone();
+        saved.approved_origins = vec!["https://bank.example".into()];
+        let again = analyze(keepass, &[saved]).unwrap();
+        assert_eq!(again.rows[0].status, RowStatus::Duplicate);
+        assert_eq!(again.rows[1].status, RowStatus::New);
     }
 
     #[test]

@@ -67,6 +67,7 @@ function clearVaultUiSecrets() {
   $("ve-note").value = "";
   $("vault-entry-dialog").close();
   $("vault-deleted-dialog").close();
+  $("vault-unlinked-dialog").close();
   renderVaultLockButton();
 }
 
@@ -155,6 +156,7 @@ export async function refreshVaultEntriesInApp() {
   const res = await vaultApi("/api/vault/entries/list", {});
   if (token !== vaultUiState.token) return [];
   vaultUiState.entries = Array.isArray(res?.entries) ? res.entries : [];
+  document.dispatchEvent(new Event("vault-entries-loaded"));
   return vaultUiState.entries;
 }
 
@@ -436,7 +438,9 @@ export function updateVeFormFields() {
     : "Approved HTTPS login URL";
   $("ve-path-wrap").hidden = isNote || isSecret;
   $("ve-note-label-wrap").hidden = !isNote;
-  $("ve-note-wrap").hidden = !isNote;
+  // Importing keeps a login's notes; its editor shows them when there are any.
+  $("ve-note-wrap").hidden = !isNote &&
+    (isSecret || !$("ve-form").dataset.hasNote);
   setVeAdvOpen(
     !isNote && (!$("ve-adv-box").hidden || (isSecret && !editing)),
   );
@@ -485,6 +489,7 @@ export async function openVaultEntryDialog({
       $("ve-token").value = full.kind === "api-token" ? full.secret || "" : "";
       $("ve-key").value = full.kind === "ssh-key" ? full.secret || "" : "";
       $("ve-note").value = full.secureNote || "";
+      $("ve-form").dataset.hasNote = full.secureNote ? "1" : "";
       $("ve-url").value = full.loginUrl || full.approvedOrigins?.[0] || "";
       $("ve-path").value = full.matchPathPrefix || "";
       populateVaultEntryPageSelect(resolvedPageId);
@@ -494,7 +499,8 @@ export async function openVaultEntryDialog({
       $("ve-title").textContent = `Edit ${full.label}`;
       $("ve-submit").textContent = "Save changes";
       $("ve-delete-btn").hidden = false;
-      setVeAdvOpen(false);
+      // A login without a site can't fill, so its editor shows where to add one.
+      setVeAdvOpen(full.kind === "login" && !$("ve-url").value);
       updateVeFormFields();
     } catch (error) {
       toast(error.message);
@@ -512,6 +518,7 @@ export async function openVaultEntryDialog({
     $("ve-token").value = "";
     $("ve-key").value = "";
     $("ve-note").value = "";
+    $("ve-form").dataset.hasNote = "";
     const httpsDefault = defaultUrl && defaultUrl.startsWith("https://")
       ? defaultUrl
       : "";
@@ -582,7 +589,7 @@ function isRedundantPageLabel(label, pageTitle, pageHost, loginHost) {
   return false;
 }
 
-function buildAppVaultCard(
+export function buildAppVaultCard(
   entry,
   { pageTab = null, allowUnlink = false } = {},
 ) {

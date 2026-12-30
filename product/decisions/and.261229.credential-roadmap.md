@@ -83,8 +83,13 @@ the same release.
    a page link for each by origin, preferring the current library. Nothing is
    saved until the person imports the checked rows; the server re-reads the
    file then, so passwords never return to the browser. A row that duplicates
-   an existing login or an earlier row (same origin or label, and username) is
-   skipped, not overwritten. Non-HTTPS URLs and invalid one-time code keys are
+   an existing login or an earlier row (same origin and username) is skipped, not
+   overwritten. Without a website the label stands in for the origin, and the
+   password must match too, so two accounts with one name are both kept. An
+   address without a scheme, common in KeePass, is read as HTTPS. **Logins
+   without a page** lists every login no saved page shows, because those from a
+   manager that does not ask for a website could not be found otherwise.
+   Non-HTTPS URLs and invalid one-time code keys are
    dropped with a warning, and the person is reminded to delete the CSV.
 2. **Per-login one-time codes.** A login can store a TOTP setup key or
    `otpauth://totp` link; the dashboard and popup copy the current code, and

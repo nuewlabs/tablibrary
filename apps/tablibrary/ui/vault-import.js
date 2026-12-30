@@ -8,6 +8,7 @@
 import { el, toast } from "./dom.js";
 import { render } from "./render.js";
 import { $, state } from "./state.js";
+import { openVaultUnlinkedDialog } from "./vault-unlinked.js";
 import {
   ensureVaultUnlockedThen,
   refreshVaultEntriesInApp,
@@ -174,10 +175,17 @@ async function commitImport() {
     render();
     renderPageCredentialPanels();
     $("vault-import-dialog").close();
+    const unlinked = rows.filter((row) => !row.bindPageId).length;
     toast(
-      res.imported === 1
-        ? "Imported 1 login · delete the CSV file"
-        : `Imported ${res.imported} logins · delete the CSV file`,
+      `Imported ${res.imported} ${
+        res.imported === 1 ? "login" : "logins"
+      } · delete the CSV file`,
+      unlinked
+        ? {
+          label: `View ${unlinked} without a page`,
+          onClick: openVaultUnlinkedDialog,
+        }
+        : null,
     );
   } catch (error) {
     $("vi-error").textContent = error.message;
