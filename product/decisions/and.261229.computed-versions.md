@@ -2,7 +2,7 @@
 
 - **ID:** `and.261229.computed-versions`
 - **Status:** Implemented
-- **Date:** 2026-12-29
+- **Date:** 2026-12-29, release rule updated 2026-12-30
 - **Deciders:** Product owner
 - **Scope:** `apps/tablibrary`, `apps/browser-extension`, `ops/release`,
   `.github/workflows`
@@ -17,12 +17,14 @@ raised them, so builds of different code carried the same version.
 
 The product owner set four rules:
 
-1. Every build raises the patch.
-2. Every fix raises the patch.
-3. Every feature raises the minor.
+1. Builds between releases stay on the last release's minor, and each raises
+   the patch.
+2. A release raises the minor once, however many features it holds.
+3. A release without a feature raises only the patch.
 4. A major release is manual and prompted.
 
-A build is a merge to `main`, whatever it changes. Two constraints shape how
+A build is a commit, whatever it changes, so rebuilding a commit gives the same
+version. Two constraints shape how
 the number is stored: the `main` ruleset accepts changes only through pull
 requests, so a workflow cannot push a bump commit, and builds use `--locked`.
 
@@ -34,15 +36,22 @@ No commit stores it.
 ### 2.1 Rules
 
 Pull requests merge by squash, so each merge is one commit on `main` titled by
-its pull request. Starting from a base version, each merge applies in order:
+its pull request.
 
-| Title | Effect | Example from 1.4.2 |
-| :--- | :--- | :--- |
-| `feat: …` or `feat(scope): …` | Raises the minor and resets the patch | 1.5.0 |
-| Any other title | Raises the patch | 1.4.3 |
+**App**, after release 0.3.1:
 
-A merge raises one number once: a feature is also a build, but it raises only
-the minor.
+| Commit | Version |
+| :--- | :--- |
+| A build with `N` commits since the release | 0.3.(1 + N) |
+| The release, when a `feat: …` or `feat(scope): …` merged | 0.4.0 |
+| The release, when none did | The same as its build |
+
+Tagging a commit gives it the tag's version, so the release build of the commit
+that tested as 0.3.32 reports 0.4.0.
+
+**Extension:** it has no release tags to count from, so each merge applies in
+order: a `feat` title raises the minor and resets the patch, and any other
+title raises the patch.
 
 | Component | Base version | Major release |
 | :--- | :--- | :--- |
@@ -71,7 +80,7 @@ merge, including those that leave the extension unchanged.
 - The `PR title` workflow fails a pull request to `main` whose title has no
   change type, and the `main` ruleset requires it.
 - The release workflow refuses a `v*` tag that is neither the computed version
-  of its commit nor the next major version.
+  of the next release nor the next major version.
 - A shallow clone, or one without release tags, cannot be counted. Release
   scripts then fail. A source build, such as one from a downloaded archive,
   warns and reports `0.0.0`.
@@ -88,10 +97,12 @@ merge, including those that leave the extension unchanged.
 ## 4. Consequences
 
 - A commit has the same version on every machine, except that tagging it as a
-  major release changes it.
-- A build from a topic branch counts that branch's own commits, so its version
-  is a preview, not a release number.
-- Release numbers skip values, because merges between releases also count.
+  release changes it.
+- Uncommitted changes do not change the version, so commit before installing a
+  build whose version has to be new.
+- A build from a topic branch counts that branch's own commits, so two branches
+  can share a version, and merging by squash can lower the count.
+- A patch release skips values, because the commits before it also count.
 - A wrong change type cannot be corrected after merge, because history on
   `main` is fixed. Check the title before merging.
 - Workflows that build the app or package a release fetch full history.

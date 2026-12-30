@@ -12,10 +12,13 @@ permalink: /reference/
 | Command                                         | Purpose                            |
 | ----------------------------------------------- | ---------------------------------- |
 | `tablibrary serve`                              | Run the local HTTP service         |
-| `tablibrary service install`                    | Install the macOS login service    |
+| `tablibrary service install`                    | Start TabLibrary when you sign in  |
+| `tablibrary service stop`                       | Stop the service before an update  |
+| `tablibrary service uninstall`                  | Remove the service, keep your data |
 | `tablibrary service status`                     | Check service state                |
 | `tablibrary open`                               | Open the local dashboard           |
 | `tablibrary extension install --browser chrome` | Stage the unpacked extension       |
+| `tablibrary extension update`                   | Refresh the staged extension       |
 | `tablibrary backup`                             | Create a rotated SQLite backup     |
 | `tablibrary history`                            | List library history entries       |
 | `tablibrary restore <id>`                       | Restore a library history entry    |
@@ -24,6 +27,10 @@ permalink: /reference/
 | `tablibrary vault status`                       | Show non-secret vault status       |
 | `tablibrary vault backup <path>`                | Export an encrypted vault backup   |
 | `tablibrary vault restore <path> --replace`     | Restore a verified vault backup    |
+
+Version 0.4.0 adds
+`tablibrary run --env NAME="<entry>" -- <command>`, which gives a secret from the
+vault to one command after you approve it.
 
 Run `tablibrary --help` or `tablibrary <command> --help` for current options.
 
@@ -35,6 +42,18 @@ Run `tablibrary --help` or `tablibrary <command> --help` for current options.
 | Encrypted vault                     | `~/Library/Application Support/TabLibrary/tablibrary.vault` |
 | Service log                         | `~/Library/Logs/TabLibrary/server.log`                      |
 | Staged browser extension            | `~/Library/Application Support/TabLibrary/extension/`       |
+
+## Windows data paths
+
+| Data                                | Default path                              |
+| ----------------------------------- | ----------------------------------------- |
+| SQLite library, config, and backups | `%LOCALAPPDATA%\TabLibrary\`             |
+| Encrypted vault                     | `%LOCALAPPDATA%\TabLibrary\tablibrary.vault` |
+| Service log                         | `%LOCALAPPDATA%\TabLibrary\server.log`   |
+| Staged browser extension            | `%LOCALAPPDATA%\TabLibrary\extension\`   |
+
+The service is a Task Scheduler task named `TabLibrary`. Paste a path into the
+File Explorer address bar to open it.
 
 Set `TABLIBRARY_HOME` to use a different local data directory.
 

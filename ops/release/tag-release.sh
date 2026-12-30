@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors
 # SPDX-License-Identifier: AGPL-3.0-only
-# Tags the current origin/main commit with its app version and pushes the tag,
+# Tags the current origin/main commit with the next release version and pushes
+# the tag,
 # which starts the signed release workflow.
 #
-#   ops/release/tag-release.sh            release the computed version
+#   ops/release/tag-release.sh            release the next minor version, or a patch
+#                                         when no feature merged
 #   ops/release/tag-release.sh --major    release the next major version, after
 #                                         you type it to confirm
 set -euo pipefail
@@ -23,10 +25,10 @@ if [[ "$(git rev-parse HEAD)" != "$(git rev-parse refs/remotes/origin/main)" ]];
   exit 1
 fi
 
-VERSION="$(bash ops/release/version.sh app)"
+VERSION="$(bash ops/release/version.sh release)"
 if $MAJOR; then
   NEXT="$((${VERSION%%.*} + 1)).0.0"
-  echo "The merged changes give $VERSION. A major release makes this commit $NEXT." >&2
+  echo "The merged changes would release $VERSION. A major release makes this commit $NEXT." >&2
   ANSWER=""
   read -r -p "Type $NEXT to continue: " ANSWER || true
   if [[ "$ANSWER" != "$NEXT" ]]; then

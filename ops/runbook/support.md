@@ -1,4 +1,4 @@
-# macOS support
+# Support
 
 ## Service and logs
 
@@ -12,7 +12,12 @@ For an app install, use `/Applications/TabLibrary.app/Contents/MacOS/tablibrary`
 in place of `tablibrary`. Logs are in `~/Library/Logs/TabLibrary/server.log`;
 the data directory is `~/Library/Application Support/TabLibrary/`.
 
-## App launch
+On Windows, the data and `server.log` are in `%LOCALAPPDATA%\TabLibrary\`, and the
+service is the Task Scheduler task `TabLibrary`. Run `tablibrary service stop`
+before replacing or deleting `tablibrary.exe`; Windows keeps a running program
+locked.
+
+## macOS app launch
 
 Drag TabLibrary to Applications before opening it. An app running from macOS App
 Translocation shows a move-to-Applications alert. Opening the installed app
@@ -39,7 +44,8 @@ tablibrary open --port 8875
 ## Updates and removal
 
 App updates replace TabLibrary in Applications. Open the replacement to apply
-the service-version check. CLI updates use the same installation method as the
+the service-version check. On Windows, run `service stop`, update, then run
+`service install` and `extension update`. CLI updates use the same installation method as the
 original install. The app does not download or apply updates automatically.
 
 ```sh

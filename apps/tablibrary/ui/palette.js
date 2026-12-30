@@ -45,6 +45,7 @@ import {
 import { $, ALL_WORKSPACES, IS_MAC, MOD_KEY, state } from "./state.js";
 import { backUpVaultNow } from "./vault-backup.js";
 import { openVaultDeletedDialog } from "./vault-deleted.js";
+import { openVaultUnlinkedDialog } from "./vault-unlinked.js";
 import { openVaultHealthDialog } from "./vault-health.js";
 import { openVaultImportDialog } from "./vault-import.js";
 import { openVaultExportDialog } from "./vault-export.js";
@@ -687,9 +688,15 @@ function getCommandMatches(raw = state.query) {
       }, {
         group: "Tools",
         title: "Import logins from CSV…",
-        meta: "Chrome, 1Password, Bitwarden…",
+        meta: "Chrome, KeePass, 1Password…",
         icon: () => iconSvg("importJson"),
         action: () => openVaultImportDialog(),
+      }, {
+        group: "Tools",
+        title: "Logins without a page…",
+        meta: "Find, copy, and link them",
+        icon: () => iconSvg("key"),
+        action: () => openVaultUnlinkedDialog(),
       }, {
         group: "Tools",
         title: "Export logins to CSV…",

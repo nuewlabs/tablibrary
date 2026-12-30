@@ -319,7 +319,12 @@ export function initVaultDialogs() {
                 ? $("ve-key").value
                 : $("ve-token").value.trim()) || null,
             }
-            : { totp: $("ve-totp").value.trim() || null }),
+            : {
+              totp: $("ve-totp").value.trim() || null,
+              ...($("ve-form").dataset.hasNote
+                ? { secureNote: $("ve-note").value || null }
+                : {}),
+            }),
           loginUrl: isNote ? null : (rawUrl || null),
           approvedOrigins: isNote ? [] : approvedOrigins,
           matchPathPrefix: (isNote || isSecret) ? null : (rawPath || null),

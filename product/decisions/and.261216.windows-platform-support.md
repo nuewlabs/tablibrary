@@ -27,7 +27,8 @@ refused, and the native host could not be registered.
 
 ### Non-Goals
 
-- A signed installer, `winget` package, or code signing.
+- A signed installer or code signing. The prebuilt archive and `winget` package
+  are in [Windows Distribution](./and.261230.windows-distribution.md).
 - Linux service management.
 
 ## 3. Accepted Design
@@ -96,8 +97,9 @@ refused, and the native host could not be registered.
 - Microsoft Defender's behaviour model (`Behavior:Win32/Execution.A!ml`)
   flagged the unsigned binary when it ran from `%TEMP%` and registered the
   sign-in task. Defender removed the task, stopped the server, and then blocked
-  every copy of that build. Installing from `~\.cargo\bin` is the supported
-  path until releases are code-signed.
+  every copy of that build. The supported install locations are
+  permanent ones: winget's package folder, `%LOCALAPPDATA%\Programs\TabLibrary`,
+  or `~\.cargo\bin`.
 - Credential Manager, unlike the macOS data-protection Keychain, is readable by
   any process running as the user; as on macOS, TabLibrary enforces the
   approval before it reads the key.

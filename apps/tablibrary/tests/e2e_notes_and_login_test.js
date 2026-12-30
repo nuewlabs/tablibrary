@@ -1786,6 +1786,84 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
   await browser.evaluate(
     'document.getElementById("vault-import-dialog").close()',
   );
+  // KeePass logins without a website import, and stay findable and editable
+  // through the list of logins without a page.
+  await browser.evaluate(`(async () => {
+      (await import("/ui/vault-import.js")).openVaultImportDialog();
+    })()`);
+  await browser.waitFor('document.getElementById("vault-import-dialog").open');
+  await browser.evaluate(`(() => {
+      const csv = [
+        '"Account","Login Name","Password","Web Site","Comments"',
+        '"Synthetic bank","kp.user","canary-keepass","","Ask for Ada"',
+      ].join(String.fromCharCode(10));
+      const files = new DataTransfer();
+      files.items.add(new File([csv], "keepass.csv", { type: "text/csv" }));
+      const input = document.getElementById("vi-file");
+      input.files = files.files;
+      input.dispatchEvent(new Event("change"));
+    })()`);
+  await browser.waitFor('document.querySelector("#vi-list li") !== null');
+  assert.match(
+    await browser.evaluate('document.getElementById("vi-list").textContent'),
+    /No website address, so it won't autofill\./,
+  );
+  await browser.evaluate('document.getElementById("vi-commit").click()');
+  await browser.waitFor(
+    'document.querySelector("#toast .toast-action")?.textContent === "View 1 without a page"',
+  );
+  await browser.evaluate(
+    'document.querySelector("#toast .toast-action").click()',
+  );
+  await browser.waitFor(
+    'document.getElementById("vault-unlinked-dialog").open',
+  );
+  await browser.evaluate(`(() => {
+      const filter = document.getElementById("vn-filter");
+      filter.value = "synthetic bank";
+      filter.dispatchEvent(new Event("input"));
+      document.querySelector('#vn-list [aria-label="Edit login"]').click();
+    })()`);
+  await browser.waitFor('document.getElementById("vault-entry-dialog").open');
+  assert.deepEqual(
+    await browser.evaluate(`({
+      note: document.getElementById("ve-note").value,
+      noteHidden: document.getElementById("ve-note-wrap").hidden,
+      urlHidden: document.getElementById("ve-adv-box").hidden,
+      pageHidden: document.getElementById("ve-page-wrap").hidden,
+    })`),
+    {
+      note: "Ask for Ada",
+      noteHidden: false,
+      urlHidden: false,
+      pageHidden: false,
+    },
+  );
+  await browser.evaluate(`(() => {
+      const page = document.getElementById("ve-page");
+      page.value = page.options[1].value;
+      document.getElementById("ve-url").value = "https://bank.example.test/";
+      document.getElementById("ve-form").requestSubmit();
+    })()`);
+  await browser.waitFor(
+    '!document.getElementById("vault-entry-dialog").open && document.getElementById("vn-list").children.length === 0',
+  );
+  assert.equal(
+    await browser.evaluate(`(async () => {
+      const { vaultApi, vaultUiState, refreshVaultEntriesInApp } =
+        await import("/ui/vault-ui.js");
+      const entry = vaultUiState.entries.find((e) => e.username === "kp.user");
+      const res = await vaultApi("/api/vault/entries/" + entry.id + "/reveal", {});
+      const gone = await vaultApi("/api/vault/entries/" + entry.id + "/delete", {});
+      (await import("/ui/state.js")).state.credStatus = gone.status;
+      await refreshVaultEntriesInApp();
+      (await import("/ui/render.js")).render();
+      document.getElementById("vault-unlinked-dialog").close();
+      return [res.entry.secureNote, entry.linkedPageIds.length,
+        entry.approvedOrigins[0]].join("|");
+    })()`),
+    "Ask for Ada|1|https://bank.example.test",
+  );
   // A weak password offers its site's change-password page, with the sign-in
   // page for sites without one. Saving a new password clears the row on return.
   await browser.evaluate(`(async () => {

@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors
 # SPDX-License-Identifier: AGPL-3.0-only
-name: macOS release
+name: Release
 
 on:
   push:
@@ -22,7 +22,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: macos-release-${{ github.ref }}
+  group: release-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -46,6 +46,32 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-unsigned-rehearsal
+          path: dist/
+          if-no-files-found: error
+
+  rehearsal-windows:
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.sign)
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Git would otherwise check the shell scripts out with CRLF endings.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # build.rs counts merges since the last release tag
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-msvc
+      - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
+      - run: bash ops/release/dist-windows.sh
+      - run: bash ops/release/prepare-winget.sh dist "$RUNNER_TEMP/tablibrary-winget"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-rehearsal
           path: dist/
           if-no-files-found: error
 
@@ -155,9 +181,54 @@ jobs:
             security delete-keychain "$RUNNER_TEMP/tablibrary-signing.keychain-db"
           fi
 
+  # Not code-signed: there is no Windows signing certificate yet. The
+  # provenance attestation and checksum show where the archive came from.
+  windows:
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.sign)
+    needs: preflight
+    runs-on: windows-2025
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Git would otherwise check the shell scripts out with CRLF endings.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # build.rs counts merges since the last release tag
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-msvc
+      - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
+      - run: cargo test --locked --manifest-path apps/tablibrary/Cargo.toml
+      - name: Build the Windows release
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
+        run: bash ops/release/dist-windows.sh
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*.zip
+      - run: bash ops/release/prepare-winget.sh dist "$RUNNER_TEMP/tablibrary-winget"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: winget-manifest-proposal
+          path: ${{ runner.temp }}/tablibrary-winget/
+          if-no-files-found: error
+
   draft-release:
     if: github.event_name == 'push'
-    needs: signed
+    needs: [signed, windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -166,6 +237,16 @@ jobs:
         with:
           name: macos-signed
           path: dist/
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows
+          path: windows/
+      - name: Combine the downloads and their checksums
+        run: |
+          set -euo pipefail
+          cp windows/*.zip dist/
+          cat windows/SHA256SUMS >> dist/SHA256SUMS
+          cd dist && sha256sum --strict -c SHA256SUMS
       - name: Create a draft for owner review
         env:
           GH_TOKEN: ${{ github.token }}

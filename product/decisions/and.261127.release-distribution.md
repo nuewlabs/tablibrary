@@ -245,10 +245,12 @@ bare executables cannot carry stapled notarization tickets.
 
 ### 4.7 Release pipeline
 
-- `.github/workflows/release.yml` runs on a `v*` tag on a macOS runner. It
+- `.github/workflows/release.yml` runs on a `v*` tag. Its Windows job is in
+  [Windows Distribution](./and.261230.windows-distribution.md); its macOS job
   calls `ops/release/dist-macos.sh --sign --notarize`, verifies the artifacts,
   adds build-provenance attestations, and creates a draft GitHub Release for
-  owner review. The tag must be the computed version or the next major version.
+  owner review. The tag must be the next release version or the next major
+  version.
 - The `macos-release` environment holds signing secrets and requires owner
   approval. Pull requests and unsigned manual rehearsals do not use secrets.
 - A signed manual rehearsal does not create a GitHub Release. Repository

@@ -4597,6 +4597,17 @@ dialog .vault-form-field select {
 #al-list .login-card-sub {
   white-space: normal;
 }
+.vn-filter {
+  flex: 1;
+  min-width: 180px;
+}
+.vn-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 50vh;
+  overflow-y: auto;
+}
 .vi-summary {
   flex: 1;
   min-width: 0;

@@ -708,8 +708,12 @@
                 </select>
               </div>
               <div class="cred-kv-row">
-                <span class="cred-kv-label">Import logins<small class="vault-form-hint">CSV from Chrome, Edge, Firefox, 1Password, Bitwarden, or RoboForm</small></span>
+                <span class="cred-kv-label">Import logins<small class="vault-form-hint">CSV from a browser or password manager, such as Chrome, KeePass, 1Password, or Bitwarden</small></span>
                 <button id="vault-import-open" type="button" class="button small">Import…</button>
+              </div>
+              <div class="cred-kv-row">
+                <span class="cred-kv-label">Logins without a page<small class="vault-form-hint">Find, copy, and link logins that no saved page shows</small></span>
+                <button id="vault-unlinked-open" type="button" class="button small">View…</button>
               </div>
               <div class="cred-kv-row">
                 <span class="cred-kv-label">Export logins<small class="vault-form-hint">Unencrypted CSV for another password manager</small></span>
@@ -859,6 +863,28 @@
         <div class="logins-drawer-foot vault-dlg-foot">
           <span>Kept in a file on this computer, which other programs you run can change.</span>
           <button type="button" class="button small primary" data-close="agent-log-dialog">Done</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="vault-unlinked-dialog" class="wide">
+      <div class="dialog-panel">
+        <div class="dialog-heading">
+          <h2>Logins without a page</h2>
+          <button type="button" class="dialog-close" data-tip="Close" data-close="vault-unlinked-dialog" aria-label="Close">×</button>
+        </div>
+        <p class="dialog-sub">Edit a login to link it to a saved page, or to add its website so it can fill there.</p>
+        <div class="vault-form-stack">
+          <div class="vh-toolbar">
+            <input id="vn-filter" class="vn-filter" type="search" autocomplete="off" spellcheck="false" placeholder="Search by name, username, or site…" aria-label="Search logins without a page">
+            <span id="vn-count" class="vault-form-hint" role="status"></span>
+          </div>
+          <div id="vn-list" class="vn-list" role="list" aria-label="Logins without a page"></div>
+          <p id="vn-empty" class="vh-empty" hidden></p>
+        </div>
+        <div class="logins-drawer-foot vault-dlg-foot">
+          <span>Logins linked to a page are in that page's Logins tab.</span>
+          <button type="button" class="button small primary" data-close="vault-unlinked-dialog">Done</button>
         </div>
       </div>
     </dialog>

@@ -14,22 +14,24 @@ fn main() -> ExitCode {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = match args[..] {
         [root, "app"] => version::app(Path::new(root)).map(|version| version.to_string()),
+        [root, "release"] => version::release(Path::new(root)).map(|version| version.to_string()),
         [root, "extension"] => {
             version::extension(Path::new(root)).map(|version| version.to_string())
         }
         [root, "check-release", tag] => version::check_release(Path::new(root), tag)
             .map(|()| format!("{tag} matches the changes merged since the last release.")),
         [_, "check-title", title] => match version::change_type(title) {
-            Some("feat") => Ok("This change raises the minor version.".into()),
-            Some(_) => Ok("This change raises the patch version.".into()),
+            Some("feat") => Ok("The next release raises the minor version.".into()),
+            Some(_) => Ok("This change alone raises only the patch version.".into()),
             None => Err(format!(
                 "\"{title}\" needs a change type, such as \"feat: add CSV export\" or \
                  \"fix(vault): keep the lock timer\". See CONTRIBUTING.md."
             )),
         },
-        _ => {
-            Err("Usage: version.sh app | extension | check-release TAG | check-title TITLE".into())
-        }
+        _ => Err(
+            "Usage: version.sh app | release | extension | check-release TAG | check-title TITLE"
+                .into(),
+        ),
     };
     match result {
         Ok(message) => {

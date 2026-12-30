@@ -105,9 +105,10 @@ record.
   commit title on `main`, so write it as one imperative line that starts with
   a change type, such as `feat: add CSV export` or
   `fix(vault): keep the lock timer`.
-- **The change type sets the next version.** `feat` raises the minor version.
-  `fix`, `build`, `chore`, `ci`, `docs`, `perf`, `refactor`, `revert`, and
-  `test` raise the patch. The PR title check fails without one of these types.
+- **The change type sets the next release.** One or more `feat` changes raise
+  the minor version once. With only `fix`, `build`, `chore`, `ci`, `docs`,
+  `perf`, `refactor`, `revert`, and `test` changes, the release is a patch.
+  Until then, every commit raises the patch of the last release. The PR title check fails without one of these types.
   Do not edit version numbers; maintainers start major releases from the
   [release runbook](ops/runbook/release.md#versions).
 

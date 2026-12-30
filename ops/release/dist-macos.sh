@@ -66,7 +66,7 @@ for target in aarch64-apple-darwin x86_64-apple-darwin; do
 done
 VERSION="$(bash "$ROOT/ops/release/version.sh" app)"
 if [[ -n "${RELEASE_TAG:-}" && "$RELEASE_TAG" != "v$VERSION" ]]; then
-  echo "Tag $RELEASE_TAG does not match the computed version v$VERSION." >&2
+  echo "Tag $RELEASE_TAG does not match this commit's version v$VERSION; fetch tags and check out the tag." >&2
   exit 1
 fi
 mkdir -p "$OUTPUT"

@@ -13,7 +13,7 @@ Open `http://localhost:8765/`. If another service is using port 8765, change the
 port in TabLibrary's local configuration and in the extension's **Port**
 setting, then restart the service.
 
-## Restart or remove the macOS service
+## Restart or remove the service
 
 ```sh
 tablibrary service restart
@@ -22,12 +22,27 @@ tablibrary service logs
 tablibrary service uninstall
 ```
 
-Removing the service does not delete the library or vault.
+These commands are the same on macOS and Windows. Removing the service does not
+delete the library or vault.
+
+## Windows cannot replace or delete tablibrary.exe
+
+The service is still running. Run `tablibrary service stop`, then update or
+delete the program.
+
+## An imported login does not fill
+
+The login has no website, or its website is not the page you are on. Open **Logins
+without a page…** from the commands popup and add the address.
+[Import logins]({{ '/import-logins/' | relative_url }}#logins-without-a-website)
+has the steps.
 
 ## Find local files
 
-- Library and encrypted vault: `~/Library/Application Support/TabLibrary/`
-- Logs: `~/Library/Logs/TabLibrary/server.log`
+| Files                       | macOS                                       | Windows                                 |
+| --------------------------- | ------------------------------------------- | --------------------------------------- |
+| Library and encrypted vault | `~/Library/Application Support/TabLibrary/` | `%LOCALAPPDATA%\TabLibrary\`           |
+| Log                         | `~/Library/Logs/TabLibrary/server.log`      | `%LOCALAPPDATA%\TabLibrary\server.log` |
 
 Do not attach a database, vault, or log containing personal browsing data to a
 public issue. For security reports, use the private process in
