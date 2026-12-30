@@ -520,6 +520,7 @@ fn vault_encrypts_at_rest_supports_recovery_totp_replay_and_backup_restore() {
                 username: Some("ops-admin@acme.example".into()),
                 password: Some("canary-vault-secret-991".into()),
                 pending_password: None,
+                previous_passwords: Vec::new(),
                 login_url: Some("https://login.acme.example/auth".into()),
                 approved_origins: vec![],
                 match_path_prefix: None,
@@ -741,4 +742,270 @@ fn touch_id_quick_unlock_needs_approval_and_expires_after_30_days() {
             .is_err()
     );
     assert!(!store.has_user_presence_unlock().unwrap());
+}
+
+fn save_password(
+    store: &CredentialStore,
+    session: &mut VaultSession,
+    password: serde_json::Value,
+) -> CredentialEntry {
+    let changes: EntryUpsert = serde_json::from_value(serde_json::json!({
+        "id": "login", "kind": "login", "label": "Login", "password": password
+    }))
+    .unwrap();
+    store.upsert_entry(session, changes).unwrap()
+}
+
+fn previous(entry: &CredentialEntry) -> Vec<&str> {
+    entry
+        .previous_passwords
+        .iter()
+        .map(|p| p.password.as_str())
+        .collect()
+}
+
+#[test]
+fn replaced_passwords_are_kept_newest_first_without_repeats() {
+    let dir = TempDir::new().unwrap();
+    let store = CredentialStore::with_test_kdf(dir.path());
+    let (_, mut session) = store
+        .init_vault("synthetic master passphrase", fast_kdf())
+        .unwrap();
+    assert!(previous(&save_password(&store, &mut session, "one".into())).is_empty());
+    assert!(previous(&save_password(&store, &mut session, "one".into())).is_empty());
+    assert_eq!(
+        previous(&save_password(&store, &mut session, "two".into())),
+        ["one"]
+    );
+    // Going back to an earlier password swaps the two.
+    assert_eq!(
+        previous(&save_password(&store, &mut session, "one".into())),
+        ["two"]
+    );
+    // Clearing a password keeps it; an edit that omits it changes nothing.
+    assert_eq!(
+        previous(&save_password(
+            &store,
+            &mut session,
+            serde_json::Value::Null
+        )),
+        ["one", "two"]
+    );
+    let rename: EntryUpsert =
+        serde_json::from_value(serde_json::json!({ "id": "login", "label": "Renamed" })).unwrap();
+    assert_eq!(
+        previous(&store.upsert_entry(&mut session, rename).unwrap()),
+        ["one", "two"]
+    );
+    for n in 0..MAX_PREVIOUS_PASSWORDS + 2 {
+        save_password(&store, &mut session, format!("rotated-{n}").into());
+    }
+    let entries = store.list_entries(&mut session).unwrap();
+    assert_eq!(
+        previous(&entries[0]),
+        [
+            "rotated-5",
+            "rotated-4",
+            "rotated-3",
+            "rotated-2",
+            "rotated-1"
+        ]
+    );
+    assert!(
+        !fs::read_to_string(store.vault_path())
+            .unwrap()
+            .contains("rotated-")
+    );
+}
+
+#[test]
+fn deleted_entries_restore_with_their_page_links() {
+    let dir = TempDir::new().unwrap();
+    let store = CredentialStore::with_test_kdf(dir.path());
+    let pass = "synthetic master passphrase";
+    let (_, mut session) = store.init_vault(pass, fast_kdf()).unwrap();
+    save_password(&store, &mut session, "old-canary".into());
+    save_password(&store, &mut session, "new-canary".into());
+    store
+        .bind_entry_to_page(&mut session, "page-1", "login", true)
+        .unwrap();
+    let before = store.list_entries_and_bindings(&mut session).unwrap();
+
+    let deleted_id = store.delete_entry(&mut session, "login").unwrap();
+    assert!(store.list_entries(&mut session).unwrap().is_empty());
+    assert!(store.list_bindings(&mut session).unwrap().is_empty());
+    assert!(store.public_page_counts().unwrap().is_empty());
+    let disk = fs::read_to_string(store.vault_path()).unwrap();
+    assert!(!disk.contains("canary") && !disk.contains("Login"));
+
+    // Changing the passphrase re-encrypts deleted entries too.
+    store
+        .change_passphrase(&mut session, "another master passphrase", fast_kdf())
+        .unwrap();
+    let mut session = store
+        .unlock_with_passphrase("another master passphrase", None)
+        .unwrap();
+    store
+        .restore_deleted_entry(&mut session, &deleted_id)
+        .unwrap();
+    assert_eq!(
+        store.list_entries_and_bindings(&mut session).unwrap(),
+        before
+    );
+    assert_eq!(store.public_page_counts().unwrap()["page-1"].login_count, 1);
+    assert!(store.list_deleted_entries(&mut session).unwrap().is_empty());
+    assert!(matches!(
+        store.restore_deleted_entry(&mut session, &deleted_id),
+        Err(LibraryError::NotFound(_))
+    ));
+}
+
+#[test]
+fn restoring_never_replaces_an_entry_or_preferred_login_added_since() {
+    let dir = TempDir::new().unwrap();
+    let store = CredentialStore::with_test_kdf(dir.path());
+    let (_, mut session) = store
+        .init_vault("synthetic master passphrase", fast_kdf())
+        .unwrap();
+    for password in ["first", "second"] {
+        save_password(&store, &mut session, password.into());
+        store
+            .bind_entry_to_page(&mut session, "page-1", "login", true)
+            .unwrap();
+        if password == "first" {
+            store.delete_entry(&mut session, "login").unwrap();
+        }
+    }
+    let deleted_id = store.list_deleted_entries(&mut session).unwrap()[0]
+        .id
+        .clone();
+    let restored = store
+        .restore_deleted_entry(&mut session, &deleted_id)
+        .unwrap();
+    assert_ne!(restored.id, "login");
+    let (entries, bindings) = store.list_entries_and_bindings(&mut session).unwrap();
+    assert_eq!(
+        entries
+            .iter()
+            .map(|e| e.password.as_deref().unwrap())
+            .collect::<Vec<_>>(),
+        ["second", "first"]
+    );
+    assert_eq!(
+        bindings
+            .iter()
+            .map(|b| (b.entry_id.as_str(), b.preferred))
+            .collect::<Vec<_>>(),
+        [("login", true), (restored.id.as_str(), false)]
+    );
+}
+
+#[test]
+fn deleted_entries_are_erased_after_thirty_days_or_on_request() {
+    let dir = TempDir::new().unwrap();
+    let store = CredentialStore::with_test_kdf(dir.path());
+    let pass = "synthetic master passphrase";
+    let (_, mut session) = store.init_vault(pass, fast_kdf()).unwrap();
+    for id in ["expired", "recent", "purged"] {
+        store
+            .upsert_entry(&mut session, test_entry(id, EntryKind::Login))
+            .unwrap();
+    }
+    let now = now_unix_seconds();
+    let expired = store
+        .delete_entry_at(&mut session, "expired", now - DELETED_RETENTION_SECONDS)
+        .unwrap();
+    assert!(store.list_deleted_entries(&mut session).unwrap().is_empty());
+    assert!(store.restore_deleted_entry(&mut session, &expired).is_err());
+    assert_eq!(store.read_vault_file().unwrap().deleted.len(), 1);
+    let mut session = store.unlock_with_passphrase(pass, None).unwrap();
+    assert!(store.read_vault_file().unwrap().deleted.is_empty());
+
+    store.delete_entry(&mut session, "recent").unwrap();
+    let purged = store.delete_entry(&mut session, "purged").unwrap();
+    store.purge_deleted_entry(&mut session, &purged).unwrap();
+    assert!(store.purge_deleted_entry(&mut session, &purged).is_err());
+    let left = store.list_deleted_entries(&mut session).unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].entry.id, "recent");
+}
+
+#[test]
+fn a_backup_carries_deleted_entries_without_blocking_its_restore() {
+    let dir = TempDir::new().unwrap();
+    let clean = TempDir::new().unwrap();
+    let pass = "synthetic master passphrase";
+    let source = CredentialStore::with_test_kdf(dir.path());
+    let target = CredentialStore::with_test_kdf(clean.path());
+    let (_, mut session) = source.init_vault(pass, fast_kdf()).unwrap();
+    for page in ["kept-page", "gone-page"] {
+        source
+            .upsert_entry_with_binding(
+                &mut session,
+                test_entry("login", EntryKind::Login),
+                Some((page, false)),
+            )
+            .unwrap();
+    }
+    source.delete_entry(&mut session, "login").unwrap();
+    let backup = dir.path().join("vault.backup");
+    source.export_encrypted_backup(&backup).unwrap();
+    let library = VaultRestoreLibrary {
+        backup_identity: Some(
+            source
+                .load_or_create_settings()
+                .unwrap()
+                .library_instance_id,
+        ),
+        page_ids: ["kept-page".to_string()].into(),
+    };
+    for (library, links) in [(Some(&library), 1), (None, 0)] {
+        target
+            .restore_encrypted_backup(&backup, pass, library, true, false)
+            .unwrap();
+        let mut session = target.unlock_with_passphrase(pass, None).unwrap();
+        let deleted = target.list_deleted_entries(&mut session).unwrap();
+        target
+            .restore_deleted_entry(&mut session, &deleted[0].id)
+            .unwrap();
+        assert_eq!(target.list_bindings(&mut session).unwrap().len(), links);
+        assert_eq!(
+            target
+                .public_page_counts()
+                .unwrap()
+                .contains_key("kept-page"),
+            links == 1
+        );
+    }
+}
+
+#[test]
+fn a_deleted_secure_note_does_not_restore_over_a_newer_one() {
+    let dir = TempDir::new().unwrap();
+    let store = CredentialStore::with_test_kdf(dir.path());
+    let (_, mut session) = store
+        .init_vault("synthetic master passphrase", fast_kdf())
+        .unwrap();
+    let mut deleted = Vec::new();
+    for id in ["older", "newer"] {
+        store
+            .upsert_entry_with_binding(
+                &mut session,
+                test_entry(id, EntryKind::SensitiveNote),
+                Some(("page-1", false)),
+            )
+            .unwrap();
+        if id == "older" {
+            deleted.push(store.delete_entry(&mut session, id).unwrap());
+        }
+    }
+    assert!(matches!(
+        store.restore_deleted_entry(&mut session, &deleted[0]),
+        Err(LibraryError::Conflict(_))
+    ));
+    store.delete_entry(&mut session, "newer").unwrap();
+    store
+        .restore_deleted_entry(&mut session, &deleted[0])
+        .unwrap();
+    assert_eq!(store.list_entries(&mut session).unwrap()[0].id, "older");
 }

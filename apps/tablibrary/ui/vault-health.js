@@ -287,7 +287,7 @@ async function runBreachCheck() {
           checked === 1 ? "password" : "passwords"
         } with Have I Been Pwned. ${
           breached
-            ? ` found in known breaches.`
+            ? `${breached} found in known breaches.`
             : "None found in known breaches."
         }`
         : "No saved passwords to check.",

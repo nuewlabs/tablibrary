@@ -75,6 +75,11 @@ pages, Markdown notes, linked logins, and encrypted secure notes.
 - **Vault entry updates merge:** An upsert applies only the fields it sends
   over the stored entry; an omitted field keeps its value and `null` clears
   it. Editors send just the fields they show, never placeholders.
+- **Vault changes are recoverable:** The server keeps a login's last five
+  passwords inside its encrypted entry, and a deleted entry stays restorable
+  for 30 days in the vault's separate `deleted` list
+  (`and.261230.vault-recovery`). Features that list, fill, check, or export
+  entries read live entries only.
 
 ## Scoped Rules
 

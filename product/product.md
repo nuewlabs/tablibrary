@@ -233,6 +233,9 @@ On startup, `apps/tablibrary` initializes the library:
   trusted person every entry in one encrypted HTML file that opens offline
   with its own passphrase, with a printable recovery sheet. Pages and logins
   on sites that accept passkeys say so, from a list bundled with each release.
+  Each login keeps its last five passwords, and deleted vault entries can be
+  restored for 30 days; see
+  [Vault Recovery](./decisions/and.261230.vault-recovery.md).
   Moving between computers is a documented backup handoff, not sync. An
   opt-in breach check asks Have I Been Pwned about each password by a
   5-character hash prefix when the person runs it; see

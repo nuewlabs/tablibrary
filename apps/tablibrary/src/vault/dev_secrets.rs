@@ -118,6 +118,7 @@ mod tests {
             username: None,
             password: Some("leftover".into()),
             pending_password: None,
+            previous_passwords: Vec::new(),
             login_url: None,
             approved_origins: vec![],
             match_path_prefix: None,

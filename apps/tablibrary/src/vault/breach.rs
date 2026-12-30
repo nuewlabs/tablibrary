@@ -202,6 +202,7 @@ mod tests {
             username: None,
             password: password.map(Into::into),
             pending_password: None,
+            previous_passwords: Vec::new(),
             login_url: None,
             approved_origins: Vec::new(),
             match_path_prefix: None,

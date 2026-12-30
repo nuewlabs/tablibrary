@@ -28,6 +28,10 @@ import {
   setDetailsPanel,
 } from "./page-pane.js";
 import { copy } from "./page-rows.js";
+import {
+  setPasswordHistory,
+  updatePasswordHistoryVisibility,
+} from "./password-history.js";
 import { render } from "./render.js";
 import {
   clearSecureNote,
@@ -61,6 +65,7 @@ function clearVaultUiSecrets() {
   $("ve-totp").value = "";
   $("ve-note").value = "";
   $("vault-entry-dialog").close();
+  $("vault-deleted-dialog").close();
   renderVaultLockButton();
 }
 
@@ -422,6 +427,7 @@ export function updateVeFormFields() {
   $("ve-pass-wrap").hidden = isNote || isSso || isSecret;
   $("ve-token-wrap").hidden = kind !== "api-token";
   $("ve-key-wrap").hidden = kind !== "ssh-key";
+  updatePasswordHistoryVisibility(kind);
   $("ve-totp-wrap").hidden = isNote || isSecret;
   $("ve-url-wrap").hidden = isNote;
   $("ve-url-label").textContent = isSecret
@@ -473,6 +479,7 @@ export async function openVaultEntryDialog({
       $("ve-note-label").value = full.label || "";
       $("ve-user").value = full.username || "";
       $("ve-pass").value = full.password || "";
+      setPasswordHistory(full.id, full.previousPasswordCount || 0);
       $("ve-totp").value = full.totp || "";
       $("ve-token").value = full.kind === "api-token" ? full.secret || "" : "";
       $("ve-key").value = full.kind === "ssh-key" ? full.secret || "" : "";
@@ -494,6 +501,7 @@ export async function openVaultEntryDialog({
     }
   } else {
     $("ve-id").value = "";
+    setPasswordHistory();
     $("ve-kind").value = kind;
     $("ve-label").value = "";
     $("ve-note-label").value = "";

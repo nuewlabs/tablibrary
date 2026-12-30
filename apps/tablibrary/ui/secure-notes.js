@@ -17,6 +17,7 @@ import { setDetailsPanel } from "./page-pane.js";
 import { copy } from "./page-rows.js";
 import { render } from "./render.js";
 import { $, state } from "./state.js";
+import { toastDeleted } from "./vault-deleted.js";
 import {
   copyVaultSecret,
   defaultVeLabel,
@@ -389,6 +390,7 @@ async function persistSecureNote(generation) {
         `/api/vault/entries/${encodeURIComponent(entryId)}/delete`,
         {},
       );
+      toastDeleted(res.deletedId);
     } else {
       const id = entryId || (secureState.draftId ??= crypto.randomUUID());
       res = await vaultApi("/api/vault/entries/upsert", {

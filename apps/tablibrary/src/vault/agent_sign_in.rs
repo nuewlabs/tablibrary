@@ -320,6 +320,7 @@ mod tests {
             username: Some("alice@acme.example".into()),
             password: Some("canary-agent-secret".into()),
             pending_password: None,
+            previous_passwords: Vec::new(),
             login_url: Some("https://login.acme.example/sign-in".into()),
             approved_origins: vec![],
             match_path_prefix: None,

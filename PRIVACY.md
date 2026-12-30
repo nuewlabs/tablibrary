@@ -41,6 +41,10 @@ are kept in memory only until you close Password health.
   files under the data folder's `run/` directory. Each file is deleted when
   the command exits; a file left behind because TabLibrary was stopped first
   is deleted by the next `tablibrary run` once it is a day old.
+- The last five passwords of each login, and vault items you deleted in the
+  last 30 days, encrypted in the vault so you can recover them. **Recently
+  deleted** in Vault settings erases a deleted item sooner; otherwise it is
+  erased the next time you unlock the vault after 30 days.
 - An emergency kit, if you create one: a single HTML file with every vault
   entry, encrypted with a kit passphrase you choose. It is saved where your
   browser saves downloads, and you decide who gets a copy.
