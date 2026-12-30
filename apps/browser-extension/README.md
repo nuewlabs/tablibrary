@@ -15,6 +15,10 @@ Chrome, Microsoft Edge, Brave, Arc, Vivaldi) supporting the local
   Markdown editor with **Save** and **Cancel**, work while the vault is locked,
   and remain unencrypted. Saves preserve library history; conflicts leave the
   draft in the popup without overwriting another edit.
+- **Fill shortcut (`Alt+Shift+F`):** Fills the active HTTPS page when exactly
+  one login is approved for its address. Otherwise, such as when the vault is
+  locked or several logins match, it opens the popup so you can choose. It
+  never submits the form.
 - **Open TabLibrary:** Focuses an existing local TabLibrary tab in the current
   browser profile (raising its window) or opens a new one.
 - **Save page:** Opens TabLibrary's page dialog pre-filled with the
@@ -32,8 +36,10 @@ Chrome, Microsoft Edge, Brave, Arc, Vivaldi) supporting the local
   (Schema v1, retaining duplicate URLs, tab groups, and pinned/incognito state).
 - **Custom port & shortcuts:** Defaults to `config.js` (`8765`), supports
   changing the target port under **Settings** in the popup, and binds
-  `Alt+Shift+L` to open the popup (plus customizable `open-library` and
-  `save-current-tab` commands at `chrome://extensions/shortcuts`).
+  `Alt+Shift+L` to open the popup and `Alt+Shift+F` to fill a login (plus
+  customizable `open-library` and `save-current-tab` commands). Change or set
+  any of them at `chrome://extensions/shortcuts`; a browser leaves a shortcut
+  unset when another extension already uses the key.
 
 ## Install via `tablibrary` Binary (Recommended)
 
@@ -76,7 +82,7 @@ extension card.
   `scripting` to communicate with the local `com.nuewlabs.tablibrary.vault`
   native broker, inspect the active HTTPS tab on click (detecting login forms
   and typed credentials to offer saving), and perform one-shot filling when you
-  click **Fill**. When quick unlock is on in TabLibrary, the popup offers
+  click **Fill** or press the fill shortcut. When quick unlock is on in TabLibrary, the popup offers
   **Unlock with Touch ID** (macOS) or **Unlock with Windows Hello** (Windows).
   Never submits forms on its own (agent sign-in below submits only after a
   presence approval) and never accepts vault messages

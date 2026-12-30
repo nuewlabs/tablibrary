@@ -123,6 +123,11 @@ Clicking the toolbar icon opens a compact light/dark-adaptive popup:
    from `config.js`, override stored in `chrome.storage.local`).
 6. **Keyboard shortcuts (`manifest.json` `"commands"`):**
    - `_execute_action` (suggested `Alt+Shift+L`): opens the companion popup.
+   - `fill-login` (suggested `Alt+Shift+F`): fills the active HTTPS page when
+     exactly one login is an exact match for it. Every other case (locked
+     vault, several matches, a same-site or linked login, no login form) opens
+     the popup, so the shortcut never picks between logins, approves a new
+     address, or submits. Browsers without `action.openPopup` get a `!` badge.
    - `open-library` and `save-current-tab` (unbound by default, customizable at
      `chrome://extensions/shortcuts`): handled in `background-service.js` via
      `chrome.commands.onCommand` to jump directly to Tab Library or pre-fill

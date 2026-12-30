@@ -735,3 +735,54 @@ for (const stage of ["tabError", "downloadError"]) {
     if (stage === "tabError") assert.equal(state.downloads.length, 0);
   });
 }
+
+Deno.test("the fill shortcut opens the popup only when it could not fill", async () => {
+  resetState();
+  const chrome = createFakeChrome();
+  let filled = true;
+  let popups = 0;
+  let popupError = null;
+  chrome.action.openPopup = () => {
+    popups++;
+    return popupError ? Promise.reject(popupError) : Promise.resolve();
+  };
+  startBackground({
+    chrome,
+    fetch: () => Promise.reject(new Error("offline")),
+    vault: {
+      ensureAutoMonitorSynced: () => Promise.resolve(),
+      fillOnlyMatch: () => Promise.resolve(filled),
+    },
+  });
+
+  await onCommand("fill-login");
+  assert.equal(popups, 0);
+
+  filled = false;
+  await onCommand("fill-login");
+  assert.equal(popups, 1);
+  assert.deepEqual(state.badges, []);
+
+  // A browser that cannot open the popup points at the toolbar icon instead.
+  popupError = new Error("not supported");
+  await onCommand("fill-login");
+  delete chrome.action.openPopup;
+  await onCommand("fill-login");
+  assert.deepEqual(state.badges, ["!", "!"]);
+  assert.match(state.titles[0], /fill a login/);
+});
+
+Deno.test("the manifest binds the fill shortcut to a key the popup does not use", async () => {
+  const manifest = JSON.parse(
+    await Deno.readTextFile(
+      new URL("../extension/manifest.json", import.meta.url),
+    ),
+  );
+  const keys = Object.values(manifest.commands)
+    .map((command) => command.suggested_key?.default).filter(Boolean);
+  assert.equal(
+    manifest.commands["fill-login"].suggested_key.default,
+    "Alt+Shift+F",
+  );
+  assert.equal(new Set(keys).size, keys.length);
+});

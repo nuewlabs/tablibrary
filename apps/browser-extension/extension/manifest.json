@@ -36,6 +36,13 @@
       },
       "description": "Open the TabLibrary popup"
     },
+    "fill-login": {
+      "suggested_key": {
+        "default": "Alt+Shift+F",
+        "mac": "Alt+Shift+F"
+      },
+      "description": "Fill the login for this page"
+    },
     "open-library": {
       "description": "Open TabLibrary"
     },

@@ -1052,3 +1052,115 @@ Deno.test("vault-bridge agent sign-in reports failure without the https site per
     vault.disconnectVaultPort();
   }
 });
+
+/** A paired bridge on `url` whose broker holds `entries`. */
+function shortcutFixture({ url, entries, locked = false, outcome }) {
+  const fills = [];
+  const ops = [];
+  let onMessage;
+  const reply = (req) => {
+    ops.push(req.op);
+    if (locked) return { ok: false, error: "Vault is locked." };
+    if (req.op === "list_all_entries") return { ok: true, data: { entries } };
+    return {
+      ok: true,
+      data: { username: "ops@acme.example", password: "canary-password" },
+    };
+  };
+  const chrome = {
+    runtime: {
+      connectNative: () => ({
+        onMessage: { addListener: (fn) => onMessage = fn },
+        onDisconnect: { addListener() {} },
+        postMessage: (req) => queueMicrotask(() => onMessage(reply(req))),
+        disconnect() {},
+      }),
+    },
+    storage: {
+      local: {
+        get: (key) =>
+          Promise.resolve({
+            [key]: { pairingId: "pair-1", pairingToken: "tok-1" },
+          }),
+      },
+    },
+    permissions: { contains: () => Promise.resolve(true) },
+    tabs: { query: () => Promise.resolve([{ id: 7, url }]) },
+    scripting: {
+      executeScript(spec) {
+        fills.push(spec);
+        return Promise.resolve([{
+          result: outcome ||
+            { ok: true, filledUsername: true, filledPassword: true },
+        }]);
+      },
+    },
+  };
+  return { vault: createVaultBridge({ chrome }), fills, ops };
+}
+
+const shortcutLogin = (id, origin, extra = {}) => ({
+  id,
+  kind: "login",
+  approvedOrigins: [origin],
+  ...extra,
+});
+
+Deno.test("the fill shortcut fills the only login approved for the page", async () => {
+  const { vault, fills } = shortcutFixture({
+    url: "https://login.acme.example/sign-in",
+    entries: [
+      shortcutLogin("match", "https://login.acme.example"),
+      shortcutLogin("same-site", "https://app.acme.example"),
+      shortcutLogin("other", "https://other.example"),
+    ],
+  });
+  assert.equal(await vault.fillOnlyMatch(), true);
+  assert.equal(fills.length, 1);
+  assert.equal(fills[0].target.tabId, 7);
+  assert.equal(fills[0].args[0], "https://login.acme.example");
+});
+
+Deno.test("the fill shortcut leaves anything unclear to the popup and releases no password", async () => {
+  const origin = "https://login.acme.example";
+  const url = `${origin}/sign-in`;
+  const cases = {
+    "two matching logins": {
+      url,
+      entries: [shortcutLogin("a", origin), shortcutLogin("b", origin)],
+    },
+    "only a same-site login": {
+      url,
+      entries: [shortcutLogin("a", "https://app.acme.example")],
+    },
+    "a login for another path": {
+      url,
+      entries: [shortcutLogin("a", origin, { matchPathPrefix: "/admin" })],
+    },
+    "a page without https": {
+      url: "http://login.acme.example/",
+      entries: [shortcutLogin("a", origin)],
+    },
+    "a locked vault": {
+      url,
+      entries: [shortcutLogin("a", origin)],
+      locked: true,
+    },
+  };
+  for (const [name, options] of Object.entries(cases)) {
+    const { vault, fills, ops } = shortcutFixture(options);
+    assert.equal(await vault.fillOnlyMatch(), false, name);
+    assert.equal(fills.length, 0, name);
+    assert.ok(!ops.includes("get_fill_secret"), name);
+  }
+});
+
+Deno.test("the fill shortcut reports a page with nothing to fill", async () => {
+  const origin = "https://login.acme.example";
+  const { vault } = shortcutFixture({
+    url: `${origin}/home`,
+    entries: [shortcutLogin("a", origin)],
+    outcome: { ok: false, reason: "No login form found." },
+  });
+  assert.equal(await vault.fillOnlyMatch(), false);
+});
