@@ -167,7 +167,9 @@ export function initLoginForm() {
       await send({ type: "VAULT_DELETE_ENTRY", entryId });
       showView("main");
       await reloadEntries();
-      showStatus("Login deleted. Restore it in TabLibrary within 30 days.", { ok: true });
+      showStatus("Login deleted. Restore it in TabLibrary within 30 days.", {
+        ok: true,
+      });
     } catch (error) {
       showStatus(error.message);
     }
