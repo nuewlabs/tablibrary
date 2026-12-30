@@ -4214,9 +4214,16 @@ dialog .diff-row {
   padding: 0 9px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: var(--panel);
+  background-color: var(--panel);
   color: var(--ink);
   font-size: 12.5px;
+}
+/* Dialog selects have a fixed height and draw their arrow as a background
+   image: leave the arrow room, and no vertical padding to clip the text. */
+dialog .cred-select,
+dialog .vault-form-field select {
+  padding-block: 0;
+  padding-right: 34px;
 }
 .cred-kv-label {
   font-size: 12.5px;
@@ -4666,7 +4673,7 @@ dialog .diff-row {
   padding: 7px 10px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: var(--panel);
+  background-color: var(--panel);
   color: var(--ink);
   font: 13px/1.4 var(--font-sans, inherit);
 }
