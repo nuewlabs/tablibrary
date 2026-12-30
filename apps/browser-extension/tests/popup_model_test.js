@@ -5,12 +5,15 @@ import assert from "node:assert/strict";
 import {
   captureEntry,
   describeLoginRow,
+  fillTip,
+  lockedSummary,
   loginFormEntry,
   pageEntries,
   remainingPendingBinds,
   unboundEntryIds,
   unlockOptions,
   unlockRequest,
+  vaultLockButton,
   vaultStage,
 } from "../extension/popup/model.js";
 
@@ -19,6 +22,43 @@ const tab = {
   httpsOrigin: "https://app.example.com",
   pageTitle: "Example App",
 };
+
+Deno.test("the lock button shows the vault's state and offers the other", () => {
+  assert.deepEqual(vaultLockButton("unlocked"), {
+    label: "Lock vault",
+    icon: "lock-open",
+    unlocked: true,
+  });
+  assert.deepEqual(vaultLockButton("locked"), {
+    label: "Unlock vault",
+    icon: "lock",
+    unlocked: false,
+  });
+  for (
+    const stage of ["unavailable", "permissions", "host", "create", "pair"]
+  ) {
+    assert.equal(vaultLockButton(stage), null, stage);
+  }
+});
+
+Deno.test("the locked summary promises filling only on a web page", () => {
+  assert.equal(
+    lockedSummary({ hasCapture: false }),
+    "Unlock to fill logins on this page",
+  );
+  assert.equal(
+    lockedSummary({ hasCapture: false, isWebPage: false }),
+    "Unlock your vault",
+  );
+});
+
+Deno.test("the fill tip names the shortcut only when it would fill", () => {
+  const exact = { tier: "exact" };
+  const related = { tier: "related" };
+  assert.equal(fillTip([exact, related], "Alt+Shift+F"), "Fill · Alt+Shift+F");
+  assert.equal(fillTip([exact, exact], "Alt+Shift+F"), "");
+  assert.equal(fillTip([exact], ""), "");
+});
 
 Deno.test("vault stage follows the setup order", () => {
   const ready = {

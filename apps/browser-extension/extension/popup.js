@@ -55,6 +55,17 @@ async function readActiveTab() {
   }
 }
 
+async function readFillShortcut() {
+  try {
+    const commands = await chrome.commands.getAll();
+    state.fillShortcut = commands.find((command) =>
+      command.name === "fill-login"
+    )?.shortcut || "";
+  } catch (error) {
+    console.warn("Could not read the fill shortcut:", error);
+  }
+}
+
 function wireHeaderAndFooter() {
   onClick("btn-settings", () => showView("settings", { title: "Settings" }));
   onClick("sub-back", () => showView("main"));
@@ -73,7 +84,7 @@ async function init() {
   initLoginForm();
   initSecureNote();
   initSettings();
-  await readActiveTab();
+  await Promise.all([readActiveTab(), readFillShortcut()]);
   renderPageCard();
   updateSaveAllCount();
   loadPortSetting();

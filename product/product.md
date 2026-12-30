@@ -106,7 +106,8 @@ embedded in and staged by `tablibrary extension install`:
   updates it instead of adding a copy, plus customizable port settings and `open-library` /
   `save-current-tab` commands. The fill shortcut (`Alt+Shift+F`) fills the page
   when exactly one login is approved for its address, and opens the popup
-  otherwise.
+  otherwise. The popup's header shows whether the vault is locked and locks or
+  unlocks it.
 - **Two-way loopback bridge (zero `host_permissions`):** Answers
   `TAB_LIBRARY_SNAPSHOT` and `TAB_LIBRARY_OPEN_SET` (opening saved categories or
   workspaces into a new Chrome window/tab group) strictly from the local Tab

@@ -31,6 +31,8 @@ export const state = {
     stage: "unavailable",
     entries: /** @type {Reply[]} */ ([]),
   },
+  /** The key that fills a login, as set in the browser; empty when unset. */
+  fillShortcut: "",
   /** The saved TabLibrary page for the tab; `known` is false if lookup failed. */
   page: { context: /** @type {Reply | null} */ (null), known: false },
   /** A login form on the page and a sign-in to offer saving. */
