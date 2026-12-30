@@ -19,8 +19,8 @@ directories = "6"
 getrandom = "0.4"
 hkdf = "0.13"
 hmac = "0.13"
-jiff = { version = "1.1", default-features = false, features = ["std"] }
-pbkdf2 = { version = "0.13.0", default-features = false, features = ["hmac"] }
+jiff = { version = "1", default-features = false, features = ["std"] }
+pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"] }
 qrcode = { version = "0.15", default-features = false }
 rpassword = "8"
 rusqlite = { version = "0.44", default-features = false, features = ["bundled", "backup"] }
@@ -32,7 +32,7 @@ sha2 = "0.11"
 subtle = "2"
 tempfile = "3"
 tokio = { version = "1", features = ["net", "rt-multi-thread", "signal", "sync"] }
-ureq = { version = "3.6.1", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 url = "2"
 uuid = { version = "1", features = ["v4"] }
 zeroize = { version = "1", features = ["derive"] }
