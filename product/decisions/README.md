@@ -35,4 +35,5 @@ Files follow `<prefix>.<YYMMDD>.<slug>.md`:
 | [and.261229.computed-versions.md](./and.261229.computed-versions.md) | Computed Versions | Implemented | 2026-12-29 |
 | [and.261229.credential-roadmap.md](./and.261229.credential-roadmap.md) | Credential Roadmap: Password-Manager Parity on Local Terms | Accepted | 2026-12-29 |
 | [and.261230.vault-backups.md](./and.261230.vault-backups.md) | Automatic Vault Backups | Implemented | 2026-12-30 |
+| [and.261230.windows-distribution.md](./and.261230.windows-distribution.md) | Windows Distribution | Accepted | 2026-12-30 |
 | [and.261230.vault-recovery.md](./and.261230.vault-recovery.md) | Vault Recovery: Previous Passwords & Deleted Entries | Implemented | 2026-12-30 |

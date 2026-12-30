@@ -295,6 +295,41 @@ Deno.test("Homebrew proposal uses verified universal artifacts without a source 
   }
 });
 
+Deno.test("winget manifests use the public release URL and its checksum", async () => {
+  const temp = await Deno.makeTempDir({ prefix: "tablibrary-winget-test-" });
+  try {
+    const version = await computedVersion("app");
+    const zip = `tablibrary-${version}-windows-x64.zip`;
+    const checksum = createHash("sha256").update("fixture").digest("hex");
+    await Deno.writeTextFile(join(temp, zip), "fixture");
+    const output = join(temp, "winget");
+    await Deno.writeTextFile(
+      join(temp, "SHA256SUMS"),
+      `${"0".repeat(64)}  ${zip}\n`,
+    );
+    assert(!(await run("prepare-winget.sh", [temp, output])).success);
+    await Deno.writeTextFile(join(temp, "SHA256SUMS"), `${checksum}  ${zip}\n`);
+    const result = await run("prepare-winget.sh", [temp, output]);
+    assert(result.success, decoder.decode(result.stderr));
+    const folder = join(output, "manifests/n/NuewLabs/TabLibrary", version);
+    const installer = await Deno.readTextFile(
+      join(folder, "NuewLabs.TabLibrary.installer.yaml"),
+    );
+    assert(installer.includes(`/releases/download/v${version}/${zip}\n`));
+    assert(installer.includes(`InstallerSha256: ${checksum.toUpperCase()}\n`));
+    for (const name of ["", ".installer", ".locale.en-US"]) {
+      const manifest = await Deno.readTextFile(
+        join(folder, `NuewLabs.TabLibrary${name}.yaml`),
+      );
+      assert(manifest.includes(`PackageVersion: ${version}\n`), name);
+    }
+    const repeated = await run("prepare-winget.sh", [temp, output]);
+    assert.match(decoder.decode(repeated.stderr), /already exist/);
+  } finally {
+    await Deno.remove(temp, { recursive: true });
+  }
+});
+
 async function signingFolder(temp) {
   const dir = join(temp, "cert");
   await Deno.mkdir(dir, { mode: 0o700 });

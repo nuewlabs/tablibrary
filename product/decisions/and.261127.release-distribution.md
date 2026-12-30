@@ -245,7 +245,8 @@ bare executables cannot carry stapled notarization tickets.
 
 ### 4.7 Release pipeline
 
-- `.github/workflows/release.yml` runs on a `v*` tag on a macOS runner. It
+- `.github/workflows/release.yml` runs on a `v*` tag. Its Windows job is in
+  [Windows Distribution](./and.261230.windows-distribution.md); its macOS job
   calls `ops/release/dist-macos.sh --sign --notarize`, verifies the artifacts,
   adds build-provenance attestations, and creates a draft GitHub Release for
   owner review. The tag must be the computed version or the next major version.

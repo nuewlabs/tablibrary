@@ -1,7 +1,7 @@
-# macOS release
+# Release
 
 TabLibrary ships a universal Apple Silicon/Intel app and CLI for macOS 13 or
-later. Signing, notarization, store approval, and a fresh-Mac install are
+later, and an x64 CLI for Windows 10 and 11. Signing, notarization, store approval, and a fresh-Mac install are
 release gates, not properties of an unsigned build.
 
 ## Versions
@@ -26,7 +26,7 @@ A major release is always a person's choice:
   request. The extension has that exact version at that merge and counts up
   from it.
 
-## Build a rehearsal
+## Build a macOS rehearsal
 
 Install Xcode command-line tools, Rust, Python 3, and the pinned license tools
 from `mise.toml`. The app icon is a checked-in build input.
@@ -61,6 +61,26 @@ bash ops/release/verify-macos.sh dist
 Verification checks both architectures, app metadata, packaged licenses,
 checksums, the mounted read-only DMG, and the CLI version. It does not register
 the service, open the app, or use the owner's library.
+
+## Build the Windows archive
+
+On Windows, in Git Bash, with Rust, PowerShell 7, and the license tools from
+`mise.toml`:
+
+```sh
+bash ops/release/dist-windows.sh --output /path/to/empty-directory
+```
+
+It writes `tablibrary-<app-version>-windows-x64.zip` (the program, license, and
+notices) and `SHA256SUMS`. The program has a static C runtime, so it starts on a
+PC without the Visual C++ redistributable. The script extracts the finished
+archive and checks its contents, version, and imports. It does not register the
+service or use the owner's library.
+
+The program is **not code-signed**: there is no Windows signing certificate.
+SmartScreen can warn on first run, and Microsoft Defender can block it when it
+runs from a temporary folder and registers the sign-in task. The published
+checksum and build-provenance attestation show where the file came from.
 
 ## Apple credentials
 
@@ -233,14 +253,16 @@ Secrets are never written to the repository, workflow logs, or uploaded
 artifacts. Rotating a credential means replacing the file in the signing folder
 and running `signing.sh github` again.
 
-- Pull requests affecting packaging run an unsigned rehearsal.
+- Pull requests affecting packaging run an unsigned rehearsal on macOS and
+  Windows.
 - Manual dispatch defaults to unsigned; selecting `sign` requests an
   environment-approved signed/notarized rehearsal without creating a release.
 - A `v*` tag must be the computed version of its commit or the next major
   version. The release workflow checks that, and that the most recent `main`
   push CI run for the tagged commit passed, before requesting signing approval.
-  It builds signed artifacts, adds GitHub build-provenance attestations, and
-  creates a **draft** GitHub Release.
+  It builds the signed macOS artifacts and the unsigned Windows archive, adds
+  GitHub build-provenance attestations, and creates a **draft** GitHub Release
+  with both and one `SHA256SUMS`. If either platform fails, there is no draft.
 - Attestations depend on the repository's GitHub plan while it is private. A
   missing entitlement must not be worked around by publishing unattested
   artifacts.
@@ -279,6 +301,44 @@ generated files, and publish them only after the release URLs work.
 Verify `brew install nuewlabs/tap/tablibrary` and the optional
 `brew install --cask nuewlabs/tap/tablibrary` on a clean Mac. Tap creation,
 publication, and end-user installation are owner gates.
+
+## winget proposal
+
+The release workflow uploads the manifests as `winget-manifest-proposal`. To write
+them from local artifacts:
+
+```sh
+bash ops/release/prepare-winget.sh /path/to/windows-artifacts /path/to/new-winget-proposal
+```
+
+winget downloads the archive from the public release, so submit only after the
+release is published:
+
+1. Download `winget-manifest-proposal` from the release workflow run. Its
+   checksum must match the published `SHA256SUMS`.
+2. On Windows, check the manifests:
+
+   ```powershell
+   winget validate --manifest manifests\n\NuewLabs\TabLibrary\<version>
+   ```
+
+3. Try the install. Local manifests need
+   `winget settings --enable LocalManifestFiles` once, from an administrator
+   terminal:
+
+   ```powershell
+   winget install --manifest manifests\n\NuewLabs\TabLibrary\<version>
+   tablibrary --version
+   winget uninstall NuewLabs.TabLibrary
+   ```
+
+4. Fork [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs), copy
+   the `manifests` folder into it, and open a pull request with one version of one
+   package. The first one asks for Microsoft's contributor agreement.
+
+Each release needs its own pull request. The submission and the agreement are
+owner gates. Until the first one merges, `winget install NuewLabs.TabLibrary` finds
+nothing.
 
 ## Chrome Web Store submission
 
@@ -319,6 +379,11 @@ listing.
       Time the download-to-first-import journey against the two-minute goal.
 - [ ] A clean Mac installs the direct CLI archive and Homebrew formula; test the
       bundled and CLI MCP configuration paths.
+- [ ] A clean Windows PC, without Rust or the Visual C++ redistributable, installs
+      the ZIP, starts the service, opens the dashboard, and updates after
+      `service stop`. Record any SmartScreen or Defender warning.
+- [ ] After the winget package merges, `winget install`, `upgrade`, and
+      `uninstall` work on that PC.
 - [ ] Confirm the Chrome store item's public key matches the unpacked ID before
       submission. The ZIP alone is not evidence of store approval.
 - [ ] Approve the repository visibility change; apply the repository ruleset and
