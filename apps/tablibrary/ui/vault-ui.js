@@ -33,6 +33,7 @@ import {
   updatePasswordHistoryVisibility,
 } from "./password-history.js";
 import { render } from "./render.js";
+import { renderVaultBackup } from "./vault-backup.js";
 import {
   clearSecureNote,
   flushSecureSave,
@@ -790,6 +791,7 @@ export function renderVaultSettingsDialog() {
   $("vault-breach-btn").textContent = status.breachCheck
     ? "Turn off"
     : "Turn on";
+  renderVaultBackup(status);
   renderAgentSignInLibraries(status);
 }
 

@@ -2597,6 +2597,27 @@ fn in_app_vault_api_enforces_token_origin_reveal_and_canary_isolation() {
     );
     assert_eq!(locked_st, 401);
 
+    // Backing up works without a vault session, but needs the library token.
+    let backup = |token: &str| {
+        http_request(
+            port,
+            "POST",
+            "/api/vault/backup",
+            &[
+                ("Origin", &origin),
+                ("Content-Type", "application/json"),
+                ("X-Library-Token", token),
+            ],
+            Some("{}"),
+        )
+    };
+    assert_eq!(backup("wrong").0, 403);
+    let (st, _, body) = backup(&lib_token);
+    assert_eq!(st, 200, "{body}");
+    let backed_up: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(backed_up["status"]["vaultBackup"]["count"], 1);
+    assert!(backed_up["status"]["vaultBackup"]["lastEpoch"].is_u64());
+
     // 3c. CSV import previews rows without passwords, then imports the chosen
     // rows linked to the page the dashboard matched.
     let csv = "name,url,username,password\n\

@@ -326,8 +326,26 @@ choose **Previous passwords** to show, copy, or use any of the last five.
 
 A deleted login, secure note, API token, or SSH key can be restored for 30
 days: choose **Undo** right after deleting it, or **Vault settings → Recently
-deleted → View…** later. **Erase** there removes it for good. Both stay
-encrypted in the vault, including in vault backups.
+deleted → View…** later. **Erase** there removes it from the vault. Both stay
+encrypted in the vault, including in vault backups, which keep an erased item
+until they rotate out.
+
+### Automatic vault backups
+
+While the service runs, it saves an encrypted copy of a changed vault every day
+as `backups/vault-<date>.backup` in your data directory and keeps the newest 14
+(`backupRetention` in `config.json`; `0` keeps all). **Vault settings →
+Backups** shows the last one and has **Back up now**.
+
+To go back to a copy, stop the service, back up the current vault with
+`tablibrary vault backup <path>`, then run
+`tablibrary vault restore --replace <copy>` with the master passphrase the copy
+was made with. If pages linked in it have since been removed, add
+`--entries-only` to restore without page links. Pair the extension and turn on
+quick unlock again if needed.
+
+These copies are on the same disk as the vault. Copy them to another drive to
+survive a lost or broken computer.
 
 ### Emergency kit
 

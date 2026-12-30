@@ -1513,6 +1513,16 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
   await browser.evaluate(
     'document.getElementById("vault-deleted-dialog").close()',
   );
+  await browser.evaluate('document.getElementById("vault-backup-btn").click()');
+  await browser.waitFor(
+    'document.getElementById("vault-status-backup").matches(".is-ok") && /^Last backed up: Today/.test(document.getElementById("vault-status-backup").textContent)',
+  );
+  assert.match(
+    await browser.evaluate(
+      'document.getElementById("vault-backup-note").textContent',
+    ),
+    / 1 copy in .*backups$/,
+  );
   // API tokens are added from the same dialog and listed with the page's logins.
   await browser.evaluate(`(() => {
       document.getElementById("logins-add-btn").click();

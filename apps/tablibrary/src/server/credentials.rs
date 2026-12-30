@@ -60,6 +60,7 @@ fn build_credentials_status_payload(store: &CredentialStore) -> Result<Value, Li
         "agentSignInWorkspaces": settings.agent_sign_in_workspaces,
         "breachCheck": settings.breach_check_enabled,
         "vaultInitialized": store.vault_exists(),
+        "vaultBackup": store.vault_backup_summary().ok(),
         "totpEnabled": store.has_totp_enabled().unwrap_or(false),
         "touchIdEnabled": store.has_user_presence_unlock().unwrap_or(false),
         "touchIdAvailable": user_presence_available(),
