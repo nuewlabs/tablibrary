@@ -59,7 +59,10 @@ merge, including those that leave the extension unchanged.
 - `apps/tablibrary/build/version.rs` holds the rules and uses only the standard
   library.
 - `apps/tablibrary/build.rs` stamps the binary (`tablibrary::VERSION`) and the
-  extension manifest embedded in it. `Cargo.toml` stays at `0.0.0`.
+  extension manifest embedded in it. On Windows it also writes the version to
+  the executable's file details, which Explorer and `Get-Command` show.
+  `Cargo.toml` stays at `0.0.0`, so Cargo's own output, such as
+  `Installing tablibrary v0.0.0`, always shows the placeholder.
 - `ops/release/version.sh` compiles the same file with `rustc` for the packaging
   scripts and workflows.
 

@@ -201,3 +201,23 @@ fn builds_carry_the_versions_computed_for_this_checkout() {
         assert_eq!(manifest["version"], expected.to_string());
     }
 }
+
+#[cfg(windows)]
+#[test]
+fn windows_reads_the_app_version_from_the_executable() {
+    let output = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-Command",
+            "$v = (Get-Item -LiteralPath $env:TABLIBRARY_EXE).VersionInfo; \
+             \"$($v.FileVersionRaw) $($v.ProductVersionRaw) $($v.FileVersion) $($v.ProductVersion)\"",
+        ])
+        .env("TABLIBRARY_EXE", env!("CARGO_BIN_EXE_tablibrary"))
+        .output()
+        .unwrap();
+    let app = tablibrary::VERSION;
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap().trim(),
+        format!("{app}.0 {app}.0 {app} {app}")
+    );
+}
