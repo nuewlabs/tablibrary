@@ -966,7 +966,16 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
   await browser.waitFor('document.getElementById("notes-backdrop").hidden');
   await browser.evaluate('document.querySelector(".row .body").click()');
   await browser.waitFor('!document.getElementById("notes-backdrop").hidden');
-  await browser.evaluate('document.getElementById("notes-close-btn").click()');
+  // Clicking outside the pane keeps it open; Esc closes it.
+  await browser.evaluate('document.getElementById("notes-backdrop").click()');
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(
+    await browser.evaluate('document.getElementById("notes-backdrop").hidden'),
+    false,
+  );
+  await browser.evaluate(`document.dispatchEvent(new KeyboardEvent("keydown", {
+    key: "Escape", bubbles: true, cancelable: true,
+  }))`);
   await browser.waitFor('document.getElementById("notes-backdrop").hidden');
   assert.equal(
     await browser.evaluate(

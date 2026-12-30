@@ -117,6 +117,8 @@ paths:
     open Page Pane.
   - `⋮` or `⌘K` / `Ctrl+K`: open page action menu.
   - `↑`/`↓`: move row selection; `Esc`: dismiss active popup, menu, or pane.
+- **Page Pane dismissal:** The Page Pane closes only on its Close button or
+  `Esc`; clicking outside it keeps it open.
 
 ## 6. Vault Unlock & Lock Strategy
 
