@@ -1,11 +1,18 @@
 ---
 layout: default
 title: User guide
-description: Use workspaces, search, notes, Local Vault, AI organization, MCP, and backups in TabLibrary.
+description: Use workspaces, search, notes, Local Vault, password import and health, AI organization, MCP, agent sign-in, and backups in TabLibrary.
 permalink: /guide/
 ---
 
 # User guide
+
+This guide covers macOS and Windows. Sections marked **Newer than 0.3.1** need
+the next release, or a build
+[from source]({{ '/getting-started/' | relative_url }}#build-from-source).
+
+Most tools open from the commands popup: press **Ctrl+>** (**⌘>** on macOS) and
+type part of the name.
 
 ## Workspaces and page organization
 
@@ -44,13 +51,66 @@ locked.
 
 Local Vault stores linked logins and secure notes in an encrypted
 `tablibrary.vault` file, separate from the page library and its JSON exports.
-Unlock with a master passphrase; optional TOTP and macOS Touch ID/Apple Watch
-quick unlock are available. The extension asks for optional browser permissions
+Unlock with a master passphrase. An authenticator app code and quick unlock with
+Touch ID, Apple Watch, or Windows Hello are optional. The extension asks for optional browser permissions
 only when you enable Local Vault or its auto-detect setting.
 
-Credential filling is user-directed and does not submit forms. Review the
+Filling happens only when you ask, and does not submit the form. Review the
 [privacy policy]({{ '/privacy/' | relative_url }}) for the extension's
 permission and data boundaries.
+
+The rest of this section is **Newer than 0.3.1**.
+
+### Fill with the keyboard
+
+Press **Alt+Shift+F** on a sign-in page to fill its login. The popup shows
+whether the vault is locked. To change the keys, open
+`chrome://extensions/shortcuts` (`edge://extensions/shortcuts` in Edge).
+
+### Import and export logins
+
+**Import logins from CSV…** reads exports from KeePass, browsers, and other
+password managers. [Import logins]({{ '/import-logins/' | relative_url }}) walks
+through it, and explains what happens to logins without a website.
+
+**Logins without a page…** lists every login that no saved page shows, so you can
+copy it, add its website, or link it to a page.
+
+**Export logins to CSV…** writes an unencrypted file for another password
+manager. Delete it when you finish.
+
+### Password health
+
+**Password health…** lists weak and reused passwords, and logins missing a one-time
+code. **Change password** opens the site's own change-password page. The
+report runs on your computer.
+
+The breach check is separate and off by default. Turn it on in **Vault & Logins
+settings** to compare your passwords with Have I Been Pwned. It sends only the
+first 5 characters of each password's SHA-1 hash, and only when you click
+**Check for breaches**.
+
+### Recover passwords and deleted items
+
+Edit a login to see its **Previous passwords**: the last five are kept,
+encrypted. Deleted logins, notes, and secrets stay in **Recently deleted** for 30
+days, where you can restore or erase them.
+
+### Emergency kit
+
+**Emergency kit** in **Vault & Logins settings** creates one HTML file with every
+vault entry, encrypted with a kit passphrase. Someone you trust can open it in a
+web browser, offline, without TabLibrary. Keep the file and its passphrase apart.
+
+### API tokens and SSH keys
+
+Keep API tokens and SSH keys in the vault with the page where you manage them.
+`tablibrary run` gives one to a single command after you approve with Touch ID or
+Windows Hello:
+
+```sh
+tablibrary run --env GITHUB_TOKEN="GitHub CI" -- gh repo list
+```
 
 ## AI organization and MCP
 
@@ -62,6 +122,21 @@ An MCP client can list workspaces, search pages, and stage organization plans
 for review in the dashboard. MCP writes create snapshots; direct writes are off
 unless you explicitly enable them.
 
+### Agent sign-in
+
+**Newer than 0.3.1.** An assistant can sign in to a saved page with its linked
+login, without seeing the user name or password.
+
+1. In the extension, turn on Local Vault, pair the browser, and turn on
+   **Settings → Detect sign-ins**.
+2. In **Vault & Logins settings**, check the libraries agents may use under
+   **Agent sign-in**.
+3. Ask your assistant to sign in to a saved page, and approve with Touch ID or
+   Windows Hello.
+
+Each approval covers one sign-in. **Agent sign-in log** lists what agents asked
+for in the last 90 days, and never holds a password.
+
 ## Snapshots and backups
 
 TabLibrary creates history snapshots before library changes. Use **Snapshots &
@@ -69,6 +144,11 @@ history** to create a named checkpoint, restore a prior library state, or export
 a snapshot as JSON.
 
 The SQLite library and encrypted Local Vault are separate files. Back them up
-and restore them separately. Use the CLI `tablibrary backup` command for the
+and restore them separately. In versions newer than 0.3.1, the service copies the
+encrypted vault every day it changes, and keeps the newest 14 copies in the data
+folder's `backups` folder. Those copies are on the same computer, so keep one
+somewhere else too.
+
+Use the CLI `tablibrary backup` command for the
 library and `tablibrary vault backup <path>` for the vault. Test a restore
 before deleting the original backup.

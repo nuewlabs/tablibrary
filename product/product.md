@@ -257,7 +257,8 @@ On startup, `apps/tablibrary` initializes the library:
   support multiple named libraries, and extend capture exporters to additional
   browsers using the same open Schema v1 JSON format.
 - **Deployment & packaging:** a signed Mac app with Chrome Web Store and Edge
-  Add-ons listings, then Windows and Linux, then Firefox and Safari
+  Add-ons listings, a prebuilt Windows archive and winget
+  package, then Linux, then Firefox and Safari
   extensions—see
   [and.261127.release-distribution.md](./decisions/and.261127.release-distribution.md)
   and

@@ -15,6 +15,45 @@ Organizing dozens or hundreds of saved browser tabs by hand gets tiring fast. Ta
 
 ---
 
+## Install on Windows
+
+TabLibrary runs on 64-bit Windows 10 and 11 without administrator rights.
+Windows downloads start with the first release after 0.3.1. Until then, build it
+from source as the [README](../../README.md#get-started) describes.
+
+With winget, once the package is listed:
+
+```powershell
+winget install NuewLabs.TabLibrary
+```
+
+Open a new terminal, then set it up:
+
+```powershell
+tablibrary service install
+tablibrary extension install --browser edge
+tablibrary open
+```
+
+Without winget, download `tablibrary-<version>-windows-x64.zip` and
+`SHA256SUMS` from the
+[latest GitHub release](https://github.com/nuewlabs/tablibrary/releases/latest).
+Compare the output of `Get-FileHash` with the line in `SHA256SUMS`, and stop if
+they differ. If GitHub CLI is installed, also check where the file was built with
+`gh attestation verify <file> --repo nuewlabs/tablibrary`. Then extract it to a
+permanent folder and run the same commands from there:
+
+```powershell
+Get-FileHash tablibrary-*-windows-x64.zip
+$dir = "$env:LOCALAPPDATA\Programs\TabLibrary"
+Expand-Archive tablibrary-*-windows-x64.zip -DestinationPath $dir
+& "$dir\tablibrary.exe" service install
+```
+
+The program is not code-signed yet, so Windows may show a warning the first time.
+Continue only if the checksum matched. Before an update, run
+`tablibrary service stop`: Windows cannot replace a program that is running.
+
 ## Install on macOS
 
 Install the signed macOS app or CLI from the
@@ -132,13 +171,14 @@ If you use **Antigravity**, **Claude Desktop**, **Gemini CLI**, **Claude Code**,
    ```sh
    /Applications/TabLibrary.app/Contents/MacOS/tablibrary mcp --print-config
    ```
-   For Homebrew, use `tablibrary mcp --print-config`. For a direct CLI install,
+   On Windows, use `tablibrary mcp --print-config`. For Homebrew, use `tablibrary mcp --print-config`. For a direct CLI install,
    use `"$HOME/.local/bin/tablibrary" mcp --print-config`. A source checkout can
    use `./apps/tablibrary/target/release/tablibrary mcp --print-config`.
 2. Paste that JSON into your AI app's MCP configuration:
    - **Antigravity (global):** `~/.gemini/config/mcp_config.json`
      *(Verify it is connected under **Additional Options (`...`) → MCP Servers**.)*
    - **Claude Desktop (macOS):** `~/Library/Application Support/Claude/claude_desktop_config.json`
+   - **Claude Desktop (Windows):** `%APPDATA%\Claude\claude_desktop_config.json`
 
    It looks like this:
    ```json
@@ -210,6 +250,16 @@ Developer secrets never reach the browser extension, autofill, agents, the passw
 
 ---
 
+## Import Logins from KeePass and Other Managers
+
+Press **Ctrl+>** (**⌘>** on macOS), choose **Import logins from CSV…**, and pick a CSV export. The preview shows what will happen to each login before anything is saved. For KeePass 2.x, export with **File → Export… → KeePass CSV (1.x)**.
+
+**Logins without a website still import**, with their title, user name, password, and notes. They do not autofill, and the browser extension does not show them. Find them under **Logins without a page…** in the commands popup, where you can copy them, add a website, or link them to a page.
+
+[Import logins](../../site/import-logins.md) has the full steps and a way to check the result.
+
+---
+
 ## How Smart Categorization Works
 
 Both the Copy/Paste prompt and the MCP server share the same organization rules:
@@ -248,7 +298,7 @@ Open **TabLibrary ▾ → Snapshots & history…** anytime to:
 - **Updated the app, but don't see new features in the browser?**
   Restart the background service so it loads the new build, then refresh your browser tab:
   ```sh
-  ./apps/tablibrary/target/release/tablibrary service restart
+  tablibrary service restart
   ```
 - **MCP tools don't show up in Antigravity / Claude Desktop?**
   Make sure you saved `~/.gemini/config/mcp_config.json` (or `claude_desktop_config.json`) with the full path from `tablibrary mcp --print-config`, then open a new conversation or reload MCP servers in settings.

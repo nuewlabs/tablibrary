@@ -1,7 +1,7 @@
 # Privacy Policy
 
 **Effective:** 2026-11-27\
-**Last updated:** 2026-12-29
+**Last updated:** 2026-12-30
 
 This policy covers the TabLibrary app and the TabLibrary browser extension.
 They are made by NuewLabs, Inc., a Texas corporation ("NuewLabs"),
@@ -58,9 +58,11 @@ are kept in memory only until you close Password health.
 - The names of your browser profiles and the email address each profile is
   signed in with. The app reads them from your browsers' own files so it can
   open links in the right profile.
-- Location: `~/Library/Application Support/TabLibrary/`, readable only by your
-  macOS user. Logs: `~/Library/Logs/TabLibrary/`. Backups you make of your
-  Mac, such as Time Machine, include these folders. If you copy backups into
+- Location on macOS: `~/Library/Application Support/TabLibrary/`, readable only
+  by your macOS user, with logs in `~/Library/Logs/TabLibrary/`. On Windows:
+  `%LOCALAPPDATA%\TabLibrary\`, including logs, protected by your Windows
+  user's folder permissions. Backups you make of your computer, such as Time
+  Machine, can include these folders. If you copy backups into
   a folder a cloud service syncs to move between computers, that service
   stores them: vault backups stay encrypted, but library backups hold your
   pages and notes in plaintext.
@@ -150,7 +152,7 @@ authority.
 ## Other services
 
 Google handles installs from the Chrome Web Store, Microsoft handles installs
-from Edge Add-ons, and GitHub serves release downloads. Their own privacy
+from Edge Add-ons and through winget, and GitHub serves release downloads. Their own privacy
 policies apply.
 
 The list of sites that support passkeys ships inside the app, from the
@@ -167,8 +169,9 @@ directed to children under 13.
 
 ## Deleting your data
 
-Uninstall TabLibrary and delete `~/Library/Application Support/TabLibrary/`
-and `~/Library/Logs/TabLibrary/`. Removing the extension deletes its port
+Uninstall TabLibrary and delete its data. On macOS, that is
+`~/Library/Application Support/TabLibrary/` and `~/Library/Logs/TabLibrary/`;
+on Windows, `%LOCALAPPDATA%\TabLibrary\`. Removing the extension deletes its port
 setting.
 
 ## Changes

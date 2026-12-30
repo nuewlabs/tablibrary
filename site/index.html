@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 layout: default
 title: Private browsing memory for you and your AI agents
-description: Save, search, and organize your browsing memory on your own Mac. Local SQLite, no account, no cloud sync, no telemetry.
+description: Save, search, and organize your browsing memory on your own Mac or Windows PC. Local SQLite, no account, no cloud sync, no telemetry.
 permalink: /
 ---
 <section class="hero">
@@ -15,7 +15,7 @@ permalink: /
   </p>
   <div class="hero-actions">
     <a class="button"
-      href="{{ '/getting-started/' | relative_url }}">Get started on macOS</a>
+      href="{{ '/getting-started/' | relative_url }}">Get started on macOS or Windows</a>
     <a class="button secondary"
       href="https://github.com/nuewlabs/tablibrary">Explore the source</a>
   </div>
@@ -48,6 +48,18 @@ permalink: /
     <article class="feature-card">
       <h2>Organize with AI, safely</h2>
       <p>Use a copy-and-paste workflow or local MCP connection. Review every proposed change before it saves.</p>
+    </article>
+    <article class="feature-card">
+      <h2>Keep logins with their pages</h2>
+      <p>Store logins, one-time codes, and secure notes in an encrypted local vault. Unlock it with Touch ID or Windows Hello, and fill with a click or Alt+Shift+F.</p>
+    </article>
+    <article class="feature-card">
+      <h2>Bring your passwords</h2>
+      <p>Import logins from KeePass, 1Password, Bitwarden, or your browser, then find the weak and reused ones. <a href="{{ '/import-logins/' | relative_url }}">See how to import.</a></p>
+    </article>
+    <article class="feature-card">
+      <h2>Let agents sign in, not see in</h2>
+      <p>Approve a sign-in with Touch ID or Windows Hello. Your AI assistant learns whether it worked, never the password.</p>
     </article>
   </div>
 </section>
@@ -119,8 +131,8 @@ permalink: /
       <span class="step-number">1</span>
       <h2>Choose an install path</h2>
       <p>
-        The signed macOS app and CLI are available through Homebrew or as
-        direct downloads.
+        Use the signed macOS app or CLI, or run TabLibrary on Windows 10
+        or 11.
         <a href="{{ '/getting-started/' | relative_url }}">See install instructions.</a>
       </p>
     </article>
@@ -143,8 +155,10 @@ permalink: /
 
 <section class="section-wrap">
   <div class="notice">
-    <strong>TabLibrary 0.3.0 is available for macOS.</strong>
-    Prebuilt Windows and Linux binaries are not available in this release.
+    <strong>TabLibrary runs on macOS 13 or later and Windows 10 or 11.</strong>
+    macOS downloads are available now. Windows downloads start with the first
+    release after 0.3.1; until then, build it from source. That release also
+    adds login import, password health, and agent sign-in.
     <a href="{{ "/getting-started/" | relative_url }}">See current installation options.</a>
   </div>
 </section>

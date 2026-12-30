@@ -34,13 +34,17 @@ leaves your computer unless you ask.
 
 ## Get Started
 
-Requires macOS or Windows 10/11, a [Rust toolchain](https://rustup.rs)
-(1.89+), and a Chromium browser. A signed Mac app and a Chrome Web Store
-extension are planned; see
-[Release Distribution & Install Paths](product/decisions/and.261127.release-distribution.md).
-Maintainers can build and verify universal macOS release artifacts with the
-[release runbook](ops/runbook/release.md). Public prebuilt downloads are not
-available yet.
+Runs on macOS 13 or later and Windows 10/11, with a Chromium browser.
+
+- **macOS:** the signed app and CLI are on the
+  [latest release](https://github.com/nuewlabs/tablibrary/releases/latest) and in
+  the Homebrew tap: `brew install nuewlabs/tap/tablibrary`.
+- **Windows:** a prebuilt ZIP comes with the first release after 0.3.1, and
+  `winget install NuewLabs.TabLibrary` once the package is listed.
+
+The [User Guide](apps/tablibrary/USER_GUIDE.md) has the install steps for both.
+The Chrome Web Store listing is not available yet. To build from source, install a
+[Rust toolchain](https://rustup.rs) (1.89+):
 
 ```sh
 git clone https://github.com/nuewlabs/tablibrary.git
@@ -95,15 +99,17 @@ version.
 
 ## Documentation
 
-- [User Guide](apps/tablibrary/USER_GUIDE.md): AI organization, MCP setup,
-  and snapshots.
+- [User Guide](apps/tablibrary/USER_GUIDE.md): installing, AI organization, MCP
+  setup, and snapshots.
+- [Import logins](site/import-logins.md): moving from KeePass, a browser, or
+  another password manager.
 - [TabLibrary app](apps/tablibrary/README.md): CLI, search operators,
   workspaces, REST API, and storage.
 - [Browser extension](apps/browser-extension/README.md): popup, permissions,
   and privacy.
-- [macOS release](ops/runbook/release.md): binary packaging, signing,
-  notarization, and publication gates.
-- [macOS support](ops/runbook/support.md): service, logs, updates, and removal.
+- [Release](ops/runbook/release.md): macOS and Windows packaging, signing,
+  notarization, winget, and publication gates.
+- [Support](ops/runbook/support.md): service, logs, updates, and removal.
 
 ## Contributing
 
