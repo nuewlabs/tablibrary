@@ -1523,6 +1523,16 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
     ),
     / 1 copy in .*backups$/,
   );
+  // Selects that drop the native arrow must still show one.
+  assert.equal(
+    await browser.evaluate(`[...document.querySelectorAll("select")]
+      .filter((select) => {
+        const style = getComputedStyle(select);
+        return style.appearance === "none" && style.backgroundImage === "none";
+      })
+      .map((select) => select.id).join()`),
+    "",
+  );
   // API tokens are added from the same dialog and listed with the page's logins.
   await browser.evaluate(`(() => {
       document.getElementById("logins-add-btn").click();
