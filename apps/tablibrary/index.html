@@ -847,13 +847,14 @@
           <h2>Import logins</h2>
           <button type="button" class="dialog-close" data-tip="Close" data-close="vault-import-dialog" aria-label="Close">×</button>
         </div>
-        <p class="dialog-sub">Choose a CSV export from Chrome, Edge, Firefox, 1Password, Bitwarden, or RoboForm. It is read on this device and encrypted into your vault; delete the CSV file afterward.</p>
+        <p class="dialog-sub">Choose a CSV export from a browser or password manager. It is read on this device and encrypted into your vault; delete the CSV file afterward.</p>
         <div class="vault-form-stack">
           <div class="vh-toolbar">
             <button id="vi-choose" type="button" class="button small">Choose CSV file…</button>
             <span id="vi-summary" class="vi-summary" role="status"></span>
             <input id="vi-file" type="file" accept=".csv,text/csv" hidden>
           </div>
+          <p id="vi-left-out" class="vault-form-hint" hidden></p>
           <ul id="vi-list" class="vh-list" aria-label="Logins in the file"></ul>
           <p id="vi-error" class="form-error" role="alert"></p>
         </div>

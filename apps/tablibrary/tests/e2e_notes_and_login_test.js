@@ -1708,6 +1708,43 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
   await browser.evaluate(
     'document.getElementById("vault-health-dialog").close()',
   );
+  // The import preview names every site a login will fill on and what the file
+  // holds that stays behind. Closing it saves nothing.
+  await browser.evaluate(`(async () => {
+      (await import("/ui/vault-import.js")).openVaultImportDialog();
+    })()`);
+  await browser.waitFor('document.getElementById("vault-import-dialog").open');
+  await browser.evaluate(`(() => {
+      const csv = [
+        "folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp",
+        'Work,,login,Shop,,,,"https://shop.example.test,https://pay.example.test",ada,canary-csv,',
+        ",,note,Wifi,text,,,,,,",
+      ].join(String.fromCharCode(10));
+      const files = new DataTransfer();
+      files.items.add(new File([csv], "logins.csv", { type: "text/csv" }));
+      const input = document.getElementById("vi-file");
+      input.files = files.files;
+      input.dispatchEvent(new Event("change"));
+    })()`);
+  await browser.waitFor('document.querySelector("#vi-list li") !== null');
+  assert.deepEqual(
+    await browser.evaluate(`({
+      summary: document.getElementById("vi-summary").textContent,
+      leftOut: document.getElementById("vi-left-out").textContent,
+      hidden: document.getElementById("vi-left-out").hidden,
+      pills: [...document.querySelectorAll("#vi-list .notes-meta-pill")]
+        .map((pill) => pill.textContent),
+    })`),
+    {
+      summary: "Bitwarden export · 1 new",
+      leftOut: "Not imported: 1 secure note · column folder",
+      hidden: false,
+      pills: ["Also fills on pay.example.test"],
+    },
+  );
+  await browser.evaluate(
+    'document.getElementById("vault-import-dialog").close()',
+  );
   // A weak password offers its site's change-password page, with the sign-in
   // page for sites without one. Saving a new password clears the row on return.
   await browser.evaluate(`(async () => {

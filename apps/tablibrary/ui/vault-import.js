@@ -41,6 +41,7 @@ function resetImport() {
   $("vi-file").value = "";
   $("vi-list").replaceChildren();
   $("vi-summary").textContent = "";
+  $("vi-left-out").hidden = true;
   $("vi-error").textContent = "";
   updateCommitButton();
 }
@@ -91,6 +92,12 @@ function buildRow(row) {
   if (!row.hasPassword && row.status === "new") {
     pills.append(el("span", "notes-meta-pill", "No password"));
   }
+  if (row.otherOrigins.length) {
+    const hosts = row.otherOrigins.map((origin) => new URL(origin).hostname);
+    pills.append(
+      el("span", "notes-meta-pill", `Also fills on ${hosts.join(", ")}`),
+    );
+  }
   for (const warning of row.warnings) {
     pills.append(el("span", "notes-meta-pill is-warn", warning));
   }
@@ -100,16 +107,35 @@ function buildRow(row) {
   return item;
 }
 
-function renderPreview(format) {
+/** What the file holds that importing leaves behind, or "". */
+function leftOutText({ skippedNotes, skippedOther, unusedColumns }) {
+  const items = [
+    skippedNotes === 1 ? "1 secure note" : "",
+    skippedNotes > 1 ? `${skippedNotes} secure notes` : "",
+    skippedOther === 1 ? "1 item that isn't a login" : "",
+    skippedOther > 1 ? `${skippedOther} items that aren't logins` : "",
+    unusedColumns.length
+      ? `${unusedColumns.length === 1 ? "column" : "columns"} ${
+        unusedColumns.join(", ")
+      }`
+      : "",
+  ].filter(Boolean);
+  return items.length ? `Not imported: ${items.join(" · ")}` : "";
+}
+
+function renderPreview(preview) {
   const count = (status) =>
     importState.rows.filter((r) => r.status === status).length;
   const parts = [
-    `${format} export`,
+    `${preview.format} export`,
     `${count("new")} new`,
     count("duplicate") ? `${count("duplicate")} already saved` : "",
     count("invalid") ? `${count("invalid")} can't import` : "",
   ].filter(Boolean);
   $("vi-summary").textContent = parts.join(" · ");
+  const leftOut = leftOutText(preview);
+  $("vi-left-out").textContent = leftOut;
+  $("vi-left-out").hidden = !leftOut;
   $("vi-list").replaceChildren(...importState.rows.map(buildRow));
   updateCommitButton();
 }
@@ -124,7 +150,7 @@ async function previewFile(file) {
     for (const row of importState.rows) {
       if (row.status === "new") importState.selected.add(row.line);
     }
-    renderPreview(res.format);
+    renderPreview(res);
   } catch (error) {
     $("vi-error").textContent = error.message;
   }
