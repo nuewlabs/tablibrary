@@ -4218,9 +4218,11 @@ dialog .diff-row {
   color: var(--ink);
   font-size: 12.5px;
 }
-/* Dialog selects draw their arrow as a background image; leave it room. */
+/* Dialog selects have a fixed height and draw their arrow as a background
+   image: leave the arrow room, and no vertical padding to clip the text. */
 dialog .cred-select,
 dialog .vault-form-field select {
+  padding-block: 0;
   padding-right: 34px;
 }
 .cred-kv-label {
