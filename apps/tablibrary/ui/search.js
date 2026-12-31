@@ -24,7 +24,6 @@ import {
 import { openSuggest, preCommandQuery } from "./palette.js";
 import { render } from "./render.js";
 import { syncUrl } from "./routing.js";
-import { loadStagedPlans } from "./staged-plans.js";
 import { $, state } from "./state.js";
 import { activeWorkspaces } from "./workspaces.js";
 
@@ -276,7 +275,6 @@ export function completeOperator(context, option) {
   }
   if (libAdded) {
     syncWorkspaceSelection({ pushHistory: true });
-    loadStagedPlans().catch((err) => console.error(err));
   }
   input.setSelectionRange(input.value.length, input.value.length);
   syncQueryParam();
@@ -414,7 +412,6 @@ export function setSelectedLibraries(ids, { pushHistory = true } = {}) {
   state.selectedLibraries = ids;
   state.selected = 0;
   syncWorkspaceSelection({ pushHistory });
-  loadStagedPlans().catch((err) => console.error(err));
   render();
 }
 
@@ -430,7 +427,6 @@ export function resetAllFilters({ pushHistory = true } = {}) {
   state.selected = 0;
   if (hadLibs) {
     syncWorkspaceSelection({ pushHistory });
-    loadStagedPlans().catch((err) => console.error(err));
   }
   syncQueryParam();
   render();

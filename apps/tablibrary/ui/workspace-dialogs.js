@@ -25,7 +25,6 @@ import {
 } from "./data.js";
 import { el, toast } from "./dom.js";
 import { populateOpenTargetSelect } from "./opening.js";
-import { loadWorkspaceOrgNote, saveWorkspaceOrgNote } from "./organize.js";
 import { singleEffectiveWorkspace } from "./palette.js";
 import { setSelectedLibraries } from "./search.js";
 import {
@@ -133,6 +132,7 @@ export function openWorkspaceDialog(ws = null, { focusOpensIn = false } = {}) {
     !currentOpenTarget;
   renderBrowserPermissionNote($("ws-open-target-note"));
   updateWorkspaceOpenHelp();
+  $("ws-keep-out").checked = Boolean(ws?.keepOutOfAi);
   $("workspace-error").textContent = "";
 
   const manage = $("ws-manage");
@@ -357,12 +357,15 @@ function updateMergeDialogState() {
         sharedUrls === 1 ? "URL appears" : "URLs appear"
       } in multiple selected libraries (all pages kept — use is:dupe afterwards to review).`
       : "";
+    const aiNote = selected.some((ws) => ws.keepOutOfAi)
+      ? " The merged library is kept out of AI."
+      : "";
     if (isNew) {
       const targetName = $("merge-ws-new-name").value.trim() ||
         "your new library";
       summary.textContent = `Moves all ${totalPages} ${
         totalPages === 1 ? "page" : "pages"
-      } into “${targetName}” and removes the ${selected.length} source libraries.${dupeNote}`;
+      } into “${targetName}” and removes the ${selected.length} source libraries.${dupeNote}${aiNote}`;
     } else {
       const destWs = workspaceById(targetVal);
       const removedNames = selected
@@ -373,7 +376,7 @@ function updateMergeDialogState() {
         totalPages === 1 ? "page" : "pages"
       } into “${
         destWs?.name || targetVal
-      }” and removes ${removedNames}.${dupeNote}`;
+      }” and removes ${removedNames}.${dupeNote}${aiNote}`;
     }
   }
 
@@ -526,11 +529,14 @@ export function initWorkspaceDialogs() {
         const nextOpenTarget = decodeOpenTarget($("ws-open-target").value);
         if (nextOpenTarget) ws.openTarget = nextOpenTarget;
         else delete ws.openTarget;
+        if ($("ws-keep-out").checked) ws.keepOutOfAi = true;
+        else delete ws.keepOutOfAi;
       } else {
         const created = { id: handle, name, archived: false };
         if (state.wsColor !== null) created.color = state.wsColor;
         const nextOpenTarget = decodeOpenTarget($("ws-open-target").value);
         if (nextOpenTarget) created.openTarget = nextOpenTarget;
+        if ($("ws-keep-out").checked) created.keepOutOfAi = true;
         next.workspaces.push(created);
         switchToId = handle;
       }
@@ -539,13 +545,6 @@ export function initWorkspaceDialogs() {
         next,
         previousEditingId ? "Library updated" : "Library created",
       );
-      if (previousEditingId && handle !== previousEditingId) {
-        const savedNote = loadWorkspaceOrgNote(previousEditingId);
-        if (savedNote) {
-          saveWorkspaceOrgNote(handle, savedNote);
-          saveWorkspaceOrgNote(previousEditingId, "");
-        }
-      }
       if (renamedCurrent) {
         setSelectedLibraries(
           state.selectedLibraries.map((id) =>
@@ -736,6 +735,10 @@ export function initWorkspaceDialogs() {
         }
       }
       const destWs = next.workspaces.find((ws) => ws.id === destId);
+      // Pages kept out of AI stay out after a merge.
+      if (destWs && selectedList.some((ws) => ws.keepOutOfAi)) {
+        destWs.keepOutOfAi = true;
+      }
       if (mergedOrder.length && destWs) {
         destWs.categoryOrder = mergedOrder;
       }

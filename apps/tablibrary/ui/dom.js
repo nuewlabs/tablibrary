@@ -38,6 +38,12 @@ export function hue(text) {
 
 let toastTimer;
 
+/** "1 page", "3 pages". */
+export const count = (n, one, many = `${one}s`) =>
+  `${n.toLocaleString()} ${n === 1 ? one : many}`;
+
+export const inLibraries = (n) => count(n, "library", "libraries");
+
 export function toast(message, action = null) {
   const node = $("toast");
   const children = [el("span", "", message)];

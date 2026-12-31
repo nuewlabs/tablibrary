@@ -6,7 +6,39 @@
 use serde_json::Value;
 use std::collections::HashMap;
 
+use crate::document::{Page, Workspace};
+
 use super::{BrowserError, BrowserInfo, OpenTarget, SUPPORTED_BROWSERS, is_safe_id};
+
+/// Where the dashboard would open the page if it were in `category`: the
+/// page's own setting, then the category's, then its library's, else the
+/// system default browser.
+pub fn resolve_page_target(
+    page: &Page,
+    category: &str,
+    workspace: &Workspace,
+) -> Option<OpenTarget> {
+    let category = workspace
+        .extra
+        .get("categoryOpenTargets")
+        .and_then(|targets| targets.get(category));
+    for setting in [
+        page.extra.get("openTarget"),
+        category,
+        workspace.extra.get("openTarget"),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if setting.as_str() == Some("system") {
+            return None;
+        }
+        if let Ok(Some(target)) = parse_open_target(Some(setting)) {
+            return Some(target);
+        }
+    }
+    None
+}
 
 pub fn parse_open_target(raw: Option<&Value>) -> Result<Option<OpenTarget>, String> {
     let Some(val) = raw else {

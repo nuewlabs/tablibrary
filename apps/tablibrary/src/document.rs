@@ -9,8 +9,8 @@
 //! type's `extra` map, so documents round-trip without losing data.
 
 use crate::model::{
-    DEFAULT_WORKSPACE_ID, DEFAULT_WORKSPACE_NAME, LibraryError, MAX_TAG_CHARS, MAX_TAGS,
-    PINNED_CATEGORY, validate_note_markdown, validate_page_url,
+    DEFAULT_CATEGORY, DEFAULT_WORKSPACE_ID, DEFAULT_WORKSPACE_NAME, INBOX_CATEGORY, LibraryError,
+    MAX_TAG_CHARS, MAX_TAGS, PINNED_CATEGORY, validate_note_markdown, validate_page_url,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -18,6 +18,10 @@ use std::collections::HashSet;
 
 pub const SCHEMA_VERSION: i64 = 1;
 pub const MAX_WORKSPACES: usize = 100;
+pub const MAX_SHARED_CATEGORIES: usize = 40;
+pub const MAX_OTHER_NAMES: usize = 10;
+pub const MAX_DECLINED_MERGES: usize = 500;
+const MAX_CATEGORY_CHARS: usize = 160;
 /// Group ID of a page that is in no Chrome tab group.
 pub const NO_GROUP: i64 = -1;
 
@@ -28,6 +32,10 @@ pub struct LibraryDocument {
     pub workspaces: Vec<Workspace>,
     pub groups: Vec<TabGroup>,
     pub tabs: Vec<Page>,
+    /// Category names every workspace uses the same way. Any other category
+    /// is local to its workspace.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shared_categories: Vec<SharedCategory>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -44,6 +52,33 @@ pub struct Workspace {
     pub archived: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pinned_categories: Option<Vec<String>>,
+    /// Connected AI apps never see or change this workspace.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_out_of_ai: bool,
+    /// Similar names the person chose to keep apart in this workspace.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub declined_merges: Vec<DeclinedMerge>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// A merge of category `name` into `into` that is not suggested again.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeclinedMerge {
+    pub name: String,
+    pub into: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedCategory {
+    pub name: String,
+    /// What belongs here, in one line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Names that mean the same category, such as "Docs" for "Documentation".
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_names: Vec<String>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -123,10 +158,13 @@ impl Default for LibraryDocument {
                 color: None,
                 archived: false,
                 pinned_categories: None,
+                keep_out_of_ai: false,
+                declined_merges: Vec::new(),
                 extra: Map::new(),
             }],
             groups: Vec::new(),
             tabs: Vec::new(),
+            shared_categories: Vec::new(),
             extra: Map::new(),
         }
     }
@@ -164,6 +202,38 @@ impl LibraryDocument {
         self.tabs
             .iter()
             .filter(move |page| page.workspace_id == workspace_id)
+    }
+
+    /// The part of the library AI may see: workspaces kept out of AI are gone,
+    /// with their pages and the tab groups only they use.
+    pub fn visible_to_ai(&self) -> LibraryDocument {
+        let hidden: HashSet<&str> = self
+            .workspaces
+            .iter()
+            .filter(|ws| ws.keep_out_of_ai)
+            .map(|ws| ws.id.as_str())
+            .collect();
+        if hidden.is_empty() {
+            return self.clone();
+        }
+        let tabs: Vec<&Page> = self
+            .tabs
+            .iter()
+            .filter(|page| !hidden.contains(page.workspace_id.as_str()))
+            .collect();
+        LibraryDocument {
+            schema_version: self.schema_version,
+            workspaces: self
+                .workspaces
+                .iter()
+                .filter(|ws| !ws.keep_out_of_ai)
+                .cloned()
+                .collect(),
+            groups: self.groups_of(&tabs).into_iter().cloned().collect(),
+            tabs: tabs.into_iter().cloned().collect(),
+            shared_categories: self.shared_categories.clone(),
+            extra: self.extra.clone(),
+        }
     }
 
     /// The tab groups that `pages` belong to, in document order.
@@ -213,6 +283,7 @@ impl LibraryDocument {
         if self.workspaces.iter().all(|ws| ws.archived) {
             return Err(invalid("At least one active workspace is required."));
         }
+        validate_shared_categories(&self.shared_categories)?;
 
         let mut group_ids = HashSet::new();
         for group in &self.groups {
@@ -266,6 +337,16 @@ impl Workspace {
                 ));
             }
         }
+        if self.declined_merges.len() > MAX_DECLINED_MERGES
+            || self.declined_merges.iter().any(|item| {
+                item.name.chars().count() > MAX_CATEGORY_CHARS
+                    || item.into.chars().count() > MAX_CATEGORY_CHARS
+            })
+        {
+            return Err(invalid(
+                "A workspace has too many or too long declined merges.",
+            ));
+        }
         Ok(())
     }
 }
@@ -314,6 +395,55 @@ impl Page {
     }
 }
 
+/// Checks that shared category names and other names are bounded, and that no
+/// name could mean two shared categories.
+fn validate_shared_categories(shared: &[SharedCategory]) -> Result<(), LibraryError> {
+    if shared.len() > MAX_SHARED_CATEGORIES {
+        return Err(invalid(
+            "The library can have at most 40 shared categories.",
+        ));
+    }
+    let mut names = HashSet::new();
+    for category in shared {
+        if category.other_names.len() > MAX_OTHER_NAMES {
+            return Err(invalid(
+                "A shared category can have at most 10 other names.",
+            ));
+        }
+        if category
+            .description
+            .as_ref()
+            .is_some_and(|text| text.chars().count() > MAX_CATEGORY_CHARS)
+        {
+            return Err(invalid(
+                "A shared category description can be at most 160 characters.",
+            ));
+        }
+        for name in std::iter::once(&category.name).chain(&category.other_names) {
+            let key = name.trim().to_lowercase();
+            if key.is_empty() || name.chars().count() > MAX_CATEGORY_CHARS {
+                return Err(invalid(
+                    "Shared category names must be 1 to 160 characters.",
+                ));
+            }
+            if [INBOX_CATEGORY, DEFAULT_CATEGORY, PINNED_CATEGORY]
+                .iter()
+                .any(|reserved| reserved.to_lowercase() == key)
+            {
+                return Err(invalid(
+                    "Inbox, Needs Review, and Pinned cannot be shared categories.",
+                ));
+            }
+            if !names.insert(key) {
+                return Err(invalid(
+                    "Each shared category name and other name must be unique.",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Checks that each field the document models has the JSON type it needs,
 /// naming the field in the error rather than reporting a decoder message.
 fn check_types(value: &Value) -> Result<(), LibraryError> {
@@ -360,8 +490,47 @@ fn check_types(value: &Value) -> Result<(), LibraryError> {
         {
             return Err(invalid("Every pinned category must be a non-empty string."));
         }
+        let declined_ok = ws.get("declinedMerges").is_none_or(|v| {
+            v.as_array().is_some_and(|items| {
+                items.iter().all(|item| {
+                    ["name", "into"]
+                        .iter()
+                        .all(|key| item.get(key).is_some_and(Value::is_string))
+                })
+            })
+        });
+        if !declined_ok {
+            return Err(invalid(
+                "Workspace declinedMerges must be a list of name pairs.",
+            ));
+        }
         if ws.get("archived").is_some_and(|v| !v.is_boolean()) {
             return Err(invalid("Workspace archived flag must be a boolean."));
+        }
+        if ws.get("keepOutOfAi").is_some_and(|v| !v.is_boolean()) {
+            return Err(invalid("Workspace keepOutOfAi flag must be a boolean."));
+        }
+    }
+
+    if let Some(shared) = root.get("sharedCategories") {
+        let shared_error =
+            || invalid("Shared categories must be a list of names, descriptions, and other names.");
+        for category in shared.as_array().ok_or_else(shared_error)? {
+            let text_or_null = |key: &str| {
+                category
+                    .get(key)
+                    .is_none_or(|v| v.is_null() || v.is_string())
+            };
+            let names_ok = category.get("otherNames").is_none_or(|v| {
+                v.as_array()
+                    .is_some_and(|names| names.iter().all(Value::is_string))
+            });
+            if !category.get("name").is_some_and(Value::is_string)
+                || !text_or_null("description")
+                || !names_ok
+            {
+                return Err(shared_error());
+            }
         }
     }
 
@@ -483,7 +652,14 @@ mod tests {
             "workspaces": [
                 { "id": "default", "name": "Default", "archived": false, "sortOrder": 2 },
                 { "id": "work", "name": "Work", "color": 210, "archived": true,
-                  "pinnedCategories": ["Docs"] }
+                  "pinnedCategories": ["Docs"],
+                  "declinedMerges": [{ "name": "Docs", "into": "Documentation" }],
+                  "keepOutOfAi": true }
+            ],
+            "sharedCategories": [
+                { "name": "Documentation", "description": "Guides and references",
+                  "otherNames": ["Docs"], "addedAt": "2026-01-03" },
+                { "name": "Email" }
             ],
             "groups": [{ "id": 7, "title": "Research", "color": "blue", "collapsed": true }],
             "tabs": [{
@@ -525,6 +701,56 @@ mod tests {
                 "/workspaces/1/name",
                 json!(" default "),
                 "names must be unique",
+            ),
+            ("/workspaces/1/keepOutOfAi", json!("yes"), "keepOutOfAi"),
+            (
+                "/workspaces/1/declinedMerges",
+                json!([{ "name": "Docs" }]),
+                "declinedMerges",
+            ),
+            (
+                "/sharedCategories",
+                json!({}),
+                "Shared categories must be a list",
+            ),
+            (
+                "/sharedCategories/0/otherNames",
+                json!([4]),
+                "Shared categories must be a list",
+            ),
+            (
+                "/sharedCategories/1/name",
+                json!(" docs "),
+                "must be unique",
+            ),
+            (
+                "/sharedCategories/1/name",
+                json!("inbox"),
+                "cannot be shared",
+            ),
+            (
+                "/sharedCategories/1/name",
+                json!("  "),
+                "1 to 160 characters",
+            ),
+            (
+                "/sharedCategories/0/description",
+                json!("x".repeat(161)),
+                "at most 160",
+            ),
+            (
+                "/sharedCategories/0/otherNames",
+                json!((0..11).map(|n| format!("n{n}")).collect::<Vec<_>>()),
+                "at most 10 other names",
+            ),
+            (
+                "/sharedCategories",
+                json!(
+                    (0..41)
+                        .map(|n| json!({ "name": format!("n{n}") }))
+                        .collect::<Vec<_>>()
+                ),
+                "at most 40",
             ),
         ];
         for (pointer, replacement, expected) in cases {

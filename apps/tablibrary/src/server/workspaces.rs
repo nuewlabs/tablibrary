@@ -6,7 +6,7 @@ use crate::model::{
     DEFAULT_CATEGORY, LibraryError, MAX_BODY_BYTES, MAX_TAGS, PINNED_CATEGORY,
     normalize_tags_array, validate_note_markdown,
 };
-use crate::storage::{Library, StagedPlan, now_iso_utc};
+use crate::storage::now_iso_utc;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
@@ -37,11 +37,6 @@ pub(super) fn routes() -> Router<AppState> {
                 .delete(delete_ws_page),
         )
         .route("/api/ws/{handle}/export", get(export_ws))
-        .route("/api/ws/{handle}/plans", get(get_ws_plans))
-        .route(
-            "/api/ws/{handle}/plans/{plan_id}",
-            get(get_ws_plan_detail).delete(delete_ws_plan),
-        )
 }
 
 async fn get_ws_list(State(state): State<AppState>) -> Response {
@@ -594,6 +589,8 @@ async fn export_ws(State(state): State<AppState>, Path(handle): Path<String>) ->
         workspaces: vec![ws.clone()],
         groups: doc.groups_of(&tabs).into_iter().cloned().collect(),
         tabs: tabs.into_iter().cloned().collect(),
+        // The app-wide list can name other libraries' topics.
+        shared_categories: Vec::new(),
         ..doc.clone()
     };
     let export = match export.to_value() {
@@ -610,80 +607,4 @@ async fn export_ws(State(state): State<AppState>, Path(handle): Path<String>) ->
         format!("{safe_name}-tabs.json")
     };
     json_attachment_response(&filename, &export)
-}
-
-fn workspace_plan_checked(
-    guard: &Library,
-    data: &LibraryDocument,
-    handle: &str,
-    plan_id: &str,
-) -> Result<StagedPlan, LibraryError> {
-    let ws_id = data.workspace(handle)?.id.as_str();
-    let plan = guard.get_staged_plan(plan_id)?;
-    if plan.workspace_id != ws_id {
-        return Err(LibraryError::NotFound(format!(
-            "No staged plan {plan_id} in workspace '{ws_id}'."
-        )));
-    }
-    Ok(plan)
-}
-
-async fn get_ws_plans(State(state): State<AppState>, Path(handle): Path<String>) -> Response {
-    let result = {
-        let mut guard = match state.library.connect() {
-            Ok(g) => g,
-            Err(err) => return map_library_error("Open library failed", err),
-        };
-        guard.read().and_then(|lib_state| {
-            let ws_id = &lib_state.data.workspace(&handle)?.id;
-            guard.list_staged_plans(Some(ws_id))
-        })
-    };
-    match result {
-        Ok(plans) => json_response(StatusCode::OK, json!({ "plans": plans })),
-        Err(err) => map_library_error("List workspace plans failed", err),
-    }
-}
-
-async fn get_ws_plan_detail(
-    State(state): State<AppState>,
-    Path((handle, plan_id)): Path<(String, String)>,
-) -> Response {
-    let result = {
-        let mut guard = match state.library.connect() {
-            Ok(g) => g,
-            Err(err) => return map_library_error("Open library failed", err),
-        };
-        guard.read().and_then(|lib_state| {
-            workspace_plan_checked(&guard, &lib_state.data, &handle, &plan_id)
-        })
-    };
-    match result {
-        Ok(plan) => json_response(StatusCode::OK, json!({ "plan": plan })),
-        Err(err) => map_library_error("Get workspace plan failed", err),
-    }
-}
-
-async fn delete_ws_plan(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path((handle, plan_id)): Path<(String, String)>,
-) -> Response {
-    if let Err(resp) = verify_token(&state, &headers) {
-        return *resp;
-    }
-    let result = {
-        let mut guard = match state.library.connect() {
-            Ok(g) => g,
-            Err(err) => return map_library_error("Open library failed", err),
-        };
-        guard.read().and_then(|lib_state| {
-            let _ = workspace_plan_checked(&guard, &lib_state.data, &handle, &plan_id)?;
-            guard.delete_staged_plan(&plan_id)
-        })
-    };
-    match result {
-        Ok(()) => json_response(StatusCode::OK, json!({ "ok": true })),
-        Err(err) => map_library_error("Delete workspace plan failed", err),
-    }
 }

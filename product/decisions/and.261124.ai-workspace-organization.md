@@ -4,6 +4,7 @@
 - **Status:** Implemented *(Phase 1: Guided Copy/Paste + Deterministic Deduplication + Snapshots/History; Phase 2 Direct Provider API deferred)*
 - **Date:** 2026-11-24
 - **Scope:** `apps/tab-library`
+- **Superseded in part:** The organize workflow (goals, options, batches, and the three-step dialog) is replaced by `and.261230.shared-categories`.
 
 ## 1. Context & Problem
 

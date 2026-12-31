@@ -27,6 +27,7 @@ use tokio::sync::oneshot;
 mod credentials;
 mod library;
 mod open;
+mod organize;
 mod vault;
 mod workspaces;
 
@@ -210,6 +211,11 @@ const STATIC_ASSETS: &[(&str, &str, &[u8])] = &[
     ("organizer.js", JS_MIME, EMBED_ORGANIZER_JS),
     ("page-signals.js", JS_MIME, EMBED_PAGE_SIGNALS_JS),
     ("open-targets.js", JS_MIME, EMBED_OPEN_TARGETS_JS),
+    (
+        "shared-categories.js",
+        JS_MIME,
+        include_bytes!("../../shared-categories.js"),
+    ),
     ("ui/extension-id.js", JS_MIME, EMBED_EXTENSION_ID_JS),
     (
         "design-tokens.css",
@@ -336,9 +342,24 @@ const STATIC_ASSETS: &[(&str, &str, &[u8])] = &[
         include_bytes!("../../ui/ordering.js"),
     ),
     (
+        "ui/connect-ai.js",
+        JS_MIME,
+        include_bytes!("../../ui/connect-ai.js"),
+    ),
+    (
         "ui/organize.js",
         JS_MIME,
         include_bytes!("../../ui/organize.js"),
+    ),
+    (
+        "ui/organize-review.js",
+        JS_MIME,
+        include_bytes!("../../ui/organize-review.js"),
+    ),
+    (
+        "ui/organize-runs.js",
+        JS_MIME,
+        include_bytes!("../../ui/organize-runs.js"),
     ),
     (
         "ui/page-editor.js",
@@ -381,9 +402,14 @@ const STATIC_ASSETS: &[(&str, &str, &[u8])] = &[
         include_bytes!("../../ui/secure-notes.js"),
     ),
     (
-        "ui/staged-plans.js",
+        "ui/shared-categories.js",
         JS_MIME,
-        include_bytes!("../../ui/staged-plans.js"),
+        include_bytes!("../../ui/shared-categories.js"),
+    ),
+    (
+        "ui/similar-names.js",
+        JS_MIME,
+        include_bytes!("../../ui/similar-names.js"),
     ),
     ("ui/state.js", JS_MIME, include_bytes!("../../ui/state.js")),
     (
@@ -414,6 +440,8 @@ const STATIC_ASSETS: &[(&str, &str, &[u8])] = &[
 /// a trailing slash.
 const DASHBOARD_PATHS: &[&str] = &[
     "/history",
+    "/organize",
+    "/organize/{run_id}",
     "/ws/{handle}",
     "/ws/{handle}/pinned",
     "/ws/{handle}/review",
@@ -428,6 +456,7 @@ fn build_router(state: AppState) -> Router {
         .route("/api/health", get(get_health))
         .merge(library::routes())
         .merge(workspaces::routes())
+        .merge(organize::routes())
         .merge(open::routes())
         .merge(credentials::routes())
         .merge(vault::routes())

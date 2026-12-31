@@ -227,6 +227,8 @@ Deno.test("shares live tabs with the local dashboard on default and custom ports
       "/ws/test-ws-1/category/Research",
       "/ws/test-ws-1/organize",
       "/ws/test-ws-1/plans/p1",
+      "/organize",
+      "/organize/run-1",
       "/history",
     ]
   ) {

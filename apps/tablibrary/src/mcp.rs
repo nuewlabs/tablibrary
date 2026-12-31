@@ -3,12 +3,13 @@
 
 use crate::document::{LibraryDocument, Page};
 use crate::model::{LibraryError, is_triage_category};
-use crate::organizer::{
-    CATEGORIZATION_GUIDELINES, apply_validated_plan, detect_domain_clusters,
-    detect_exact_duplicates, sanitize_page_for_mcp, validate_mcp_plan,
+use crate::organize::{
+    self, Checked, Decisions, Progress, RULES, Scope, active_library, apply_review, build_review,
 };
+use crate::organizer::{detect_domain_clusters, detect_exact_duplicates, sanitize_page_for_mcp};
 use crate::pages::{NewPage, PageSearch, add_page, search_pages, workspace_names};
-use crate::storage::Library;
+use crate::storage::runs::{Run, RunKind};
+use crate::storage::{Library, LibraryState};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
@@ -25,7 +26,7 @@ fn organization_plan_schema() -> Value {
         "properties": {
             "workspaceId": { "type": "string" },
             "summary": { "type": "string", "description": "Short 1-sentence summary of proposed changes" },
-            "includeExactDuplicates": { "type": "boolean", "description": "Include locally detected exact-URL duplicates in removals (default true)" },
+            "includeExactDuplicates": { "type": "boolean", "description": "When applying, also remove exact-URL duplicates (default true). Review always lists them." },
             "updates": {
                 "type": "array",
                 "items": {
@@ -81,6 +82,14 @@ impl McpServer {
     pub fn with_agent_sign_in(mut self, agent_sign_in: AgentSignIn) -> Self {
         self.agent_sign_in = Some(agent_sign_in);
         self
+    }
+
+    /// The library without the workspaces kept out of AI. Every tool reads
+    /// through this, so none can mention or reach a hidden one.
+    fn read_visible(&mut self) -> Result<LibraryState, LibraryError> {
+        let mut state = self.library.read()?;
+        state.data = state.data.visible_to_ai();
+        Ok(state)
     }
 
     pub fn library(&self) -> &Library {
@@ -163,6 +172,10 @@ impl McpServer {
                     .to_string()
             })
             .unwrap_or_default();
+        // Only shown to the user, so a busy database must not stop the app.
+        if let Err(err) = self.library.record_ai_client(&self.client_name) {
+            eprintln!("Could not record the connection: {err}");
+        }
         let requested = params
             .get("protocolVersion")
             .and_then(Value::as_str)
@@ -173,9 +186,9 @@ impl McpServer {
             "2024-11-05"
         };
         let write_mode = if self.allow_writes {
-            "Direct writes (--allow-writes) and staged review are both enabled."
+            "Direct writes (--allow-writes) and reviewed organizing are both enabled."
         } else {
-            "Read/search and staged review are enabled (default safe mode). Use stage_organization_plan and give the user its reviewUrl."
+            "Reading and reviewed organizing are enabled (default safe mode). The user approves every change."
         };
         json!({
             "protocolVersion": protocol,
@@ -188,7 +201,7 @@ impl McpServer {
                 "version": crate::VERSION
             },
             "instructions": format!(
-                "TabLibrary local MCP server.\n{write_mode}\nWorkflow: list_workspaces -> get_workspace_summary -> get_workspace_pages (paginated) -> stage_organization_plan.\n\n{CATEGORIZATION_GUIDELINES}"
+                "TabLibrary local MCP server.\n{write_mode}\nTo organize: call next_organize_batch, answer with submit_organize_batch, and repeat until it returns a reviewUrl for the user.\n\n{RULES}"
             )
         })
     }
@@ -197,7 +210,7 @@ impl McpServer {
         let mut tools = vec![
             json!({
                 "name": "list_workspaces",
-                "description": "List all active and archived TabLibrary workspaces with page counts.",
+                "description": "List TabLibrary workspaces with page counts. Workspaces the user keeps out of AI are not listed.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {},
@@ -250,8 +263,56 @@ impl McpServer {
                 }
             }),
             json!({
+                "name": "next_organize_batch",
+                "description": "Get the next pages to organize, with the rules and approved category names. Continues the open run, or starts one for the given libraries. Nothing changes until the user approves it in TabLibrary.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "workspaceIds": { "type": "array", "items": { "type": "string" }, "description": "Libraries for a new run (default: all). Ignored while a run is open." },
+                        "scope": { "type": "string", "enum": ["new", "all"], "description": "For a new run: only pages in Inbox and Needs Review (new, default), or every page (all)" },
+                        "note": { "type": "string", "description": "For a new run: the user's own guidance" }
+                    },
+                    "additionalProperties": false
+                }
+            }),
+            json!({
+                "name": "submit_organize_batch",
+                "description": "Answer a batch from next_organize_batch. Returns any invalid items to correct and send again, the progress, and a reviewUrl once every page has an answer.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "pages": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "id": { "type": "string" },
+                                    "category": { "type": ["string", "null"], "description": "null when nothing fits" },
+                                    "tags": { "type": "array", "items": { "type": "string" } },
+                                    "remove": { "type": "boolean" },
+                                    "duplicateOf": { "type": "string", "description": "id of the page this one repeats" },
+                                    "reason": { "type": "string" }
+                                },
+                                "required": ["id"]
+                            }
+                        },
+                        "sameNames": {
+                            "type": "array",
+                            "description": "Local categories that mean the same as a shared one",
+                            "items": {
+                                "type": "object",
+                                "properties": { "name": { "type": "string" }, "same": { "type": "string" } },
+                                "required": ["name", "same"]
+                            }
+                        }
+                    },
+                    "required": ["pages"],
+                    "additionalProperties": false
+                }
+            }),
+            json!({
                 "name": "stage_organization_plan",
-                "description": "Validate an organization patch plan and save it as a staged draft for user review in the TabLibrary UI. Never mutates live pages directly.",
+                "description": "Send a finished plan for one workspace to the user for review. Prefer next_organize_batch, which hands out the pages. Never changes pages directly.",
                 "inputSchema": organization_plan_schema()
             }),
         ];
@@ -259,7 +320,7 @@ impl McpServer {
         if self.allow_writes {
             tools.push(json!({
                 "name": "apply_organization_plan",
-                "description": "Validate and apply an organization patch plan directly to a workspace after creating a labeled rollback snapshot (--allow-writes mode).",
+                "description": "Apply filing into existing category names directly, after saving a restore point (--allow-writes mode). New category names and suggested removals wait for the user's review.",
                 "inputSchema": organization_plan_schema()
             }));
             tools.push(json!({
@@ -327,6 +388,8 @@ impl McpServer {
             "get_workspace_summary" => self.tool_get_workspace_summary(&args),
             "get_workspace_pages" => self.tool_get_workspace_pages(&args),
             "search_pages" => self.tool_search_pages(&args),
+            "next_organize_batch" => self.tool_next_organize_batch(&args),
+            "submit_organize_batch" => self.tool_submit_organize_batch(&args),
             "stage_organization_plan" => self.tool_stage_organization_plan(&args),
             "sign_in_to_page" => self.tool_sign_in_to_page(&args),
             "get_sign_in_status" => self.tool_get_sign_in_status(&args),
@@ -380,10 +443,10 @@ impl McpServer {
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty());
+        let state = self.read_visible()?;
         let agent_sign_in = self.agent_sign_in.as_ref().ok_or_else(|| {
             LibraryError::Validation("Agent sign-in is unavailable in this MCP server.".into())
         })?;
-        let state = self.library.read()?;
         let agent = if self.client_name.is_empty() {
             "An AI agent"
         } else {
@@ -405,14 +468,16 @@ impl McpServer {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .ok_or_else(|| LibraryError::Validation("requestId is required.".into()))?;
+        let state = self.read_visible()?;
         let agent_sign_in = self.agent_sign_in.as_ref().ok_or_else(|| {
             LibraryError::Validation("Agent sign-in is unavailable in this MCP server.".into())
         })?;
+        agent_sign_in.check_visible(&state.data, request_id)?;
         agent_sign_in.wait(request_id, sign_in::WAIT_PER_CALL)
     }
 
     fn tool_list_workspaces(&mut self) -> Result<Value, LibraryError> {
-        let state = self.library.read()?;
+        let state = self.read_visible()?;
         let doc = &state.data;
         let list: Vec<Value> = doc
             .workspaces
@@ -437,7 +502,7 @@ impl McpServer {
             .get("workspaceId")
             .and_then(Value::as_str)
             .ok_or_else(|| LibraryError::Validation("workspaceId is required.".into()))?;
-        let state = self.library.read()?;
+        let state = self.read_visible()?;
         let ws = state.data.workspace(handle)?;
         let ws_tabs: Vec<&Page> = state.data.workspace_pages(&ws.id).collect();
 
@@ -474,7 +539,8 @@ impl McpServer {
             "categories": categories.into_iter().map(|(name, count)| json!({ "name": name, "count": count })).collect::<Vec<_>>(),
             "topTags": top_tags.into_iter().map(|(tag, count)| json!({ "tag": tag, "count": count })).collect::<Vec<_>>(),
             "domainClusters": domain_clusters.into_iter().map(|(host, count)| json!({ "host": host, "count": count })).collect::<Vec<_>>(),
-            "guidelines": CATEGORIZATION_GUIDELINES
+            "sharedCategories": organize::shared_list(&state.data),
+            "guidelines": RULES
         }))
     }
     fn tool_get_workspace_pages(&mut self, args: &Value) -> Result<Value, LibraryError> {
@@ -502,7 +568,7 @@ impl McpServer {
             .unwrap_or(150)
             .clamp(1, 250) as usize;
 
-        let state = self.library.read()?;
+        let state = self.read_visible()?;
         let ws = state.data.workspace(handle)?;
         let ws_tabs: Vec<&Page> = state.data.workspace_pages(&ws.id).collect();
 
@@ -566,7 +632,7 @@ impl McpServer {
             ..PageSearch::default()
         };
 
-        let state = self.library.read()?;
+        let state = self.read_visible()?;
         let ws_names = workspace_names(&state.data);
         let group_names = group_names_map(&state.data);
         let hits = search_pages(&state.data, &search);
@@ -590,101 +656,201 @@ impl McpServer {
         }))
     }
 
-    fn tool_stage_organization_plan(&mut self, args: &Value) -> Result<Value, LibraryError> {
-        let handle = args
-            .get("workspaceId")
-            .and_then(Value::as_str)
-            .ok_or_else(|| LibraryError::Validation("workspaceId is required.".into()))?;
-        let include_exact = args
-            .get("includeExactDuplicates")
-            .and_then(Value::as_bool)
-            .unwrap_or(true);
+    fn review_url(&self, run_id: &str) -> String {
+        format!("http://localhost:{}/organize/{run_id}", self.port)
+    }
 
-        let state = self.library.read()?;
-        let ws = state.data.workspace(handle)?;
-        let (ws_id, ws_name) = (ws.id.as_str(), ws.name.as_str());
-        let ws_tabs: Vec<&Page> = state.data.workspace_pages(ws_id).collect();
+    fn open_run(&mut self) -> Result<(LibraryDocument, Option<Run>), LibraryError> {
+        let (doc, runs) = organize::load_runs(&mut self.library)?;
+        let open = runs.into_iter().find(|run| run.kind == RunKind::Batches);
+        Ok((doc, open))
+    }
 
-        let validated = validate_mcp_plan(&ws_tabs, args, include_exact)?;
-        let summary = validated
-            .get("summary")
-            .and_then(Value::as_str)
-            .unwrap_or("MCP organization plan");
-        let staged = self.library.stage_plan(ws_id, summary, &validated)?;
-
-        let updates_count = validated["updates"]
-            .as_array()
-            .map(|a| a.len())
-            .unwrap_or(0);
-        let removals_count = validated["removals"]
-            .as_array()
-            .map(|a| a.len())
-            .unwrap_or(0);
-        let mut review = Url::parse(&format!("http://localhost:{}/", self.port))
-            .map_err(|err| LibraryError::Other(err.to_string()))?;
-        if let Ok(mut segments) = review.path_segments_mut() {
-            segments.clear();
-            segments.push("ws");
-            segments.push(ws_id);
-            segments.push("plans");
-            segments.push(&staged.id);
+    /// Adds the review link once every page has an answer.
+    fn run_status(&self, progress: &Progress) -> Value {
+        let mut out = json!({
+            "progress": {
+                "answered": progress.answered,
+                "total": progress.total,
+                "libraries": progress.libraries
+            },
+            "complete": progress.ready
+        });
+        if progress.ready {
+            out["reviewUrl"] = json!(self.review_url(&progress.id));
+            out["message"] = json!(
+                "Every page has an answer. Give the user the reviewUrl to approve the changes."
+            );
         }
-        let review_url = review.to_string();
+        out
+    }
 
+    fn tool_next_organize_batch(&mut self, args: &Value) -> Result<Value, LibraryError> {
+        let (mut doc, open) = self.open_run()?;
+        let run = match open {
+            Some(run) => run,
+            None => {
+                let ids: Option<Vec<String>> = match args.get("workspaceIds") {
+                    None | Some(Value::Null) => None,
+                    Some(ids) => Some(serde_json::from_value(ids.clone()).map_err(|_| {
+                        LibraryError::Validation("workspaceIds must be a list of text.".into())
+                    })?),
+                };
+                let scope: Scope = match args.get("scope") {
+                    None | Some(Value::Null) => Scope::New,
+                    Some(scope) => serde_json::from_value(scope.clone()).map_err(|_| {
+                        LibraryError::Validation("scope must be \"new\" or \"all\".".into())
+                    })?,
+                };
+                let note = args.get("note").and_then(Value::as_str).unwrap_or("");
+                let run =
+                    organize::start_run(&mut self.library, ids.as_deref(), scope, note, false)?;
+                doc = self.library.read()?.data;
+                run
+            }
+        };
+        let mut out = self.run_status(&organize::progress(&doc, &run));
+        if let Some(batch) = organize::next_batch(&doc, &run) {
+            out["instructions"] = json!(organize::batch_instructions());
+            out["batch"] = batch;
+        }
+        Ok(out)
+    }
+
+    fn tool_submit_organize_batch(&mut self, args: &Value) -> Result<Value, LibraryError> {
+        let (doc, open) = self.open_run()?;
+        let run = open.ok_or_else(|| {
+            LibraryError::NotFound(
+                "No organize run is open. Call next_organize_batch first.".into(),
+            )
+        })?;
+        let body = args.as_object().cloned().unwrap_or_default();
+        let checked = organize::submit(&mut self.library, &doc, &run, &body)?;
+        let run = self.library.run(&run.id)?;
+        let mut out = self.run_status(&organize::progress(&doc, &run));
+        out["result"] = serde_json::to_value(&checked)?;
+        if !checked.invalid.is_empty() {
+            out["message"] = json!("Correct the items in result.invalid and submit those again.");
+        }
+        Ok(out)
+    }
+
+    fn tool_stage_organization_plan(&mut self, args: &Value) -> Result<Value, LibraryError> {
+        let (doc, _, checked, run) = self.checked_plan(args)?;
+        let ws = doc.workspace(plan_workspace(args)?)?;
+        if run.pages.is_empty() {
+            return Err(rejected_plan(&checked));
+        }
+        let review = build_review(&doc, Some(&run), None);
+        let staged = self
+            .library
+            .create_run(RunKind::Plan, &run.note, run.pages, false)?;
         Ok(json!({
             "staged": true,
             "planId": staged.id,
-            "workspaceId": ws_id,
-            "workspaceName": ws_name,
-            "summary": summary,
-            "updatesCount": updates_count,
-            "removalsCount": removals_count,
-            "unchangedCount": validated["unchangedCount"],
-            "reviewUrl": review_url
+            "workspaceId": ws.id,
+            "workspaceName": ws.name,
+            "updatesCount": review.filing_count(),
+            "removalsCount": review.suggested_removals.len() + review.exact_duplicates.len(),
+            "newCategories": review.new_category_names(),
+            "noClearFitCount": review.no_clear_fit.len(),
+            "invalid": checked.invalid,
+            "corrected": checked.corrected,
+            "reviewUrl": self.review_url(&staged.id)
         }))
     }
 
+    /// Checks a one-workspace plan without saving it.
+    fn checked_plan(
+        &mut self,
+        args: &Value,
+    ) -> Result<(LibraryDocument, String, Checked, Run), LibraryError> {
+        let state = self.library.read()?;
+        let visible = state.data.visible_to_ai();
+        let ws_id = &active_library(&visible, plan_workspace(args)?)?.id;
+        let body = args.as_object().cloned().unwrap_or_default();
+        let (pages, checked) = organize::plan_answers(&state.data, ws_id, &body)?;
+        let run = Run {
+            id: String::new(),
+            kind: RunKind::Plan,
+            created_at: String::new(),
+            note: args
+                .get("summary")
+                .and_then(Value::as_str)
+                .map(|summary| crate::organizer::truncate_chars(summary.trim(), 280))
+                .unwrap_or_default(),
+            pages,
+            same_names: Vec::new(),
+        };
+        Ok((state.data, state.version, checked, run))
+    }
+
     fn tool_apply_organization_plan(&mut self, args: &Value) -> Result<Value, LibraryError> {
-        let handle = args
-            .get("workspaceId")
-            .and_then(Value::as_str)
-            .ok_or_else(|| LibraryError::Validation("workspaceId is required.".into()))?;
+        let (mut doc, version, checked, run) = self.checked_plan(args)?;
+        let ws = doc.workspace(plan_workspace(args)?)?;
+        let (ws_id, ws_name) = (ws.id.clone(), ws.name.clone());
+        if run.pages.is_empty() && !checked.invalid.is_empty() {
+            return Err(rejected_plan(&checked));
+        }
+        // Built for the workspace, so its duplicates count without any update.
+        let mut review = build_review(&doc, None, Some(std::slice::from_ref(&ws_id)));
+        if !run.pages.is_empty() {
+            review = build_review(&doc, Some(&run), None);
+        }
         let include_exact = args
             .get("includeExactDuplicates")
             .and_then(Value::as_bool)
             .unwrap_or(true);
-
-        let state = self.library.read()?;
-        let ws = state.data.workspace(handle)?;
-        let (ws_id, ws_name) = (ws.id.as_str(), ws.name.as_str());
-        let ws_tabs: Vec<&Page> = state.data.workspace_pages(ws_id).collect();
-
-        let validated = validate_mcp_plan(&ws_tabs, args, include_exact)?;
-        let (next_doc, updated_count, removed_count) =
-            apply_validated_plan(&state.data, ws_id, &validated)?;
-        if updated_count == 0 && removed_count == 0 {
-            return Ok(json!({
-                "applied": false,
-                "workspaceId": ws_id,
-                "updatedCount": 0,
-                "removedCount": 0,
-                "message": "No changes needed."
-            }));
-        }
-
-        let snap_label = format!("Before MCP organize · {ws_name}");
-        let saved = self
-            .library
-            .save_with_label(&next_doc, &state.version, Some(&snap_label))?;
-        Ok(json!({
-            "applied": true,
+        let decisions = Decisions {
+            pages: review
+                .filing
+                .iter()
+                .flat_map(|group| &group.pages)
+                .map(|item| item.library_id.clone())
+                .collect(),
+            remove: review
+                .exact_duplicates
+                .iter()
+                .filter(|_| include_exact)
+                .map(|item| item.library_id.clone())
+                .collect(),
+            ..Decisions::default()
+        };
+        let applied = apply_review(&mut doc, &review, &decisions)?;
+        let mut out = json!({
+            "applied": !applied.is_empty(),
             "workspaceId": ws_id,
             "workspaceName": ws_name,
-            "updatedCount": updated_count,
-            "removedCount": removed_count,
-            "snapshotId": saved.snapshot_id,
-            "summary": validated["summary"]
-        }))
+            "updatedCount": applied.filed,
+            "removedCount": applied.removed,
+            "noClearFitCount": review.no_clear_fit.len(),
+            "invalid": checked.invalid,
+            "corrected": checked.corrected
+        });
+        if !applied.is_empty() {
+            let label = format!("Before MCP organize · {ws_name}");
+            let saved = self.library.save_with_label(&doc, &version, Some(&label))?;
+            out["snapshotId"] = json!(saved.snapshot_id);
+        }
+
+        // New names and removals the AI chose are the person's to approve.
+        let waiting = review.needs_approval();
+        let pages: Vec<_> = run
+            .pages
+            .into_iter()
+            .filter(|page| {
+                waiting.contains(page.library_id.as_str()) && doc.page(&page.library_id).is_some()
+            })
+            .collect();
+        if !pages.is_empty() {
+            out["waitingForReview"] = json!(pages.len());
+            let staged = self
+                .library
+                .create_run(RunKind::Plan, &run.note, pages, false)?;
+            out["newCategories"] = json!(review.new_category_names());
+            out["reviewUrl"] = json!(self.review_url(&staged.id));
+        }
+        Ok(out)
     }
 
     fn tool_add_page(&mut self, args: &Value) -> Result<Value, LibraryError> {
@@ -702,11 +868,14 @@ impl McpServer {
         }
         let request = NewPage::from_json(obj)?;
         ensure_web_url(&request.url)?;
+        let state = self.read_visible()?;
+        let ws_id = state.data.workspace(ws_id)?.id.as_str();
         let added = add_page(
             &mut self.library,
             ws_id,
             &request,
-            &[],
+            // Refuses the write if the library was kept out of AI meanwhile.
+            &[&state.version],
             "Before MCP add page",
         )?;
         Ok(json!({
@@ -721,26 +890,16 @@ impl McpServer {
         json!({
             "prompts": [{
                 "name": "organize_workspace",
-                "description": "Guided workflow to deduplicate, categorize, and tag a TabLibrary workspace via MCP.",
+                "description": "Categorize and tag saved pages in batches, then review the changes in TabLibrary.",
                 "arguments": [
                     {
                         "name": "workspace",
-                        "description": "Optional workspace name or ID (if omitted, lists workspaces first)",
+                        "description": "Optional workspace name or ID (default: all)",
                         "required": false
                     },
                     {
-                        "name": "goal",
-                        "description": "cleanup | triage | dedupe-tag | regroup (default: cleanup)",
-                        "required": false
-                    },
-                    {
-                        "name": "groupWebSearches",
-                        "description": "true or false: group kept Google/search URLs under Saved Searches (default: false)",
-                        "required": false
-                    },
-                    {
-                        "name": "flagJunkTabs",
-                        "description": "true or false: flag broken/ephemeral login, OAuth redirect, 404, and blank tabs for removal (default: true)",
+                        "name": "scope",
+                        "description": "new (Inbox and Needs Review, default) or all",
                         "required": false
                     }
                 ]
@@ -760,41 +919,27 @@ impl McpServer {
             .get("arguments")
             .cloned()
             .unwrap_or_else(|| json!({}));
-        let ws = args
-            .get("workspace")
-            .and_then(Value::as_str)
-            .unwrap_or("(ask or choose from list_workspaces)");
-        let goal = args
-            .get("goal")
-            .and_then(Value::as_str)
-            .unwrap_or("cleanup");
-        let group_searches = args
-            .get("groupWebSearches")
-            .and_then(Value::as_str)
-            .is_some_and(|v| v.eq_ignore_ascii_case("true"));
-        let flag_junk = !args
-            .get("flagJunkTabs")
-            .and_then(Value::as_str)
-            .is_some_and(|v| v.eq_ignore_ascii_case("false"));
-
-        let submit_tool = if self.allow_writes {
-            "stage_organization_plan (preferred for review) or apply_organization_plan"
-        } else {
-            "stage_organization_plan"
+        let text = |key: &str| {
+            args.get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
         };
-        let search_pref = if group_searches {
-            "Web searches preference: group kept search-engine tabs (Google, Bing, DuckDuckGo, Perplexity) under \"Saved Searches\"."
+        let target = text("workspace").map_or_else(
+            || "Libraries: all of them.".to_string(),
+            |ws| {
+                format!(
+                    "Library: {ws} (find its ID with list_workspaces and pass it in workspaceIds)."
+                )
+            },
+        );
+        let scope = if text("scope") == Some("all") {
+            "all"
         } else {
-            "Web searches preference: NEVER group search-engine tabs under \"Google\" or a generic search category; categorize each kept search page by the subject topic of its query."
+            "new"
         };
-        let junk_pref = if flag_junk {
-            "Ephemeral/junk preference: flag obvious broken SSO/login prompts, OAuth redirects, 404/Access Denied pages, or blank placeholders in removals (duplicateOf: null); keep merely old pages and tag them \"stale\"."
-        } else {
-            "Ephemeral/junk preference: do NOT flag broken/login pages for removal; only flag clear semantic duplicates."
-        };
-
         let text = format!(
-            "Organize my TabLibrary workspace.\nTarget workspace: {ws}\nGoal: {goal}\n{search_pref}\n{junk_pref}\n\nSteps:\n1. Call list_workspaces (if workspace ID is not yet known).\n2. Call get_workspace_summary to see weighted existing categories, tags, exact-URL duplicates, and domain clusters.\n3. Page through get_workspace_pages (use onlyTriage=true if goal=triage).\n4. Build updates (only changed pages) and removals following these rules:\n{CATEGORIZATION_GUIDELINES}\n- Reuse existing categories and concise lowercase tags (1-3 per page) when they fit.\n5. Submit the plan via {submit_tool} and share the reviewUrl or summary with me."
+            "Organize my TabLibrary pages.\n{target}\n\nSteps:\n1. Call next_organize_batch with scope \"{scope}\". It continues my open run if I already started one.\n2. Choose a category and tags for every page in the batch, following these rules, and send them with submit_organize_batch. Correct and resend any invalid items.\n3. Repeat until the reply has a reviewUrl, then give me that link. I approve the changes in TabLibrary.\n\n{RULES}"
         );
 
         Ok(json!({
@@ -808,6 +953,26 @@ impl McpServer {
             }]
         }))
     }
+}
+
+fn plan_workspace(args: &Value) -> Result<&str, LibraryError> {
+    args.get("workspaceId")
+        .and_then(Value::as_str)
+        .ok_or_else(|| LibraryError::Validation("workspaceId is required.".into()))
+}
+
+fn rejected_plan(checked: &Checked) -> LibraryError {
+    let reasons: Vec<String> = checked
+        .invalid
+        .iter()
+        .take(20)
+        .map(|item| format!("{}: {}", item.id, item.reason))
+        .collect();
+    LibraryError::Validation(if reasons.is_empty() {
+        "The plan changes no page.".into()
+    } else {
+        format!("No item in the plan is valid. {}", reasons.join("; "))
+    })
 }
 
 fn group_names_map(doc: &LibraryDocument) -> HashMap<i64, String> {
@@ -864,10 +1029,14 @@ pub fn run_stdio_loop(server: &mut McpServer) -> Result<(), LibraryError> {
 }
 
 pub fn render_mcp_config_snippet(exe_path: &Path, allow_writes: bool) -> String {
-    let mut args = vec!["mcp"];
+    let mut args = vec!["mcp".to_string()];
     if allow_writes {
-        args.push("--allow-writes");
+        args.push("--allow-writes".into());
     }
+    render_config(exe_path, &args)
+}
+
+fn render_config(exe_path: &Path, args: &[String]) -> String {
     let doc = json!({
         "mcpServers": {
             "tablibrary": {
@@ -877,4 +1046,71 @@ pub fn render_mcp_config_snippet(exe_path: &Path, allow_writes: bool) -> String 
         }
     });
     serde_json::to_string_pretty(&doc).unwrap_or_else(|_| "{}".into())
+}
+
+/// Ready-made setup for connecting an AI app to one running service.
+pub struct AiSetup {
+    /// The `mcpServers` JSON most apps take.
+    pub config: String,
+    /// The same as a Claude Code command.
+    pub claude_code_command: String,
+}
+
+/// `data_dir` and `port` are given only when they are not the defaults, so
+/// the app reaches the same library and links open in the same dashboard.
+pub fn ai_setup(exe_path: &Path, data_dir: Option<&Path>, port: Option<u16>) -> AiSetup {
+    let mut args = vec!["mcp".to_string()];
+    if let Some(dir) = data_dir {
+        args.extend(["--data-dir".into(), dir.display().to_string()]);
+    }
+    if let Some(port) = port {
+        args.extend(["--port".into(), port.to_string()]);
+    }
+    let command = std::iter::once(&exe_path.display().to_string())
+        .chain(&args)
+        .map(|arg| quoted(arg))
+        .collect::<Vec<_>>()
+        .join(" ");
+    AiSetup {
+        config: render_config(exe_path, &args),
+        claude_code_command: format!("claude mcp add --scope user tablibrary -- {command}"),
+    }
+}
+
+/// Quotes a shell word. Single quotes keep backslashes, `$`, and spaces as
+/// they are in PowerShell and POSIX shells alike.
+fn quoted(arg: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_./:".contains(c);
+    if arg.chars().all(plain) {
+        arg.to_string()
+    } else if cfg!(windows) {
+        format!("'{}'", arg.replace('\'', "''"))
+    } else {
+        format!("'{}'", arg.replace('\'', r"'\''"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn setup_names_a_custom_data_folder_and_port() {
+        let exe = Path::new("/Applications/My Apps/tablibrary");
+        let plain = ai_setup(exe, None, None);
+        let config: Value = serde_json::from_str(&plain.config).unwrap();
+        let entry = &config["mcpServers"]["tablibrary"];
+        assert_eq!(entry["command"], "/Applications/My Apps/tablibrary");
+        assert_eq!(entry["args"], json!(["mcp"]));
+        assert_eq!(
+            plain.claude_code_command,
+            "claude mcp add --scope user tablibrary -- '/Applications/My Apps/tablibrary' mcp"
+        );
+        let custom = ai_setup(exe, Some(Path::new("/data")), Some(9000));
+        let config: Value = serde_json::from_str(&custom.config).unwrap();
+        assert_eq!(
+            config["mcpServers"]["tablibrary"]["args"],
+            json!(["mcp", "--data-dir", "/data", "--port", "9000"])
+        );
+    }
 }

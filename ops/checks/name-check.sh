@@ -18,7 +18,6 @@ hits="$(
     grep -v \
       -e '"tab-library-view-prefs"' \
       -e '"tab-library-extension-id"' \
-      -e '"tab-library-org-note:"' \
       -e '^product/decisions/README\.md:[0-9]*:| \[and\.261124\.mcp-server\.md\]' ||
     true
 )"

@@ -17,6 +17,7 @@ import {
   SYSTEM_TARGET_VALUE,
 } from "../open-targets.js";
 import { REVIEW_CATEGORY as REVIEW } from "../query.js";
+import { matchSharedCategory, sharedCategories } from "../shared-categories.js";
 import { renderBrowserPermissionNote } from "./browser-profiles.js";
 import { workspacePinnedCategories } from "./categories.js";
 import { handleForm, save, showDialog } from "./data.js";
@@ -116,7 +117,18 @@ export function canonicalEditorCategory(workspaceId, rawName) {
   const match = editorCategoriesForWorkspace(workspaceId).find((item) =>
     item.name.toLowerCase() === lower
   );
-  return match ? match.name : trimmed;
+  if (match) return match.name;
+  // Another name for a shared category is only suggested, so it stays as typed.
+  const shared = matchSharedCategory(state.data, trimmed);
+  return shared?.name.toLowerCase() === lower ? shared.name : trimmed;
+}
+
+/** Shared categories this library has no pages in yet. */
+function unusedSharedCategories(cats) {
+  const used = new Set(cats.map((item) => item.name.toLowerCase()));
+  return sharedCategories(state.data)
+    .filter((item) => !used.has(item.name.toLowerCase()))
+    .map(({ name }) => ({ name, count: "Shared" }));
 }
 
 function updateEditorSaveState() {
@@ -156,7 +168,13 @@ function updateEditorCategoryField() {
   );
 
   const hint = $("page-category-hint");
-  if (val && !exact) {
+  const shared = !exact && matchSharedCategory(state.data, val);
+  if (shared) {
+    hint.textContent = shared.name.toLowerCase() === val.toLowerCase()
+      ? "Shared category"
+      : `Shared as “${shared.name}”`;
+    hint.classList.remove("is-muted");
+  } else if (val && !exact) {
     hint.textContent = ws && state.workspaces.length > 1
       ? `+ New in ${ws.name}`
       : "+ New category";
@@ -312,10 +330,15 @@ function renderEditorCategoryPopover() {
     return btn;
   };
 
+  const unusedShared = unusedSharedCategories(cats);
+  const sharedMatch = matchSharedCategory(state.data, query);
   let filtered = cats;
   if (editorCombo.filtering && queryLower) {
-    filtered = cats
-      .filter((item) => item.name.toLowerCase().includes(queryLower))
+    filtered = [...cats, ...unusedShared]
+      .filter((item) =>
+        item.name.toLowerCase().includes(queryLower) ||
+        item.name === sharedMatch?.name
+      )
       .sort((a, b) => {
         const aPrefix = a.name.toLowerCase().startsWith(queryLower) ? 0 : 1;
         const bPrefix = b.name.toLowerCase().startsWith(queryLower) ? 0 : 1;
@@ -365,7 +388,12 @@ function renderEditorCategoryPopover() {
     }
   }
 
-  const exactExists = cats.some((item) =>
+  if (!queryLower && unusedShared.length) {
+    nodes.push(el("div", "cat-group-label", "Shared categories"));
+    for (const item of unusedShared) nodes.push(createOptionEl(item, ""));
+  }
+
+  const exactExists = [...cats, ...unusedShared].some((item) =>
     item.name.toLowerCase() === activeLower
   );
   if (rawVal && !exactExists) {

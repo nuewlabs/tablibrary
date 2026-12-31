@@ -4,6 +4,7 @@
 // Loading and saving the library, site icons, and open-tab status.
 
 import { canonicalUrlKey } from "../organizer.js";
+import { sharedCategories } from "../shared-categories.js";
 import { el, openableHost, toast } from "./dom.js";
 import { restoreSnapshot } from "./history.js";
 import { updateSelection } from "./import.js";
@@ -12,7 +13,8 @@ import {
   savedExtensionId,
   sendExtensionMessage,
 } from "./opening.js";
-import { updateOrgApplyButton } from "./organize.js";
+import { updateReviewApply } from "./organize-review.js";
+import { loadOrganizeRuns } from "./organize-runs.js";
 import { loadCredentialStatus } from "./page-pane.js";
 import { closeSuggest, focusSearch } from "./palette.js";
 import { render } from "./render.js";
@@ -22,7 +24,6 @@ import {
   effectiveQuery,
   findLibraryByToken,
 } from "./search.js";
-import { loadStagedPlans } from "./staged-plans.js";
 import { $, ALL_WORKSPACES, state } from "./state.js";
 import { updateDeleteWorkspaceButton } from "./workspace-dialogs.js";
 import {
@@ -80,7 +81,12 @@ export function syncWorkspaceSelection({ pushHistory = false } = {}) {
     : "TabLibrary";
 
   $("category-options").replaceChildren(
-    ...[...new Set(state.tabs.map((tab) => tab.category))].sort().map(
+    ...[
+      ...new Set([
+        ...state.tabs.map((tab) => tab.category),
+        ...sharedCategories(state.data).map((item) => item.name),
+      ]),
+    ].sort().map(
       (name) => {
         const option = el("option");
         option.value = name;
@@ -114,7 +120,6 @@ export function switchWorkspace(
   state.selected = 0;
   syncWorkspaceSelection({ pushHistory });
   render();
-  loadStagedPlans().catch((err) => console.error(err));
   $("main").scrollTop = 0;
   focusSearch();
 }
@@ -146,7 +151,7 @@ export function setBusy(busy) {
   }
   updateDeleteWorkspaceButton();
   if ($("import-dialog").open) updateSelection();
-  if ($("organize-dialog").open) updateOrgApplyButton();
+  if ($("organize-dialog").open) updateReviewApply();
 }
 
 async function checkHealth() {
@@ -218,7 +223,7 @@ export async function load() {
   setData(result);
   $("error-banner").hidden = true;
   render();
-  loadStagedPlans().catch((err) => console.error(err));
+  loadOrganizeRuns().catch((err) => console.error(err));
   loadBrowsers().catch((err) => console.error(err));
   loadCredentialStatus().catch((err) => console.error(err));
   loadSiteIcons()
@@ -340,6 +345,7 @@ export async function save(
         "The library changed somewhere else. Reload to get the latest version, then try again.",
     });
     applySavedLibrary(result, message, { undoable });
+    return result;
   } finally {
     setBusy(false);
   }

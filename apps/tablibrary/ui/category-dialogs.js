@@ -16,6 +16,12 @@ import {
   SYSTEM_TARGET_VALUE,
   transferCategoryOpenTarget,
 } from "../open-targets.js";
+import {
+  isSharedCategory,
+  matchSharedCategory,
+  renameCategoryMetadata,
+  updateSharedCategory,
+} from "../shared-categories.js";
 import { renderBrowserPermissionNote } from "./browser-profiles.js";
 import {
   isCategoryPinnedInWorkspace,
@@ -29,6 +35,7 @@ import { currentCategory } from "./page-editor.js";
 import { singleEffectiveWorkspace } from "./palette.js";
 import { render } from "./render.js";
 import { syncUrl } from "./routing.js";
+import { describeRenameEverywhere } from "./shared-categories.js";
 import { $, NEW_WORKSPACE_OPTION, state } from "./state.js";
 import { slugifyWorkspaceId, workspaceById } from "./workspaces.js";
 
@@ -36,6 +43,35 @@ export function truncateSnapshotLabel(label, max = 120) {
   const chars = [...label];
   if (chars.length <= max) return label;
   return `${chars.slice(0, max - 1).join("")}…`;
+}
+
+/**
+ * Whether the open dialog can rename a shared category in every library: the
+ * category stays in its library, and the new name is not another shared one.
+ */
+function canRenameEverywhere(from, name, movingLib) {
+  if (movingLib || !name || name === from) return false;
+  if (!isSharedCategory(state.data, from)) return false;
+  const match = matchSharedCategory(state.data, name);
+  return !match || match.name === from;
+}
+
+function renamesEverywhere() {
+  return !$("rename-scope").hidden &&
+    $("rename-form").elements["rename-scope"].value === "everywhere";
+}
+
+/** Offers the shared name when the typed one means the same category. */
+function renderSharedNameHint(name) {
+  const match = matchSharedCategory(state.data, name);
+  const show = Boolean(match) && match.name !== name &&
+    match.name !== state.renamingCategory;
+  $("rename-shared-hint").hidden = !show;
+  if (!show) return;
+  $("rename-shared-text").textContent =
+    `“${name}” is the shared category “${match.name}”.`;
+  $("rename-use-shared").textContent = "Use that name";
+  $("rename-use-shared").dataset.name = match.name;
 }
 
 export function updateRenameDialogState() {
@@ -73,6 +109,12 @@ export function updateRenameDialogState() {
       tab.workspaceId === destVal && tab.category === name
     );
 
+  $("rename-scope").hidden = !canRenameEverywhere(from, name, movingLib);
+  $("rename-scope-library").textContent = `Only in “${
+    sourceWs?.name || "this library"
+  }”, where it becomes local`;
+  renderSharedNameHint(name);
+
   const saveBtn = $("rename-save");
   const note = $("rename-note");
   if (isNewWs) {
@@ -97,6 +139,9 @@ export function updateRenameDialogState() {
           sourceWs?.name || "current"
         }” to “${destWs.name}”.`;
     }
+  } else if (renamesEverywhere()) {
+    saveBtn.textContent = "Rename everywhere";
+    note.textContent = describeRenameEverywhere(from, name);
   } else if (renamingCat && destHasCat) {
     saveBtn.textContent = "Merge categories";
     note.textContent =
@@ -261,6 +306,7 @@ export function openEditCategoryDialog(
     currentCatSetting === null && !normalizeOpenTarget(ws?.openTarget);
   renderBrowserPermissionNote($("cat-open-target-note"));
   $("rename-error").textContent = "";
+  $("rename-form").elements["rename-scope"].value = "everywhere";
   updateRenameDialogState();
   showDialog("rename-dialog");
   if (focusOpensIn && !$("cat-open-target-wrap").hidden) {
@@ -282,6 +328,14 @@ export function initCategoryDialogs() {
   $("category-new-ws-name").addEventListener("input", updateRenameDialogState);
 
   $("cat-open-target").addEventListener("change", updateRenameDialogState);
+
+  $("rename-scope").addEventListener("change", updateRenameDialogState);
+
+  $("rename-use-shared").addEventListener("click", (event) => {
+    $("category-name").value = event.currentTarget.dataset.name;
+    updateRenameDialogState();
+    $("category-name").focus();
+  });
 
   handleForm("rename-form", "rename-dialog", "rename-error", async () => {
     const from = state.renamingCategory || currentCategory();
@@ -311,6 +365,7 @@ export function initCategoryDialogs() {
     }
 
     const wasFiltered = state.categories.includes(from);
+    const everywhere = renamesEverywhere();
     const next = structuredClone(state.data);
     let destWsId = destVal;
     let destWsName = "";
@@ -364,49 +419,32 @@ export function initCategoryDialogs() {
 
     const srcWsObj = next.workspaces.find((ws) => ws.id === sourceWsId);
     const dstWsObj = next.workspaces.find((ws) => ws.id === destWsId);
-    transferCategoryOpenTarget(srcWsObj, dstWsObj, from, name, {
-      mergedIntoExisting,
-      nextSetting: nextCatSetting,
-    });
-    if (srcWsObj && Array.isArray(srcWsObj.categoryOrder)) {
-      if (!movingLib) {
-        srcWsObj.categoryOrder = [
-          ...new Set(
-            srcWsObj.categoryOrder.map((c) => (c === from ? name : c)),
-          ),
-        ];
-      } else {
-        srcWsObj.categoryOrder = srcWsObj.categoryOrder.filter((c) =>
-          c !== from
-        );
-      }
+    const transfer = { mergedIntoExisting, nextSetting: nextCatSetting };
+    if (!movingLib) {
+      renameCategoryMetadata(srcWsObj, from, name, transfer);
+    } else {
+      transferCategoryOpenTarget(srcWsObj, dstWsObj, from, name, transfer);
+    }
+    // This library is renamed above, with the profile chosen in the dialog.
+    if (everywhere) updateSharedCategory(next, from, { name });
+    if (movingLib && srcWsObj && Array.isArray(srcWsObj.categoryOrder)) {
+      srcWsObj.categoryOrder = srcWsObj.categoryOrder.filter((c) => c !== from);
     }
     if (movingLib && dstWsObj && Array.isArray(dstWsObj.categoryOrder)) {
       if (!dstWsObj.categoryOrder.includes(name)) {
         dstWsObj.categoryOrder.push(name);
       }
     }
-    const wasPinnedInSrc = isCategoryPinnedInWorkspace(srcWsObj, from);
-    if (wasPinnedInSrc && srcWsObj) {
-      if (!movingLib) {
-        srcWsObj.pinnedCategories = [
-          ...new Set(
-            workspacePinnedCategories(srcWsObj).map((c) =>
-              c === from ? name : c
-            ),
-          ),
-        ];
-      } else {
-        const remaining = workspacePinnedCategories(srcWsObj).filter((c) =>
-          c !== from
-        );
-        if (remaining.length) srcWsObj.pinnedCategories = remaining;
-        else delete srcWsObj.pinnedCategories;
-        if (dstWsObj) {
-          const dstPinned = workspacePinnedCategories(dstWsObj);
-          if (!dstPinned.includes(name)) {
-            dstWsObj.pinnedCategories = [...dstPinned, name];
-          }
+    if (movingLib && isCategoryPinnedInWorkspace(srcWsObj, from)) {
+      const remaining = workspacePinnedCategories(srcWsObj).filter((c) =>
+        c !== from
+      );
+      if (remaining.length) srcWsObj.pinnedCategories = remaining;
+      else delete srcWsObj.pinnedCategories;
+      if (dstWsObj) {
+        const dstPinned = workspacePinnedCategories(dstWsObj);
+        if (!dstPinned.includes(name)) {
+          dstWsObj.pinnedCategories = [...dstPinned, name];
         }
       }
     }
@@ -416,6 +454,8 @@ export function initCategoryDialogs() {
       ? `Created “${destWsName}” and moved “${name}” (${countText})`
       : movingLib
       ? `Moved “${name}” to “${destWsName}” (${countText})`
+      : everywhere
+      ? `Renamed to ${name} in every library`
       : renamingCat
       ? `Renamed to ${name}`
       : `Updated “${name}”`;
@@ -426,7 +466,11 @@ export function initCategoryDialogs() {
           : `Before moving “${from}” → ${destWsName}`,
       )
       : renamingCat
-      ? truncateSnapshotLabel(`Before renaming “${from}” → “${name}”`)
+      ? truncateSnapshotLabel(
+        `Before renaming “${from}” → “${name}”${
+          everywhere ? " everywhere" : ""
+        }`,
+      )
       : truncateSnapshotLabel(`Before updating “${from}”`);
 
     await save(next, toastMsg, { snapshotLabel, undoable: true });

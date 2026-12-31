@@ -159,6 +159,15 @@ paths:
   customize pin order in **Order categories**. When **All libraries** is
   selected, pinned categories lead in ascending library-name order followed by
   each library's pin order, styled with a pin glyph and subtle accent border.
+- **Shared categories:** Sharing controls appear only with two or more
+  libraries. A shared category shows a small share glyph beside its title; its
+  menu holds one sharing action, and **Shared categories…** in the Libraries tab
+  and Commands opens the list. Renames state how many pages and libraries
+  change before saving.
+- **Organize:** One **Organize…** command opens every organizing flow. A run
+  starts with few choices and good defaults, and its review groups changes
+  (Names, New, Filing, Cleanup) with one checkbox per group that opens to its
+  pages. The banner for a finished run shows in every view.
 - **Ordering scope:** Clicking a category title filters to that category's page
   list. The category menu does not repeat the Filter action. The library-bar
   ordering icon enters temporary drag-and-arrow page ordering for that category,

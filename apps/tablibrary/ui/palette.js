@@ -21,6 +21,7 @@ import {
   saveOpenPages,
 } from "./opening.js";
 import { openReorderCategoriesDialog } from "./ordering.js";
+import { openConnectAiDialog } from "./connect-ai.js";
 import { openOrganizeDialog } from "./organize.js";
 import { openEditor } from "./page-editor.js";
 import {
@@ -42,6 +43,11 @@ import {
   resetAllFilters,
   setSelectedLibraries,
 } from "./search.js";
+import {
+  canShareCategories,
+  openSharedCategoriesDialog,
+} from "./shared-categories.js";
+import { openSimilarNamesDialog } from "./similar-names.js";
 import { $, ALL_WORKSPACES, IS_MAC, MOD_KEY, state } from "./state.js";
 import { backUpVaultNow } from "./vault-backup.js";
 import { openVaultDeletedDialog } from "./vault-deleted.js";
@@ -350,12 +356,21 @@ function renderLibrarySuggest({ preserveIndex = false } = {}) {
       ),
     );
   }
-  if (singleWs && state.tabs.length) {
+  if (canShareCategories()) {
     cmdList.append(
       makeLibCmd(
-        `Organize “${singleWs.name}” with AI…`,
+        "Shared categories…",
+        iconSvg("shared"),
+        () => openSharedCategoriesDialog(),
+      ),
+    );
+  }
+  if (state.tabs.length) {
+    cmdList.append(
+      makeLibCmd(
+        "Organize…",
         iconSvg("sparkle"),
-        () => openOrganizeDialog(),
+        () => openOrganizeDialog().catch(report),
       ),
     );
   }
@@ -681,16 +696,23 @@ function getCommandMatches(raw = state.query) {
       action: () => openReorderCategoriesDialog(editWs.id),
     });
   }
-  if (editWs && state.tabs.length) {
+  if (state.tabs.length) {
     cmds.push({
       group: "Libraries",
-      title: `Organize “${editWs.name}” with AI…`,
-      meta: "Dedupe & tag",
+      title: "Organize…",
+      meta: "Categories, tags, duplicates",
       icon: () => iconSvg("sparkle"),
       mutation: true,
-      action: () => openOrganizeDialog(),
+      action: () => openOrganizeDialog().catch(report),
     });
   }
+  cmds.push({
+    group: "Libraries",
+    title: "Connect an AI app…",
+    meta: "Search and organize",
+    icon: () => iconSvg("sparkle"),
+    action: () => openConnectAiDialog().catch(report),
+  });
   cmds.push({
     group: "Libraries",
     title: "New library…",
@@ -699,6 +721,24 @@ function getCommandMatches(raw = state.query) {
     mutation: true,
     action: () => openWorkspaceDialog(),
   });
+  cmds.push({
+    group: "Libraries",
+    title: "Similar names…",
+    meta: "Merge categories",
+    icon: () => iconSvg("merge"),
+    mutation: true,
+    action: () => openSimilarNamesDialog().catch(report),
+  });
+  if (canShareCategories()) {
+    cmds.push({
+      group: "Libraries",
+      title: "Shared categories…",
+      meta: "Same names everywhere",
+      icon: () => iconSvg("shared"),
+      mutation: true,
+      action: () => openSharedCategoriesDialog(),
+    });
+  }
   const activeLibs = activeWorkspaces();
   if (activeLibs.length >= 2) {
     cmds.push({

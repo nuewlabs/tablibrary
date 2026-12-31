@@ -17,14 +17,14 @@ use tablibrary::model::{
     DEFAULT_CATEGORY, LibraryError, load_seed_library, normalize_library, read_json_library,
 };
 use tablibrary::organizer::{
-    CATEGORIZATION_GUIDELINES, canonical_url_key, detect_domain_clusters, detect_exact_duplicates,
-    is_search_engine_host, sanitize_page_for_mcp, validate_mcp_plan,
+    canonical_url_key, detect_domain_clusters, detect_exact_duplicates, is_search_engine_host,
+    sanitize_page_for_mcp,
 };
 use tablibrary::presence::ControlledSessionMonitor;
 use tablibrary::query::{build_url_counts, filter_and_rank_tabs, parse_query, score_tab};
 use tablibrary::server::{ServerConfig, probe_health, start_server};
 use tablibrary::service::{render_launchd_plist, render_task_scheduler_xml};
-use tablibrary::storage::{Library, migrate_db};
+use tablibrary::storage::{Library, migrate_db, now_iso_utc};
 use tempfile::TempDir;
 
 /// Cases shared with the dashboard's `tests/parity_test.js`.
@@ -416,7 +416,7 @@ fn legacy_migration_creates_premigrate_backup_and_restores_history() {
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
     assert_eq!(
-        schema_version, 1,
+        schema_version, 2,
         "legacy databases are versioned once upgraded"
     );
 
@@ -513,6 +513,8 @@ fn http_api_health_assets_and_security() {
         "/ws/test-ws-1/organize",
         "/ws/test-ws-1/category/Research",
         "/ws/test-ws-1/plans/abc",
+        "/organize",
+        "/organize/abc",
         "/history",
     ] {
         let (ws_status, _, ws_body) = http_request(port, "GET", ws_path, &[], None);
@@ -1075,7 +1077,7 @@ fn history_snapshots_migration_export_restore_and_delete() {
     // Static /organizer.js is served
     let (org_status, _, org_body) = http_request(port, "GET", "/organizer.js", &[], None);
     assert_eq!(org_status, 200);
-    assert!(org_body.contains("detectExactDuplicates"));
+    assert!(org_body.contains("canonicalUrlKey"));
 
     // Read token and current state
     let (_, _, raw_lib) = http_request(port, "GET", "/api/library", &[], None);
@@ -1315,25 +1317,296 @@ fn organizer_canonical_dedup_domain_clusters_and_validation() {
     assert_eq!(sanitized["path"], "/browse/PROJ-1");
     assert_eq!(sanitized["group"], "Q4 Sprint");
     assert!(!sanitized.to_string().contains("secret"));
-    assert!(CATEGORIZATION_GUIDELINES.contains("NEVER repeat"));
-    assert!(CATEGORIZATION_GUIDELINES.contains("SSO/login"));
+}
 
-    let validated = validate_mcp_plan(
-        &tab_refs,
-        &json!({
-            "summary": "Group Jira and Rust search",
-            "updates": [
-                { "libraryId": "p1", "category": "Jira", "tags": ["#jira", "Jira", "ticket"] },
-                { "libraryId": "g1", "category": "Engineering", "tags": ["rust"] }
+#[test]
+fn a_library_kept_out_of_ai_appears_in_no_mcp_response() {
+    let dir = TempDir::new().unwrap();
+    let page = |id: &str, ws: &str, category: &str, group: i64| {
+        json!({ "libraryId": id, "workspaceId": ws, "title": format!("{id} title"),
+            "url": format!("https://{id}.example/shared"), "category": category,
+            "tags": [format!("{id}-tag")], "groupId": group })
+    };
+    let seed = normalize_library(
+        json!({
+            "schemaVersion": 1,
+            "workspaces": [
+                { "id": "open", "name": "Open", "archived": false },
+                { "id": "secret", "name": "Canary Client", "archived": false, "keepOutOfAi": true }
             ],
-            "removals": []
+            "groups": [{ "id": 5, "title": "Canary Group" }],
+            "tabs": [page("open-1", "open", "Email", -1), page("canary-1", "secret", "Canary Topic", 5)]
         }),
-        true,
+        None,
     )
     .unwrap();
-    assert_eq!(validated["updates"].as_array().unwrap().len(), 2);
-    assert_eq!(validated["removals"].as_array().unwrap().len(), 1);
-    assert_eq!(validated["removals"][0]["libraryId"], "p3-dup");
+    let library =
+        Library::open_with_seed(&dir.path().join("mcp.db"), None, None, || Ok(Some(seed))).unwrap();
+    let before = {
+        let mut library = Library::connect(&library.handle()).unwrap();
+        library.read().unwrap().version
+    };
+    let mut mcp = McpServer::new(library, 8765, true);
+    let mut call = |name: &str, arguments: Value| {
+        mcp.handle_json_rpc(
+            &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": { "name": name, "arguments": arguments } })
+            .to_string(),
+        )
+        .unwrap()
+        .to_lowercase()
+    };
+    let update = json!([{ "libraryId": "canary-1", "category": "Email" }]);
+    for (name, arguments, refused) in [
+        ("list_workspaces", json!({}), false),
+        (
+            "next_organize_batch",
+            json!({ "workspaceIds": ["secret"], "scope": "all" }),
+            true,
+        ),
+        ("next_organize_batch", json!({ "scope": "all" }), false),
+        (
+            "submit_organize_batch",
+            json!({ "pages": [{ "id": "p2" }] }),
+            false,
+        ),
+        ("search_pages", json!({ "query": "" }), false),
+        ("search_pages", json!({ "query": "canary" }), false),
+        ("search_pages", json!({ "workspaceId": "secret" }), false),
+        (
+            "get_workspace_summary",
+            json!({ "workspaceId": "open" }),
+            false,
+        ),
+        (
+            "get_workspace_pages",
+            json!({ "workspaceId": "open" }),
+            false,
+        ),
+        (
+            "get_workspace_summary",
+            json!({ "workspaceId": "secret" }),
+            true,
+        ),
+        (
+            "get_workspace_pages",
+            json!({ "workspaceId": "secret" }),
+            true,
+        ),
+        (
+            "stage_organization_plan",
+            json!({ "workspaceId": "secret", "updates": update }),
+            true,
+        ),
+        (
+            "apply_organization_plan",
+            json!({ "workspaceId": "secret", "updates": update }),
+            true,
+        ),
+        (
+            "add_page",
+            json!({ "workspaceId": "secret", "url": "https://new.example/" }),
+            true,
+        ),
+    ] {
+        let reply = call(name, arguments);
+        // A refusal names only what the caller sent.
+        assert!(
+            !reply.replace("query", "").contains("canary client"),
+            "{name}: {reply}"
+        );
+        assert!(
+            !reply.contains("canary topic") && !reply.contains("canary group"),
+            "{name}: {reply}"
+        );
+        assert!(
+            !reply.contains("canary-1 title") && !reply.contains("canary-1-tag"),
+            "{name}: {reply}"
+        );
+        assert_eq!(reply.contains("not found"), refused, "{name}: {reply}");
+    }
+    let state = mcp.library_mut().read().unwrap();
+    assert_eq!(state.version, before);
+    assert!(state.data.workspaces[1].keep_out_of_ai);
+}
+
+#[test]
+fn an_ai_app_organizes_in_batches_and_the_person_applies() {
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("run.db");
+    let mut tabs: Vec<Value> = (0..6)
+        .map(|n| {
+            json!({ "libraryId": format!("p{n}"), "workspaceId": "w", "title": format!("Page {n}"),
+                "url": format!("https://site{n}.example/"), "category": "Inbox", "tags": [], "groupId": -1 })
+        })
+        .collect();
+    tabs.push(
+        json!({ "libraryId": "dup", "workspaceId": "w", "title": "Page 0",
+        "url": "https://site0.example/?utm_source=x", "category": "Inbox", "tags": [], "groupId": -1 }),
+    );
+    let seed = normalize_library(
+        json!({ "schemaVersion": 1, "groups": [], "tabs": tabs,
+            "sharedCategories": [{ "name": "Email" }],
+            "workspaces": [{ "id": "w", "name": "Work", "archived": false }] }),
+        None,
+    )
+    .unwrap();
+    let library = Library::open_with_seed(&db_path, None, None, || Ok(Some(seed))).unwrap();
+    let mut mcp = McpServer::new(library, 8765, false);
+    let mut call = |name: &str, arguments: Value| -> Value {
+        let reply = mcp
+            .handle_json_rpc(
+                &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                    "params": { "name": name, "arguments": arguments } })
+                .to_string(),
+            )
+            .unwrap();
+        let reply: Value = serde_json::from_str(&reply).unwrap();
+        let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+        serde_json::from_str(text).unwrap_or_else(|_| json!({ "error": text }))
+    };
+    assert!(call("submit_organize_batch", json!({ "pages": [] }))["error"].is_string());
+    let first = call("next_organize_batch", json!({}));
+    assert_eq!(first["batch"]["pages"].as_array().unwrap().len(), 6);
+    assert_eq!(first["complete"], false);
+    let answers: Vec<Value> = first["batch"]["pages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .map(|(n, page)| {
+            json!({ "id": page["id"], "category": if n < 3 { "Launch" } else { "email" },
+                "tags": if n == 5 { json!("bad") } else { json!(["t"]) } })
+        })
+        .collect();
+    let sent = call("submit_organize_batch", json!({ "pages": answers }));
+    assert_eq!(sent["result"]["accepted"], 5);
+    assert_eq!(sent["complete"], false);
+    let rest = call("next_organize_batch", json!({}));
+    assert_eq!(rest["batch"]["pages"].as_array().unwrap().len(), 1);
+    assert_eq!(rest["batch"]["proposedCategories"], json!(["Launch"]));
+    let last = json!([{ "id": rest["batch"]["pages"][0]["id"], "category": "Email" }]);
+    let done = call("submit_organize_batch", json!({ "pages": last }));
+    assert_eq!(done["complete"], true);
+    let review_url = done["reviewUrl"].as_str().unwrap();
+    let run_id = review_url.rsplit('/').next().unwrap().to_string();
+    drop(mcp);
+
+    let library = Library::open(&db_path, None, None).unwrap();
+    let handle = start_server(library, ServerConfig::default()).unwrap();
+    let port = handle.port();
+    let origin = format!("http://127.0.0.1:{port}");
+    let (_, _, raw) = http_request(port, "GET", "/api/library", &[], None);
+    let raw: Value = serde_json::from_str(&raw).unwrap();
+    let auth = [
+        ("Origin", origin.as_str()),
+        ("X-Library-Token", raw["token"].as_str().unwrap()),
+        ("Content-Type", "application/json"),
+    ];
+    let post = |path: &str, body: Value| {
+        let (status, _, body) = http_request(port, "POST", path, &auth, Some(&body.to_string()));
+        (status, serde_json::from_str::<Value>(&body).unwrap())
+    };
+    // One run at a time, until it is applied or discarded.
+    let again = json!({ "workspaceIds": ["w"], "scope": "all" });
+    assert_eq!(post("/api/organize/runs", again.clone()).0, 409);
+    let (_, preview) = post("/api/organize/preview", again.clone());
+    assert_eq!(preview["pages"], 6);
+    assert_eq!(preview["exactDuplicates"], 1);
+
+    let (_, review) = post("/api/organize/review", json!({ "runId": run_id }));
+    let review = &review["review"];
+    assert_eq!(review["newCategories"][0]["name"], "Launch");
+    let ids = |pages: &Value| -> Vec<String> {
+        let pages = pages.as_array().unwrap().iter();
+        pages
+            .map(|p| p["libraryId"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let mut pages = ids(&review["filing"][0]["pages"]);
+    pages.extend(ids(&review["newCategories"][0]["pages"]));
+    let (status, applied) = post(
+        "/api/organize/apply",
+        json!({ "runId": run_id, "decisions": {
+            "newCategories": [{ "name": "Launch", "choice": "local" }],
+            "pages": pages,
+            "remove": ids(&review["exactDuplicates"])
+        } }),
+    );
+    assert_eq!(status, 200, "{applied}");
+    assert_eq!(
+        applied["applied"],
+        json!({ "renamed": 0, "filed": 6, "removed": 1, "skipped": 0 })
+    );
+    assert!(applied["library"]["snapshotId"].is_number());
+    let (_, _, status) = http_request(port, "GET", "/api/organize", &[], None);
+    assert_eq!(status, r#"{"client":null,"runs":[]}"#);
+
+    // Copy and paste runs through the same checks.
+    let (_, started) = post("/api/organize/runs", again);
+    let batch_path = format!(
+        "/api/organize/runs/{}/batch",
+        started["run"]["id"].as_str().unwrap()
+    );
+    let (_, _, batch) = http_request(port, "GET", &batch_path, &[], None);
+    assert!(batch.contains("Reply with one JSON object"));
+    let reply = "Sure: {\"pages\":[{\"id\":\"p1\",\"category\":\"Email\"},{\"id\":\"p77\"}]}";
+    let (_, checked) = post(&batch_path, json!({ "reply": reply }));
+    assert_eq!(checked["result"]["accepted"], 1);
+    assert_eq!(checked["result"]["invalid"][0]["id"], "p77");
+    assert_eq!(checked["pages"], 5);
+    assert_eq!(post(&batch_path, json!({ "reply": "sorry" })).0, 400);
+    handle.shutdown();
+    handle.join();
+}
+
+#[test]
+fn pending_plans_become_runs_when_the_database_is_upgraded() {
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("plans.db");
+    let page = |id: &str| {
+        json!({ "libraryId": id, "workspaceId": "w", "title": id, "tags": ["a"],
+            "url": format!("https://{id}.example/"), "category": "Inbox", "groupId": -1 })
+    };
+    let seed = normalize_library(
+        json!({ "schemaVersion": 1, "groups": [], "tabs": [page("one"), page("two"), page("three")],
+            "sharedCategories": [{ "name": "Email" }],
+            "workspaces": [{ "id": "w", "name": "Work", "archived": false }] }),
+        None,
+    )
+    .unwrap();
+    let library = Library::open_with_seed(&db_path, None, None, || Ok(Some(seed))).unwrap();
+    // Put the database back to how version 1 left it.
+    let plan = json!({
+        "updates": [{ "libraryId": "one", "oldCategory": "Inbox", "newCategory": "Email",
+            "oldTags": ["a"], "newTags": ["b"] }],
+        "removals": [
+            { "libraryId": "two", "reason": "Broken", "duplicateOfLibraryId": null, "source": "ai" },
+            { "libraryId": "three", "reason": "Same", "duplicateOfLibraryId": "one", "source": "exact" }
+        ]
+    });
+    let raw = library.connection();
+    raw.execute_batch(
+        "DROP TABLE organize_same_names; DROP TABLE organize_pages; DROP TABLE organize_runs;
+         CREATE TABLE staged_plans (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL,
+           created_at TEXT NOT NULL, summary TEXT NOT NULL, plan_json TEXT NOT NULL);
+         PRAGMA user_version = 1;",
+    )
+    .unwrap();
+    raw.execute(
+        "INSERT INTO staged_plans VALUES ('old-plan', 'w', ?1, 'Tidy', ?2)",
+        [now_iso_utc(), plan.to_string()],
+    )
+    .unwrap();
+    drop(library);
+
+    let mut library = Library::open(&db_path, None, None).unwrap();
+    let (doc, run) = tablibrary::organize::load_run(&mut library, "old-plan").unwrap();
+    let review = tablibrary::organize::build_review(&doc, Some(&run), None);
+    assert_eq!(review.filing[0].category, "Email");
+    assert_eq!(review.filing[0].pages[0].library_id, "one");
+    assert_eq!(review.suggested_removals[0].library_id, "two");
+    assert_eq!(review.suggested_removals.len(), 1);
 }
 
 #[test]
@@ -1391,7 +1664,7 @@ fn mcp_stdio_protocol_staged_review_and_allow_writes() {
     // initialize
     let init: Value = serde_json::from_str(
         &mcp.handle_json_rpc(
-            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","clientInfo":{"name":"Claude"}}}"#,
         )
         .unwrap(),
     )
@@ -1451,8 +1724,8 @@ fn mcp_stdio_protocol_staged_review_and_allow_writes() {
         .unwrap();
     assert!(prompt_text.contains("Gmail"));
     assert!(prompt_text.contains("Jira"));
-    assert!(prompt_text.contains("Google"));
-    assert!(prompt_text.contains("SSO/login prompts"));
+    assert!(prompt_text.contains("never by vendor"));
+    assert!(prompt_text.contains("next_organize_batch"));
 
     // stage_organization_plan persists staged draft & returns reviewUrl
     let stage_resp: Value = serde_json::from_str(
@@ -1468,7 +1741,8 @@ fn mcp_stdio_protocol_staged_review_and_allow_writes() {
                         "summary": "Group Gmail and Outlook under Email",
                         "updates": [
                             { "libraryId": "mail-1", "category": "Email", "tags": ["email", "gmail"] },
-                            { "libraryId": "mail-2", "category": "Email", "tags": ["email", "outlook"] }
+                            { "libraryId": "mail-2", "category": "Email", "tags": ["email", "outlook"] },
+                            { "libraryId": "gone", "category": "Email" }
                         ]
                     }
                 }
@@ -1485,10 +1759,11 @@ fn mcp_stdio_protocol_staged_review_and_allow_writes() {
         stage_payload["reviewUrl"]
             .as_str()
             .unwrap()
-            .contains(&format!("/ws/default/plans/{plan_id}"))
+            .ends_with(&format!("/organize/{plan_id}"))
     );
-    assert_eq!(stage_payload["updatesCount"], 2);
     assert_eq!(stage_payload["removalsCount"], 1);
+    assert_eq!(stage_payload["noClearFitCount"], 2, "two pages are too few");
+    assert_eq!(stage_payload["invalid"][0]["id"], "gone");
 
     // Calling apply_organization_plan while allow_writes=false returns isError=true
     let denied_apply: Value = serde_json::from_str(
@@ -1501,7 +1776,7 @@ fn mcp_stdio_protocol_staged_review_and_allow_writes() {
     assert_eq!(denied_apply["result"]["isError"], true);
     drop(mcp);
 
-    // HTTP server reads and deletes the staged plan
+    // The dashboard reviews and discards the staged plan.
     let http_lib = Library::open(&db_path, None, None).unwrap();
     let handle = start_server(http_lib, ServerConfig::default()).unwrap();
     let port = handle.port();
@@ -1509,61 +1784,45 @@ fn mcp_stdio_protocol_staged_review_and_allow_writes() {
     let (_, _, lib_raw) = http_request(port, "GET", "/api/library", &[], None);
     let lib_json: Value = serde_json::from_str(&lib_raw).unwrap();
     let token = lib_json["token"].as_str().unwrap();
-
-    let (list_st, _, list_body) = http_request(port, "GET", "/api/ws/default/plans", &[], None);
-    assert_eq!(list_st, 200);
-    let list_json: Value = serde_json::from_str(&list_body).unwrap();
-    assert_eq!(list_json["plans"].as_array().unwrap().len(), 1);
-    assert_eq!(list_json["plans"][0]["id"], plan_id);
-
-    let (get_st, _, get_body) = http_request(
-        port,
-        "GET",
-        &format!("/api/ws/default/plans/{plan_id}"),
-        &[],
-        None,
-    );
-    assert_eq!(get_st, 200);
-    let get_json: Value = serde_json::from_str(&get_body).unwrap();
+    let auth = [
+        ("Origin", origin.as_str()),
+        ("X-Library-Token", token),
+        ("Content-Type", "application/json"),
+    ];
+    let (_, _, status) = http_request(port, "GET", "/api/organize", &[], None);
+    let status: Value = serde_json::from_str(&status).unwrap();
+    assert_eq!(status["runs"][0]["id"], plan_id);
+    assert_eq!(status["client"]["name"], "Claude");
+    let (_, _, setup) = http_request(port, "GET", "/api/organize/setup", &[], None);
+    let setup: Value = serde_json::from_str(&setup).unwrap();
+    assert!(setup["config"].as_str().unwrap().contains("mcpServers"));
+    assert_eq!(status["runs"][0]["ready"], true);
+    let body = json!({ "runId": plan_id }).to_string();
+    let (st, _, review) = http_request(port, "POST", "/api/organize/review", &auth, Some(&body));
+    assert_eq!(st, 200, "{review}");
+    let review: Value = serde_json::from_str(&review).unwrap();
+    assert_eq!(review["review"]["noClearFit"].as_array().unwrap().len(), 2);
     assert_eq!(
-        get_json["plan"]["plan"]["updates"]
-            .as_array()
-            .unwrap()
-            .len(),
-        2
+        review["review"]["exactDuplicates"][0]["libraryId"],
+        "mail-2-dup"
     );
 
-    let (wrong_ws_st, _, _) = http_request(
-        port,
-        "GET",
-        &format!("/api/ws/other/plans/{plan_id}"),
-        &[],
-        None,
-    );
-    assert_eq!(wrong_ws_st, 404);
-
-    let (del_denied, _, _) = http_request(
-        port,
-        "DELETE",
-        &format!("/api/ws/default/plans/{plan_id}"),
-        &[("Origin", &origin)],
-        None,
-    );
-    assert_eq!(del_denied, 403);
-
-    let (del_ok, _, _) = http_request(
-        port,
-        "DELETE",
-        &format!("/api/ws/default/plans/{plan_id}"),
-        &[("Origin", &origin), ("X-Library-Token", token)],
-        None,
-    );
-    assert_eq!(del_ok, 200);
+    let run_path = format!("/api/organize/runs/{plan_id}");
+    let (denied, _, _) = http_request(port, "DELETE", &run_path, &[("Origin", &origin)], None);
+    assert_eq!(denied, 403);
+    let (deleted, _, _) = http_request(port, "DELETE", &run_path, &auth, None);
+    assert_eq!(deleted, 200);
     handle.shutdown();
     handle.join();
 
     // Reopen MCP with allow_writes=true and test apply_organization_plan + add_page
     let write_lib = Library::open(&db_path, None, None).unwrap();
+    let mut write_lib = write_lib;
+    let state = write_lib.read().unwrap();
+    let mut shared = state.data.to_value().unwrap();
+    shared["sharedCategories"] = json!([{ "name": "Email" }]);
+    let shared = normalize_library(shared, None).unwrap();
+    write_lib.save(&shared, &state.version).unwrap();
     let mut mcp_write = McpServer::new(write_lib, 8765, true);
     let apply_resp: Value = serde_json::from_str(
         &mcp_write
@@ -2796,6 +3055,7 @@ fn library_archive_snapshot_preserve_and_additive_restore_with_conflict() {
     let db_path = dir.path().join("archive-snap.db");
     let seed = json!({
         "schemaVersion": 1,
+        "sharedCategories": [{ "name": "Core", "otherNames": ["Main"] }],
         "workspaces": [
             { "id": "default", "name": "Default", "archived": false },
             { "id": "empty", "name": "Empty", "archived": false },
@@ -2924,6 +3184,10 @@ fn library_archive_snapshot_preserve_and_additive_restore_with_conflict() {
     let exp_doc: Value = serde_json::from_str(&exp_body).unwrap();
     assert_eq!(exp_doc["workspaces"].as_array().unwrap().len(), 1);
     assert_eq!(exp_doc["tabs"].as_array().unwrap().len(), 1);
+    // The app-wide list never travels with one library.
+    assert!(exp_doc.get("sharedCategories").is_none());
+    let (_, _, ws_export) = http_request(port, "GET", "/api/ws/default/export", &[], None);
+    assert!(!ws_export.contains("sharedCategories"));
 
     // Restore while "client" is free -> additive merge preserves "default"
     let (rest1_status, _, rest1_body) = http_request(
@@ -2936,6 +3200,11 @@ fn library_archive_snapshot_preserve_and_additive_restore_with_conflict() {
     assert_eq!(rest1_status, 200);
     let rest1_json: Value = serde_json::from_str(&rest1_body).unwrap();
     assert_eq!(rest1_json["restoredWorkspace"]["id"], "client");
+    // Shared categories survive saves, the archive, and restoring it.
+    assert_eq!(
+        rest1_json["data"]["sharedCategories"],
+        json!([{ "name": "Core", "otherNames": ["Main"] }])
+    );
     assert_eq!(
         rest1_json["data"]["workspaces"].as_array().unwrap().len(),
         2

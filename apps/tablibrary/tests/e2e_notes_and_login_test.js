@@ -2543,6 +2543,342 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
   );
 });
 
+Deno.test("E2E (Chromium): shared categories across libraries", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { homeDir, profileDir, appServer, chromePath } = await fixture(
+    stack,
+    true,
+  );
+  const libraryUrl = `${appServer.baseUrl}/api/library`;
+  const read = () => fetch(libraryUrl).then((res) => res.json());
+  const put = async (data) => {
+    const { version, token } = await read();
+    const res = await fetch(libraryUrl, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Library-Token": token,
+      },
+      body: JSON.stringify({ data, version, skipSnapshot: true }),
+    });
+    assert.equal(res.status, 200, await res.text());
+  };
+  const page = (libraryId, workspaceId, category) => ({
+    libraryId,
+    workspaceId,
+    groupId: -1,
+    category,
+    title: `Page ${libraryId}`,
+    url: `https://example.com/${libraryId}`,
+    tags: [],
+  });
+  const alpha = { id: "alpha", name: "Alpha", archived: false };
+  const tabs = [page("1", "alpha", "Docs"), page("2", "alpha", "Email")];
+  await put({ schemaVersion: 1, workspaces: [alpha], groups: [], tabs });
+
+  const browser = await launchHeadlessChrome(chromePath, profileDir, {
+    homeDir,
+  });
+  stack.defer(() => browser.close());
+  const cardMenu = (name) =>
+    browser.evaluate(`(() => {
+      const card = [...document.querySelectorAll(".card")].find((c) =>
+        c.querySelector("h2").textContent === ${JSON.stringify(name)}
+      );
+      card.querySelector(".card-menu-btn").click();
+      const share = document.querySelector('#ctx-menu [data-act="share"]');
+      return share && share.dataset.tip;
+    })()`);
+  const clickShare = () =>
+    browser.evaluate(
+      "document.querySelector('#ctx-menu [data-act=\"share\"]').click()",
+    );
+  const categoriesOf = async () => {
+    const { data } = await read();
+    return data.tabs.map((tab) => tab.category);
+  };
+
+  // One library shows nothing about sharing.
+  await browser.goto(`${appServer.baseUrl}/ws/all`);
+  await browser.waitFor('document.querySelector(".card-menu-btn") !== null');
+  assert.equal(await cardMenu("Docs"), null);
+
+  await put({
+    schemaVersion: 1,
+    workspaces: [
+      { ...alpha, pinnedCategories: ["Docs"] },
+      { id: "beta", name: "Beta", archived: false },
+    ],
+    groups: [],
+    tabs: [
+      ...tabs,
+      page("3", "beta", "Docs"),
+      page("4", "beta", "Handbook"),
+    ],
+  });
+  await browser.goto(`${appServer.baseUrl}/ws/all?x=1`);
+  await browser.waitFor('document.querySelector(".card-menu-btn") !== null');
+
+  // Share from the category menu, and undo it from the toast.
+  assert.equal(await cardMenu("Docs"), "Share across libraries");
+  await clickShare();
+  await browser.waitFor(
+    'document.querySelector("[aria-label=\\"Shared category\\"]") !== null',
+  );
+  assert.deepEqual((await read()).data.sharedCategories, [{ name: "Docs" }]);
+  await browser.evaluate('document.querySelector(".toast-action").click()');
+  await browser.waitFor(
+    'document.querySelector("[aria-label=\\"Shared category\\"]") === null',
+  );
+  assert.equal((await read()).data.sharedCategories, undefined);
+  await cardMenu("Docs");
+  await clickShare();
+  await browser.waitFor(
+    'document.querySelector("[aria-label=\\"Shared category\\"]") !== null',
+  );
+
+  // A second name for it, added in the list, offers the shared name.
+  assert.equal(await cardMenu("Docs"), "Edit shared category");
+  await clickShare();
+  await browser.waitFor('document.getElementById("shared-cat-dialog").open');
+  await browser.evaluate(`(() => {
+    document.getElementById("shared-cat-others").value = "Handbook";
+    document.getElementById("shared-cat-save").click();
+  })()`);
+  await browser.waitFor('!document.getElementById("shared-cat-dialog").open');
+  assert.equal(await cardMenu("Handbook"), "Use shared name “Docs”");
+  await clickShare();
+  await browser.waitFor(
+    '![...document.querySelectorAll(".card h2")].some((h) => h.textContent === "Handbook")',
+  );
+  assert.deepEqual(await categoriesOf(), ["Docs", "Email", "Docs", "Docs"]);
+
+  // The category dialog renames everywhere, or only in its own library.
+  await browser.goto(`${appServer.baseUrl}/ws/alpha`);
+  await browser.waitFor('document.querySelector(".card-menu-btn") !== null');
+  const openRename = async (name) => {
+    await cardMenu("Docs");
+    await browser.evaluate(
+      "document.querySelector('#ctx-menu [data-act=\"edit\"]').click()",
+    );
+    await browser.waitFor('document.getElementById("rename-dialog").open');
+    return await browser.evaluate(`(() => {
+      const hiddenAtFirst = document.getElementById("rename-scope").hidden;
+      const input = document.getElementById("category-name");
+      input.value = ${JSON.stringify(name)};
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      return {
+        hiddenAtFirst,
+        hidden: document.getElementById("rename-scope").hidden,
+        save: document.getElementById("rename-save").textContent,
+        note: document.getElementById("rename-note").textContent,
+      };
+    })()`);
+  };
+  assert.deepEqual(await openRename("Guides"), {
+    hiddenAtFirst: true,
+    hidden: false,
+    save: "Rename everywhere",
+    note: "Renames 3 pages in 2 libraries.",
+  });
+  await browser.evaluate('document.getElementById("rename-save").click()');
+  await browser.waitFor('!document.getElementById("rename-dialog").open');
+  assert.deepEqual(await categoriesOf(), [
+    "Guides",
+    "Email",
+    "Guides",
+    "Guides",
+  ]);
+  const renamed = (await read()).data;
+  assert.deepEqual(renamed.sharedCategories, [
+    { name: "Guides", otherNames: ["Handbook", "Docs"] },
+  ]);
+  assert.deepEqual(renamed.workspaces[0].pinnedCategories, ["Guides"]);
+  // One Undo brings back the names, the list, and the pin.
+  await browser.evaluate('document.querySelector(".toast-action").click()');
+  await browser.waitFor(
+    '[...document.querySelectorAll(".card h2")].some((h) => h.textContent === "Docs")',
+  );
+  const undone = (await read()).data;
+  assert.deepEqual(undone.sharedCategories, [
+    { name: "Docs", otherNames: ["Handbook"] },
+  ]);
+  assert.deepEqual(undone.workspaces[0].pinnedCategories, ["Docs"]);
+
+  await openRename("Papers");
+  await browser.evaluate(`(() => {
+    document.querySelector('[name="rename-scope"][value="library"]').click();
+    document.getElementById("rename-save").click();
+  })()`);
+  await browser.waitFor('!document.getElementById("rename-dialog").open');
+  assert.deepEqual(await categoriesOf(), ["Papers", "Email", "Docs", "Docs"]);
+  assert.equal((await read()).data.sharedCategories[0].name, "Docs");
+
+  // Adding a page suggests the shared name, and keeps what was typed.
+  const editor = await browser.evaluate(`(() => {
+    document.dispatchEvent(new KeyboardEvent("keydown", {
+      key: ">", ctrlKey: true, metaKey: true, bubbles: true, cancelable: true,
+    }));
+    [...document.querySelectorAll("#suggest .cmd-item")].find((c) =>
+      c.textContent.includes("Add page")
+    ).click();
+    const input = document.getElementById("page-category");
+    input.focus();
+    input.value = "handbook";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    return {
+      hint: document.getElementById("page-category-hint").textContent,
+      options: [...document.querySelectorAll("#page-category-listbox .cat-option-label")]
+        .map((o) => o.textContent),
+    };
+  })()`);
+  assert.deepEqual(editor, {
+    hint: "Shared as “Docs”",
+    options: ["Docs", 'Create "handbook" in Alpha'],
+  });
+  await browser.evaluate('document.getElementById("editor").close()');
+
+  // The list adds, reports errors in place, and undoes without closing.
+  await browser.evaluate(`(() => {
+    document.dispatchEvent(new KeyboardEvent("keydown", {
+      key: ";", ctrlKey: true, metaKey: true, bubbles: true, cancelable: true,
+    }));
+    [...document.querySelectorAll("#suggest .suggest-cmd")].find((c) =>
+      c.textContent.includes("Shared categories")
+    ).click();
+    document.getElementById("shared-cats-add").click();
+    document.getElementById("shared-cat-name").value = "handbook";
+    document.getElementById("shared-cat-save").click();
+  })()`);
+  await browser.waitFor(
+    'document.getElementById("shared-cat-error").textContent.includes("already another name")',
+  );
+  await browser.evaluate(`(() => {
+    document.getElementById("shared-cat-name").value = "Email";
+    document.getElementById("shared-cat-save").click();
+  })()`);
+  await browser.waitFor(
+    'document.querySelectorAll("#shared-cats-list li").length === 2',
+  );
+  assert.equal(
+    await browser.evaluate(
+      'document.querySelector("#shared-cats-list li .login-card-sub").textContent',
+    ),
+    "2 pages in 1 library · Also Handbook",
+  );
+  await browser.evaluate(
+    'document.querySelector("#shared-cats-status .link-btn").click()',
+  );
+  await browser.waitFor(
+    'document.querySelectorAll("#shared-cats-list li").length === 1',
+  );
+  await browser.evaluate(
+    'document.querySelector("#shared-cats-list li .button").click()',
+  );
+  await browser.waitFor('!document.getElementById("shared-cats-empty").hidden');
+  const stopped = (await read()).data;
+  assert.equal(stopped.sharedCategories, undefined);
+  assert.deepEqual(
+    stopped.tabs.map((tab) => tab.category),
+    ["Papers", "Email", "Docs", "Docs"],
+  );
+});
+
+Deno.test("E2E (Chromium): similar names merge, share, and stay declined", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { homeDir, profileDir, appServer, chromePath } = await fixture(
+    stack,
+    true,
+  );
+  const libraryUrl = `${appServer.baseUrl}/api/library`;
+  const read = () => fetch(libraryUrl).then((res) => res.json());
+  const names = [
+    ["alpha", "Docs"],
+    ["beta", "Documentation"],
+    ["beta", "Documentation"],
+    ["alpha", "Email"],
+    ["beta", "Mail"],
+  ];
+  const { version, token } = await read();
+  const seeded = await fetch(libraryUrl, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", "X-Library-Token": token },
+    body: JSON.stringify({
+      version,
+      data: {
+        schemaVersion: 1,
+        workspaces: [
+          { id: "alpha", name: "Alpha", archived: false },
+          { id: "beta", name: "Beta", archived: false },
+        ],
+        groups: [],
+        tabs: names.map(([workspaceId, category], n) => ({
+          libraryId: String(n),
+          workspaceId,
+          category,
+          groupId: -1,
+          title: `Page ${n}`,
+          url: `https://example.com/${n}`,
+          tags: [],
+        })),
+      },
+    }),
+  });
+  assert.equal(seeded.status, 200, await seeded.text());
+  const browser = await launchHeadlessChrome(chromePath, profileDir, {
+    homeDir,
+  });
+  stack.defer(() => browser.close());
+  await browser.goto(`${appServer.baseUrl}/ws/all`);
+  await browser.waitFor('document.querySelector(".card-menu-btn") !== null');
+  const open = () =>
+    browser.evaluate(`(() => {
+      document.dispatchEvent(new KeyboardEvent("keydown", {
+        key: ">", ctrlKey: true, metaKey: true, bubbles: true, cancelable: true,
+      }));
+      [...document.querySelectorAll("#suggest .cmd-item")].find((c) =>
+        c.textContent.includes("Similar names")
+      ).click();
+    })()`);
+  await open();
+  await browser.waitFor(
+    'document.querySelectorAll("#similar-names-list .name-row").length === 2',
+  );
+  // Merge Docs into Documentation, and keep Email and Mail apart.
+  await browser.evaluate(`(() => {
+    for (const row of document.querySelectorAll("#similar-names-list .name-row")) {
+      if (row.textContent.includes("Mail")) row.querySelector("input").click();
+    }
+    document.getElementById("similar-names-apply").click();
+  })()`);
+  await browser.waitFor(
+    '!document.getElementById("similar-names-dialog").open',
+  );
+  const merged = (await read()).data;
+  assert.deepEqual(merged.tabs.map((tab) => tab.category), [
+    "Documentation",
+    "Documentation",
+    "Documentation",
+    "Email",
+    "Mail",
+  ]);
+  assert.deepEqual(merged.sharedCategories, [
+    { name: "Documentation", otherNames: ["Docs"] },
+  ]);
+  await open();
+  await browser.waitFor(
+    '!document.getElementById("similar-names-empty").hidden && document.getElementById("similar-names-dialog").open',
+  );
+  await browser.evaluate(
+    'document.getElementById("similar-names-dialog").close()',
+  );
+  await browser.evaluate('document.querySelector(".toast-action").click()');
+  await browser.waitFor(
+    '[...document.querySelectorAll(".card h2")].some((h) => h.textContent === "Docs")',
+  );
+  assert.equal((await read()).data.sharedCategories, undefined);
+});
+
 Deno.test("E2E (Chromium): HTTPS and HTTP login forms in a real DOM", async () => {
   await using stack = new AsyncDisposableStack();
   const { homeDir, profileDir, mockServers, chromePath } = await fixture(stack);
@@ -2948,4 +3284,201 @@ Deno.test("E2E (Chromium): controlled, multi-step, shadow DOM, and HTTP login fo
   });
   assert.equal(spaShadow.after.typedUsername, "shadow-user");
   assert.equal(spaShadow.after.typedPassword, "Shadow-Secret-77!");
+});
+
+Deno.test("E2E (Chromium): organize with copy and paste, review, and undo", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { homeDir, profileDir, appServer, chromePath } = await fixture(
+    stack,
+    true,
+  );
+  const libraryUrl = `${appServer.baseUrl}/api/library`;
+  const read = () => fetch(libraryUrl).then((res) => res.json());
+  const page = (id, workspaceId, category = "Inbox", url = null) => ({
+    libraryId: id,
+    workspaceId,
+    category,
+    groupId: -1,
+    title: `Page ${id}`,
+    url: url || `https://${id}.example/?token=private`,
+    tags: [],
+  });
+  const { version, token } = await read();
+  const seeded = await fetch(libraryUrl, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", "X-Library-Token": token },
+    body: JSON.stringify({
+      version,
+      data: {
+        schemaVersion: 1,
+        workspaces: [
+          { id: "alpha", name: "Alpha", archived: false },
+          { id: "beta", name: "Beta", archived: false },
+          { id: "quiet", name: "Quiet", archived: false, keepOutOfAi: true },
+        ],
+        sharedCategories: [{ name: "Email" }],
+        groups: [],
+        tabs: [
+          ...["a1", "a2", "a3"].map((id) => page(id, "alpha")),
+          ...["b1", "b2", "b3"].map((id) => page(id, "beta")),
+          page(
+            "a1-again",
+            "alpha",
+            "Inbox",
+            "https://a1.example/?token=private",
+          ),
+          page("q1", "quiet"),
+        ],
+      },
+    }),
+  });
+  assert.equal(seeded.status, 200, await seeded.text());
+  const browser = await launchHeadlessChrome(chromePath, profileDir, {
+    homeDir,
+  });
+  stack.defer(() => browser.close());
+  const click = (id) =>
+    browser.evaluate(`document.getElementById("${id}").click()`);
+  const text = (id) =>
+    browser.evaluate(`document.getElementById("${id}").textContent`);
+
+  await browser.goto(`${appServer.baseUrl}/organize`);
+  await browser.waitFor(
+    'document.getElementById("org-continue")?.disabled === false',
+  );
+  assert.match(await text("org-found"), /1 exact duplicate found without AI/);
+  // The library kept out of AI has a new page, but none is counted.
+  assert.match(await text("org-pages-note"), /^6 pages/);
+  assert.doesNotMatch(await text("org-sample"), /private|q1/);
+
+  await click("org-continue");
+  await browser.waitFor('!document.getElementById("org-run").hidden');
+  assert.match(
+    await browser.evaluate("location.pathname"),
+    /^\/organize\/[0-9a-f-]+$/,
+  );
+  // The setup to paste reaches this library, and the connection shows up.
+  assert.match(await text("org-client"), /No AI app has connected yet/);
+  await click("org-connect");
+  await browser.waitFor('document.getElementById("connect-ai-dialog").open');
+  const { command, args } =
+    JSON.parse(await text("connect-ai-setup")).mcpServers.tablibrary;
+  const mcp = new Deno.Command(command, {
+    args,
+    stdin: "piped",
+    stdout: "piped",
+    stderr: "null",
+  }).spawn();
+  const input = mcp.stdin.getWriter();
+  for (
+    const message of [
+      { method: "initialize", params: { clientInfo: { name: "Test App" } } },
+      { method: "tools/call", params: { name: "next_organize_batch" } },
+    ].map((item, n) => ({ jsonrpc: "2.0", id: n, ...item }))
+  ) {
+    await input.write(new TextEncoder().encode(JSON.stringify(message) + "\n"));
+  }
+  await input.close();
+  const { stdout } = await mcp.output();
+  assert.match(new TextDecoder().decode(stdout), /Page a1/);
+  await browser.waitFor(
+    'document.getElementById("connect-ai-status").textContent.includes("Test App last connected today")',
+  );
+  await browser.evaluate(
+    'document.getElementById("connect-ai-dialog").close()',
+  );
+  await click("org-use-paste");
+  await browser.waitFor('!document.getElementById("org-paste").hidden');
+  assert.match(await text("org-batch-title"), /^Alpha · next 3 pages/);
+  const reply = async (pages) => {
+    await browser.evaluate(
+      `document.getElementById("org-reply").value = ${
+        JSON.stringify("Here:\n```json\n" + JSON.stringify({ pages }) + "\n```")
+      }`,
+    );
+    await click("org-check-reply");
+  };
+  await reply([
+    { id: "p1", category: "email" },
+    { id: "p2", category: "Launch", tags: ["Plan"] },
+    { id: "p3", category: 7 },
+  ]);
+  await browser.waitFor(
+    'document.getElementById("org-reply-result").textContent.includes("could not be used")',
+  );
+  assert.match(await text("org-batch-title"), /^Alpha · next 1 page/);
+  await reply([{ id: "p3", category: "Launch" }]);
+  await browser.waitFor(
+    'document.getElementById("org-batch-title").textContent.startsWith("Beta")',
+  );
+
+  // The run is still there after a reload.
+  await browser.goto(`${appServer.baseUrl}/ws/all`);
+  await browser.goto(`${appServer.baseUrl}/organize`);
+  await browser.waitFor('!document.getElementById("org-open-run").hidden');
+  assert.match(await text("org-open-run-text"), /3 of 6 pages/);
+  await click("org-resume");
+  await browser.waitFor('!document.getElementById("org-run").hidden');
+  await click("org-use-paste");
+  await browser.waitFor('!document.getElementById("org-paste").hidden');
+  await reply([
+    { id: "p4", category: "Launch" },
+    { id: "p5", category: null },
+    { id: "p6", remove: true, reason: "Blank page" },
+  ]);
+  await browser.waitFor('!document.getElementById("org-review").hidden');
+  const groups = await browser.evaluate(
+    `[...document.querySelectorAll("#org-review-groups .org-group summary")].map((s) => ({
+      title: s.querySelector(".org-group-title").textContent,
+      checked: s.querySelector("input")?.checked ?? null,
+      choice: s.querySelector("select")?.value ?? null,
+    }))`,
+  );
+  assert.deepEqual(groups, [
+    { title: "Launch", checked: true, choice: "shared" },
+    { title: "Email", checked: true, choice: null },
+    { title: "Remove exact duplicates", checked: true, choice: null },
+    { title: "Remove pages the AI suggests", checked: false, choice: null },
+    { title: "No clear fit", checked: null, choice: null },
+  ]);
+  // Leave one page of the new category where it is.
+  await browser.evaluate(
+    `document.querySelector("#org-review-groups .org-group").open = true`,
+  );
+  await browser.waitFor(
+    'document.querySelectorAll("#org-review-groups .org-group-pages input").length === 3',
+  );
+  await browser.evaluate(
+    `document.querySelector("#org-review-groups .org-group-pages input").click()`,
+  );
+  assert.equal(await text("org-apply"), "Apply 4 changes");
+  await click("org-apply");
+  await browser.waitFor('!document.getElementById("organize-dialog").open');
+
+  const categories = async () =>
+    Object.fromEntries(
+      (await read()).data.tabs.map((tab) => [tab.libraryId, tab.category]),
+    );
+  const applied = await read();
+  assert.deepEqual(applied.data.sharedCategories.map((c) => c.name), [
+    "Email",
+    "Launch",
+  ]);
+  const after = await categories();
+  assert.equal(Object.keys(after).length, 7);
+  assert.equal(
+    Object.values(after).filter((name) => name === "Launch").length,
+    2,
+  );
+  assert.equal(after.b2, "Inbox");
+  assert.equal(after.b3, "Inbox");
+  await browser.waitFor(
+    '[...document.querySelectorAll("#toast button, .toast button")].some((b) => b.textContent === "Undo")',
+  );
+  await browser.evaluate(
+    `[...document.querySelectorAll("#toast button, .toast button")].find((b) => b.textContent === "Undo").click()`,
+  );
+  await browser.waitFor(
+    `fetch("/api/library").then((r) => r.json()).then((r) => r.data.tabs.length === 8 && r.data.tabs.every((t) => t.category === "Inbox"))`,
+  );
 });

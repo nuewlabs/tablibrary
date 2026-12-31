@@ -26,11 +26,6 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/api/history/{id}/export", get(export_history))
         .route("/api/history/{id}/restore", post(restore_history))
         .route("/api/history/{id}", delete(delete_history))
-        .route("/api/staged-plans", get(get_staged_plans))
-        .route(
-            "/api/staged-plans/{id}",
-            get(get_staged_plan_detail).delete(delete_staged_plan_route),
-        )
         .route("/api/ws/{handle}/archive", post(post_archive_ws))
 }
 
@@ -379,61 +374,5 @@ async fn delete_history(
     match result {
         Ok(()) => json_response(StatusCode::OK, json!({ "ok": true })),
         Err(err) => map_library_error("Delete snapshot failed", err),
-    }
-}
-
-async fn get_staged_plans(
-    State(state): State<AppState>,
-    Query(query): Query<HashMap<String, String>>,
-) -> Response {
-    let ws = query
-        .get("workspace")
-        .map(String::as_str)
-        .filter(|s| !s.is_empty());
-    let result = {
-        let guard = match state.library.connect() {
-            Ok(g) => g,
-            Err(err) => return map_library_error("Open library failed", err),
-        };
-        guard.list_staged_plans(ws)
-    };
-    match result {
-        Ok(plans) => json_response(StatusCode::OK, json!({ "plans": plans })),
-        Err(err) => map_library_error("List staged plans failed", err),
-    }
-}
-
-async fn get_staged_plan_detail(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    let result = {
-        let guard = match state.library.connect() {
-            Ok(g) => g,
-            Err(err) => return map_library_error("Open library failed", err),
-        };
-        guard.get_staged_plan(&id)
-    };
-    match result {
-        Ok(plan) => json_response(StatusCode::OK, json!({ "plan": plan })),
-        Err(err) => map_library_error("Get staged plan failed", err),
-    }
-}
-
-async fn delete_staged_plan_route(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-) -> Response {
-    if let Err(resp) = verify_token(&state, &headers) {
-        return *resp;
-    }
-    let result = {
-        let mut guard = match state.library.connect() {
-            Ok(g) => g,
-            Err(err) => return map_library_error("Open library failed", err),
-        };
-        guard.delete_staged_plan(&id)
-    };
-    match result {
-        Ok(()) => json_response(StatusCode::OK, json!({ "ok": true })),
-        Err(err) => map_library_error("Delete staged plan failed", err),
     }
 }

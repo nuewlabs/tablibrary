@@ -146,7 +146,7 @@ hidden until you ask for it.
   giving it memorable RESTful URLs (`/ws/<handle>`, `/ws/<handle>/pinned`,
   `/ws/<handle>/review`, `/ws/<handle>/duplicates`,
   `/ws/<handle>/category/<name>`, `/ws/<handle>/organize`,
-  `/ws/<handle>/plans/<planId>`, plus `/ws/all` and `/history`). Create,
+  plus `/ws/all`, `/organize`, `/organize/<runId>`, and `/history`). Create,
   rename, change handle/color, archive, or delete workspaces, or switch to
   **All workspaces**. Each Chrome profile remembers its last selected workspace
   in `localStorage` and can bookmark `/ws/<handle>` (legacy `/?workspace=<id>`
@@ -241,20 +241,17 @@ hidden until you ask for it.
 - **Rename category:** filter to a category and use the link next to the page
   count. Using an existing name merges the two categories within the active
   workspace.
-- **Organize workspace with AI…** (in the workspace menu or **TabLibrary ▾**):
-  detects exact/canonical URL duplicates deterministically up front and guides a
-  privacy-first 3-step cleanup workflow (Goal Presets, query-stripped prompts for
-  any LLM such as ChatGPT, Claude, Gemini, or local Ollama, functional type
-  grouping such as Gmail/Outlook → `Email`, single-domain cluster detection such
-  as Jira while excluding Google/search domains unless **Saved Searches** is
-  opted in, forgiving JSON validation with fix prompts, granular diff review, and
-  one-click **Undo**).
+- **Organize…** (in **Commands** and **Libraries**): finds similar category names
+  and exact duplicates without AI, and can ask an AI to choose categories and
+  tags for one or more libraries. The AI answers in batches over MCP or by copy
+  and paste, a run survives restarts, and nothing changes before a grouped
+  review with one **Undo**.
 - **MCP Server (`tablibrary mcp`)**: connects Antigravity, Claude Desktop,
   Gemini CLI, Claude Code, or Cursor directly to your local SQLite library over
   `stdio`. Run `./apps/tablibrary/target/release/tablibrary mcp --print-config`
   to generate the MCP config snippet. By default, agents use read/search tools
-  and **`stage_organization_plan`**, which surfaces a staged review banner &
-  `?reviewPlan=<id>` checklist in the dashboard before anything changes; pass
+  and organize in batches (`next_organize_batch`, `submit_organize_batch`), and
+  you approve the result in the dashboard before anything changes; pass
   `--allow-writes` to additionally enable direct snapshot-protected mutations
   (`apply_organization_plan`, `add_page`).
 - **Snapshots & history…** (under **TabLibrary ▾**): inspect saved library
@@ -262,7 +259,7 @@ hidden until you ask for it.
   JSON, restore earlier states reversibly, or delete old entries.
 - **App menu** (click **TabLibrary ▾**): add a page, save open pages or
   import a JSON file into the chosen workspace, library stats, save/service status,
-  **Organize workspace with AI…**, **Snapshots & history…**,
+  **Organize…**, **Snapshots & history…**,
   **Export workspace JSON** / **Export all workspaces JSON**, and the Chrome
   connection.
 - Removing a saved entry never closes a Chrome tab or removes its duplicates.

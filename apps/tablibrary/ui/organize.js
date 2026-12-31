@@ -1,584 +1,431 @@
 // SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// The AI organize workflow.
+// Organizing libraries: choosing what to organize, and following a run while
+// an AI answers it. The review is in organize-review.js.
 
-import {
-  applyOrganizationPlan,
-  buildBatches,
-  buildOrganizationPrompt,
-  detectExactDuplicates,
-  filterTabsForPreset,
-  GOAL_PRESETS,
-  parseAndValidatePlan,
-  presetById,
-  sanitizePage,
-} from "../organizer.js";
-import { REVIEW_CATEGORY as REVIEW } from "../query.js";
-import { categoriesFor } from "./categories.js";
-import { handleForm, save, showDialog } from "./data.js";
-import { el, toast } from "./dom.js";
-import { downloadFile } from "./downloads.js";
-import { singleEffectiveWorkspace } from "./palette.js";
+import { describeClient, openConnectAiDialog } from "./connect-ai.js";
+import { apiRequest, showDialog } from "./data.js";
+import { count, el, inLibraries, report, toast } from "./dom.js";
+import { discardRun, loadOrganizeRuns, openBatchRun } from "./organize-runs.js";
+import { openReview, updateReviewApply } from "./organize-review.js";
 import { syncUrl } from "./routing.js";
-import { workspaceTags } from "./search.js";
-import { deleteStagedPlan, loadStagedPlans } from "./staged-plans.js";
 import { $, state } from "./state.js";
+import { activeWorkspaces, workspaceDot } from "./workspaces.js";
 
-// Organize workspace with AI + Deterministic Exact-URL Deduplication
+const POLL_MS = 2500;
+
+/** `runId` is the run on screen, or null while choosing what to organize. */
 export const orgState = {
-  step: 1,
-  workspace: null,
-  workspaceTabs: [],
-  exactDuplicates: [],
-  uniqueTabs: [],
-  presetId: "cleanup",
-  batches: [],
-  batchIndex: 0,
-  promptBuild: null,
-  plan: null,
-  fixPrompt: "",
-  stagedPlanId: null,
+  runId: null,
+  libraries: new Set(),
+  preview: null,
+  previewRequest: 0,
 };
 
-export function setOrgStep(step) {
-  orgState.step = step;
-  for (const num of [1, 2, 3]) {
-    $(`org-step-${num}`).hidden = num !== step;
+let pollTimer = 0;
+
+export function showOrganizeScreen(name) {
+  for (const screen of ["start", "run", "review"]) {
+    $(`org-${screen}`).hidden = screen !== name;
   }
-  const staged = Boolean(orgState.stagedPlanId);
-  $("org-steps").hidden = staged;
-  $("org-back-to-2").hidden = staged;
-  for (const pill of $("org-steps").querySelectorAll(".step-pill")) {
-    const pillStep = Number(pill.dataset.step);
-    pill.setAttribute("aria-selected", String(pillStep === step));
-    pill.disabled = pillStep >= step;
-  }
-}
-
-function applyPresetDefaults(presetId) {
-  orgState.presetId = presetId;
-  const preset = presetById(presetId);
-  $("org-prefer-existing").checked = preset.defaults.preferExistingCategories;
-  $("org-prefer-existing").disabled = presetId === "dedupe-tag";
-  $("org-granularity").value = preset.defaults.granularity;
-  $("org-granularity").disabled = presetId === "dedupe-tag";
-  $("org-group-searches").disabled = presetId === "dedupe-tag";
-  $("org-concise-tags").checked = preset.defaults.conciseTags;
-  $("org-semantic-dupes").checked = preset.defaults.detectSemanticDuplicates;
-}
-
-function renderOrgPresets() {
-  const triageCount = filterTabsForPreset(orgState.uniqueTabs, "triage").length;
-  $("org-presets").replaceChildren(
-    ...GOAL_PRESETS.map((preset) => {
-      const btn = el("button", "preset-card");
-      btn.type = "button";
-      const label = preset.id === "triage"
-        ? `${preset.title} (${triageCount})`
-        : preset.title;
-      btn.append(el("strong", "", label), el("span", "", preset.description));
-      btn.setAttribute("aria-pressed", String(orgState.presetId === preset.id));
-      if (preset.id === "triage" && triageCount === 0) {
-        btn.disabled = true;
-        btn.title = "No pages in Needs Review or Inbox";
-      }
-      btn.addEventListener("click", () => {
-        applyPresetDefaults(preset.id);
-        orgState.batchIndex = 0;
-        renderOrgPresets();
-        refreshOrgStep1();
-      });
-      return btn;
-    }),
-  );
-}
-
-const ORG_NOTE_PREFIX = "tab-library-org-note:";
-
-export function loadWorkspaceOrgNote(wsId) {
-  try {
-    return localStorage.getItem(`${ORG_NOTE_PREFIX}${wsId}`) || "";
-  } catch {
-    return "";
-  }
-}
-
-export function saveWorkspaceOrgNote(wsId, value) {
-  try {
-    const trimmed = value.trim();
-    if (trimmed) localStorage.setItem(`${ORG_NOTE_PREFIX}${wsId}`, trimmed);
-    else localStorage.removeItem(`${ORG_NOTE_PREFIX}${wsId}`);
-  } catch (error) {
-    console.error(error);
-  }
-}
-
-function workspaceGroupNames() {
-  const map = new Map();
-  for (const group of state.data?.groups || []) {
-    if (
-      group &&
-      Number.isInteger(group.id) &&
-      typeof group.title === "string" &&
-      group.title.trim()
-    ) {
-      map.set(group.id, group.title.trim());
-    }
-  }
-  return map;
-}
-
-function categoryCountsFor(tabs) {
-  const counts = new Map();
-  for (const tab of tabs) {
-    if (!tab.category || tab.category === REVIEW) continue;
-    counts.set(tab.category, (counts.get(tab.category) || 0) + 1);
-  }
-  return [...counts.entries()]
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .map(([name, count]) => ({ name, count }));
-}
-
-function refreshOrgStep1() {
-  const scoped = filterTabsForPreset(orgState.uniqueTabs, orgState.presetId);
-  orgState.batches = buildBatches(scoped);
-  if (orgState.batchIndex >= orgState.batches.length) {
-    orgState.batchIndex = 0;
-  }
-
-  const dupCount = orgState.exactDuplicates.length;
-  $("org-exact-callout").hidden = dupCount === 0;
-  if (dupCount > 0) {
-    $("org-exact-count").textContent = `${dupCount} exact ${
-      dupCount === 1 ? "duplicate" : "duplicates"
-    } found locally`;
-  }
-
-  $("org-batch-wrap").hidden = orgState.batches.length <= 1;
-  if (orgState.batches.length > 1) {
-    $("org-batch-select").replaceChildren(
-      ...orgState.batches.map((batch, idx) => {
-        const opt = el(
-          "option",
-          "",
-          `Batch ${
-            idx + 1
-          } of ${orgState.batches.length} (${batch.length} pages)`,
-        );
-        opt.value = String(idx);
-        return opt;
-      }),
-    );
-    $("org-batch-select").value = String(orgState.batchIndex);
-  }
-
-  const activeBatch = orgState.batches[orgState.batchIndex] || [];
-  $("org-to-step2").disabled = activeBatch.length === 0;
-
-  const stripQuery = $("org-strip-query").checked;
-  const sampleTab = activeBatch[0] || orgState.uniqueTabs[0];
-  $("org-sample-preview").textContent = sampleTab
-    ? JSON.stringify(
-      sanitizePage(sampleTab, 0, {
-        stripQuery,
-        groupNames: workspaceGroupNames(),
-      }),
-      null,
-      2,
-    )
-    : "(No pages in this selection)";
-  $("org-sample-summary").textContent = stripQuery
-    ? "Privacy check · Preview sanitized page sent to AI (query params stripped)"
-    : "Privacy check · Preview page sent to AI (full path & query included)";
-}
-
-function buildStep2Prompt() {
-  const activeBatch = orgState.batches[orgState.batchIndex] || [];
-  const existingCategories = categoriesFor(orgState.workspaceTabs);
-  const existingCategoryCounts = categoryCountsFor(orgState.workspaceTabs);
-  const existingTags = [...workspaceTags(orgState.workspaceTabs).entries()]
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .map(([name]) => name);
-
-  orgState.promptBuild = buildOrganizationPrompt({
-    workspaceName: orgState.workspace.name,
-    tabs: activeBatch,
-    existingCategories,
-    existingCategoryCounts,
-    existingTags,
-    groupNames: workspaceGroupNames(),
-    presetId: orgState.presetId,
-    options: {
-      preferExistingCategories: $("org-prefer-existing").checked,
-      granularity: $("org-granularity").value,
-      conciseTags: $("org-concise-tags").checked,
-      detectSemanticDuplicates: $("org-semantic-dupes").checked,
-      flagJunkTabs: $("org-flag-junk").checked,
-      stripQuery: $("org-strip-query").checked,
-      groupWebSearches: $("org-group-searches").checked,
-      customNote: $("org-custom-note").value,
-      batchInfo: orgState.batches.length > 1
-        ? { current: orgState.batchIndex + 1, total: orgState.batches.length }
-        : null,
-    },
-  });
-
-  const { pageCount, estimatedTokens, prompt } = orgState.promptBuild;
-  const dupNote = orgState.exactDuplicates.length
-    ? ` · ${orgState.exactDuplicates.length} exact duplicates pre-detected`
-    : "";
-  $("org-payload-summary").textContent = `${pageCount} ${
-    pageCount === 1 ? "page" : "pages"
-  } prepared (~${estimatedTokens.toLocaleString()} tokens)${dupNote}.`;
-  $("org-prompt-preview").textContent = prompt;
-}
-
-function validateOrgReply() {
-  const raw = $("org-reply").value;
-  const box = $("org-validate-box");
-  const statusNode = $("org-validate-status");
-  const fixBtn = $("org-copy-fix");
-  if (!raw.trim()) {
-    box.hidden = true;
-    box.className = "org-validate-box";
-    fixBtn.hidden = true;
-    orgState.plan = null;
-    orgState.fixPrompt = "";
-    $("org-to-step3").disabled = true;
-    return;
-  }
-
-  const tabsById = new Map(orgState.workspaceTabs.map((t) => [t.libraryId, t]));
-  const result = parseAndValidatePlan(raw, {
-    indexToLibraryId: orgState.promptBuild.indexToLibraryId,
-    tabsById,
-    exactDuplicates: orgState.exactDuplicates,
-    presetId: orgState.presetId,
-    existingCategories: categoriesFor(orgState.workspaceTabs),
-  });
-
-  box.hidden = false;
-  if (result.ok) {
-    orgState.plan = result.plan;
-    orgState.fixPrompt = "";
-    box.className = "org-validate-box ok";
-    statusNode.textContent =
-      `Ready to review: ${result.plan.updates.length} updates, ${result.plan.removals.length} removals (${result.plan.unchangedCount} unchanged).`;
-    fixBtn.hidden = true;
-    $("org-to-step3").disabled = false;
-  } else {
-    orgState.plan = null;
-    orgState.fixPrompt = result.fixPrompt;
-    box.className = "org-validate-box err";
-    statusNode.textContent = result.error;
-    fixBtn.hidden = false;
-    $("org-to-step3").disabled = true;
-  }
-}
-
-export function renderOrgStep3() {
-  const plan = orgState.plan;
-  if (!plan) return;
   $("org-error").textContent = "";
-
-  const newCatNote = plan.newCategories.length
-    ? ` · ${plan.newCategories.length} new ${
-      plan.newCategories.length === 1 ? "category" : "categories"
-    }`
-    : "";
-  $("org-review-summary").textContent =
-    `${plan.summary} (${plan.unchangedCount} unchanged${newCatNote})`;
-
-  const hasRemovals = plan.removals.length > 0;
-  $("org-removals-section").hidden = !hasRemovals;
-  $("org-removals-list").replaceChildren(
-    ...plan.removals.map((rem) => {
-      const label = el("label", "diff-row");
-      const checkbox = el("input");
-      checkbox.type = "checkbox";
-      checkbox.checked = true;
-      checkbox.dataset.libraryId = rem.libraryId;
-      checkbox.addEventListener("change", updateOrgApplyButton);
-
-      const body = el("span", "body");
-      const top = el("span", "diff-row-top");
-      top.append(
-        el(
-          "span",
-          rem.source === "exact" ? "diff-badge exact" : "diff-badge",
-          rem.source === "exact"
-            ? "Exact duplicate"
-            : rem.duplicateOfTab
-            ? "AI duplicate"
-            : "AI cleanup",
-        ),
-        el("span", "diff-row-title", rem.tab.title || rem.tab.url),
-      );
-      const prefix = rem.duplicateOfTab
-        ? `Duplicate of “${rem.duplicateOfTab.title || rem.duplicateOfTab.url}”`
-        : "Suggested removal";
-      const meta = el(
-        "span",
-        "diff-row-meta",
-        `${prefix} · ${rem.reason}`,
-      );
-      body.append(top, meta);
-      label.append(checkbox, body);
-      return label;
-    }),
-  );
-
-  const hasUpdates = plan.updates.length > 0;
-  $("org-updates-section").hidden = !hasUpdates;
-  $("org-updates-list").replaceChildren(
-    ...plan.updates.map((upd) => {
-      const label = el("label", "diff-row");
-      const checkbox = el("input");
-      checkbox.type = "checkbox";
-      checkbox.checked = true;
-      checkbox.dataset.libraryId = upd.libraryId;
-      checkbox.addEventListener("change", updateOrgApplyButton);
-
-      const body = el("span", "body");
-      const top = el("span", "diff-row-top");
-      top.append(el("span", "diff-row-title", upd.tab.title || upd.tab.url));
-      if (upd.isNewCategory) {
-        top.append(el("span", "diff-badge new-cat", "New category"));
-      }
-      const meta = el("span", "diff-row-meta");
-      if (upd.categoryChanged) {
-        meta.append(
-          el("span", "", `${upd.oldCategory} → ${upd.newCategory}`),
-        );
-      } else {
-        meta.append(el("span", "", upd.newCategory));
-      }
-      if (upd.tagsChanged) {
-        const tagText = upd.newTags.length
-          ? upd.newTags.map((t) => `#${t}`).join(" ")
-          : "(no tags)";
-        meta.append(el("span", "", `· ${tagText}`));
-      }
-      body.append(top, meta);
-      label.append(checkbox, body);
-      return label;
-    }),
-  );
-
-  $("org-empty-diff").hidden = hasRemovals || hasUpdates;
-  updateOrgApplyButton();
+  $("org-discard-review").hidden = !orgState.runId;
+  resetDiscard("org-discard-review", "Discard run");
+  clearTimeout(pollTimer);
 }
 
-export function updateOrgApplyButton() {
-  const remCount =
-    $("org-removals-list").querySelectorAll("input:checked").length;
-  const updCount =
-    $("org-updates-list").querySelectorAll("input:checked").length;
-  const total = remCount + updCount;
-  const btn = $("org-apply");
-  btn.disabled = total === 0 || state.busy;
-  btn.textContent = total
-    ? `Apply ${total} ${total === 1 ? "change" : "changes"}`
-    : "Apply selected changes";
-}
-
-export function openOrganizeDialog({ pushHistory = true } = {}) {
-  const ws = singleEffectiveWorkspace();
-  if (!ws) return toast("Select a single library to organize.");
-  if (!state.tabs.length) return toast("This library has no pages yet.");
-
-  orgState.workspace = ws;
-  orgState.workspaceTabs = state.allTabs.filter((t) => t.workspaceId === ws.id);
-  const { exactDuplicates, uniqueTabs } = detectExactDuplicates(
-    orgState.workspaceTabs,
-  );
-  orgState.exactDuplicates = exactDuplicates;
-  orgState.uniqueTabs = uniqueTabs;
-  orgState.batchIndex = 0;
-  orgState.plan = null;
-  orgState.fixPrompt = "";
-  orgState.stagedPlanId = null;
-
-  $("org-dialog-title").textContent = `Organize “${ws.name}”`;
-  $("org-dialog-sub").textContent =
-    `${orgState.workspaceTabs.length} saved pages in this library`;
-  $("org-strip-query").checked = true;
-  $("org-flag-junk").checked = true;
-  $("org-group-searches").checked = false;
-  $("org-custom-note").value = loadWorkspaceOrgNote(ws.id);
-  $("org-reply").value = "";
-  $("org-validate-box").hidden = true;
-  $("org-to-step3").disabled = true;
-  $("org-error").textContent = "";
-
-  applyPresetDefaults("cleanup");
-  renderOrgPresets();
-  refreshOrgStep1();
-  setOrgStep(1);
-  showDialog("organize-dialog");
+function openDialog({ pushHistory }) {
+  if (!$("organize-dialog").open) showDialog("organize-dialog");
   syncUrl({ pushHistory });
 }
 
-async function copyText(text, successMsg, errorMsg) {
+/** Shows an action's error inside the dialog, and blocks a second click. */
+async function runAction(button, action) {
+  $("org-error").textContent = "";
+  button.disabled = true;
   try {
-    await navigator.clipboard.writeText(text);
-    toast(successMsg);
+    await action();
   } catch (error) {
     console.error(error);
-    toast(errorMsg);
+    $("org-error").textContent = error.message;
+  } finally {
+    button.disabled = false;
+    updateStartButtons();
+    updateReviewApply();
   }
+}
+
+// Choosing what to organize
+
+const chosenScope = () => $("org-scope-all").checked ? "all" : "new";
+
+const chosenLibraries = () =>
+  activeWorkspaces().map((ws) => ws.id).filter((id) =>
+    orgState.libraries.has(id)
+  );
+
+function updateStartButtons() {
+  const { preview } = orgState;
+  const found = preview && preview.similarNames + preview.exactDuplicates;
+  $("org-continue").disabled = !preview?.pages || Boolean(openBatchRun());
+  $("org-review-local").disabled = !found;
+}
+
+function renderLibraryPicker() {
+  const libraries = activeWorkspaces();
+  const chosen = chosenLibraries();
+  $("org-libraries").replaceChildren(...libraries.map((ws) => {
+    const label = el("label", "merge-ws-row");
+    const box = el("input");
+    box.type = "checkbox";
+    box.checked = orgState.libraries.has(ws.id);
+    box.addEventListener("change", () => {
+      if (box.checked) orgState.libraries.add(ws.id);
+      else orgState.libraries.delete(ws.id);
+      refreshStart();
+    });
+    const body = el("span", "merge-ws-row-body");
+    body.append(workspaceDot(ws), el("span", "merge-ws-row-name", ws.name));
+    label.append(box, body);
+    if (ws.keepOutOfAi) {
+      label.append(el("span", "diff-badge", "Kept out of AI"));
+    }
+    return label;
+  }));
+  renderLibrarySummary(chosen, libraries);
+}
+
+function renderLibrarySummary(chosen, libraries) {
+  $("org-libraries-summary").textContent = chosen.length === 1
+    ? libraries.find((ws) => ws.id === chosen[0]).name
+    : chosen.length === libraries.length
+    ? `All ${inLibraries(chosen.length)}`
+    : inLibraries(chosen.length);
+  const shared = libraries.filter((ws) =>
+    chosen.includes(ws.id) && !ws.keepOutOfAi
+  );
+  $("org-several-note").hidden = shared.length < 2;
+}
+
+function renderPreview() {
+  const { preview } = orgState;
+  updateStartButtons();
+  if (!preview) return;
+  const { similarNames, exactDuplicates } = preview;
+  $("org-found").textContent = similarNames + exactDuplicates
+    ? `✓ ${
+      [
+        similarNames && count(similarNames, "similar name"),
+        exactDuplicates && count(exactDuplicates, "exact duplicate"),
+      ].filter(Boolean).join(" and ")
+    } found without AI`
+    : "No similar names or exact duplicates found";
+  $("org-pages-note").textContent = preview.pages
+    ? `${count(preview.pages, "page")} for the AI to organize`
+    : chosenScope() === "new"
+    ? "No pages in Inbox or Needs Review"
+    : "No pages for the AI to organize";
+  $("org-sample").textContent = preview.sample
+    ? JSON.stringify(preview.sample, null, 2)
+    : "No page would be sent.";
+}
+
+async function refreshStart() {
+  renderLibrarySummary(chosenLibraries(), activeWorkspaces());
+  const request = ++orgState.previewRequest;
+  orgState.preview = null;
+  updateStartButtons();
+  const workspaceIds = chosenLibraries();
+  if (!workspaceIds.length) {
+    $("org-found").textContent = "Choose at least one library";
+    $("org-pages-note").textContent = "";
+    return;
+  }
+  try {
+    const preview = await apiRequest("/api/organize/preview", {
+      method: "POST",
+      auth: true,
+      body: { workspaceIds, scope: chosenScope() },
+      fallbackError: "Unable to look through these libraries.",
+    });
+    // A later choice has its own answer on the way.
+    if (request !== orgState.previewRequest) return;
+    orgState.preview = preview;
+    $("org-error").textContent = "";
+    renderPreview();
+  } catch (error) {
+    if (request !== orgState.previewRequest) return;
+    $("org-error").textContent = error.message;
+  }
+}
+
+function renderOpenRun() {
+  const run = openBatchRun();
+  $("org-open-run").hidden = !run;
+  resetDiscard("org-discard-open", "Discard");
+  if (run) {
+    $("org-open-run-text").textContent = run.ready
+      ? "A finished run is waiting for your review."
+      : `A run is in progress: ${run.answered} of ${count(run.total, "page")}.`;
+    $("org-resume").textContent = run.ready ? "Review" : "Resume";
+  }
+  updateStartButtons();
+}
+
+export async function openOrganizeDialog({ pushHistory = true } = {}) {
+  const libraries = activeWorkspaces();
+  if (!libraries.some((ws) => hasPages(ws))) {
+    return toast("Save some pages first.");
+  }
+  const selected = state.selectedLibraries.filter((id) =>
+    libraries.some((ws) => ws.id === id)
+  );
+  orgState.runId = null;
+  orgState.libraries = new Set(
+    selected.length ? selected : libraries.map((ws) => ws.id),
+  );
+  $("org-scope-new").checked = true;
+  $("org-note").value = "";
+  $("org-found").textContent = "Looking for similar names and duplicates…";
+  $("org-pages-note").textContent = "";
+  $("org-sample").textContent = "";
+  $("org-libraries-wrap").hidden = libraries.length < 2;
+  $("org-libraries-wrap").open = false;
+  renderLibraryPicker();
+  showOrganizeScreen("start");
+  renderOpenRun();
+  openDialog({ pushHistory });
+  await Promise.all([refreshStart(), loadOrganizeRuns()]);
+  renderOpenRun();
+}
+
+const hasPages = (ws) => state.allTabs.some((tab) => tab.workspaceId === ws.id);
+
+// Following a run
+
+function renderProgress(run) {
+  const client = describeClient(state.aiClient);
+  $("org-client").textContent = client
+    ? `${client}.`
+    : "No AI app has connected yet.";
+  $("org-run-title").textContent = run.ready
+    ? "Every page has an answer"
+    : `${run.answered} of ${count(run.total, "page")} answered`;
+  $("org-progress").replaceChildren(...run.libraries.map((library) => {
+    const row = el("li", "org-progress-row");
+    const bar = el("progress");
+    bar.max = library.total;
+    bar.value = library.answered;
+    bar.setAttribute("aria-label", library.name);
+    row.append(
+      el("span", "org-progress-name", library.name),
+      bar,
+      el(
+        "span",
+        "org-progress-count",
+        `${library.answered} of ${count(library.total, "page")}`,
+      ),
+    );
+    return row;
+  }));
+  $("org-review-partial").hidden = !run.answered;
+}
+
+function pollRun() {
+  clearTimeout(pollTimer);
+  pollTimer = setTimeout(async () => {
+    const id = orgState.runId;
+    if (!$("organize-dialog").open || $("org-run").hidden) return;
+    try {
+      const { runs } = await loadOrganizeRuns();
+      if (orgState.runId !== id || $("org-run").hidden) return;
+      const run = runs.find((item) => item.id === id);
+      if (!run) {
+        $("organize-dialog").close();
+        return toast("This run was finished or discarded.");
+      }
+      renderProgress(run);
+      if (run.ready) return await openReview({ runId: id });
+    } catch (error) {
+      console.error(error);
+    }
+    pollRun();
+  }, POLL_MS);
+}
+
+function showRun(run) {
+  orgState.runId = run.id;
+  showOrganizeScreen("run");
+  $("org-paste").hidden = true;
+  $("org-use-paste").hidden = false;
+  resetDiscard("org-discard", "Discard run");
+  renderProgress(run);
+  pollRun();
+}
+
+/** Opens a run where it stands: following it, or reviewing it. */
+export async function openOrganizeRun(id, { pushHistory = true } = {}) {
+  const { runs } = await loadOrganizeRuns();
+  const run = runs.find((item) => item.id === id);
+  if (!run) {
+    syncUrl({ pushHistory: false });
+    throw new Error("This organize run was finished or discarded.");
+  }
+  orgState.runId = id;
+  if (run.ready || run.kind === "plan") await openReview({ runId: id });
+  else showRun(run);
+  openDialog({ pushHistory });
+}
+
+async function startRun() {
+  const { run } = await apiRequest("/api/organize/runs", {
+    method: "POST",
+    auth: true,
+    body: {
+      workspaceIds: chosenLibraries().filter((id) =>
+        !activeWorkspaces().find((ws) => ws.id === id).keepOutOfAi
+      ),
+      scope: chosenScope(),
+      note: $("org-note").value.trim(),
+    },
+    fallbackError: "Unable to start organizing.",
+  });
+  await loadOrganizeRuns();
+  showRun(run);
+  syncUrl({ pushHistory: true });
+}
+
+// Copy and paste
+
+const batchPath = () =>
+  `/api/organize/runs/${encodeURIComponent(orgState.runId)}/batch`;
+
+let pastePrompt = "";
+
+async function renderBatch(batch) {
+  pastePrompt = batch.prompt || "";
+  renderProgress(batch.run);
+  if (batch.run.ready) {
+    await loadOrganizeRuns();
+    return openReview({ runId: orgState.runId });
+  }
+  $("org-batch-title").textContent = `${batch.library} · next ${
+    count(batch.pages, "page")
+  }`;
+}
+
+async function showPaste() {
+  await renderBatch(
+    await apiRequest(batchPath(), { fallbackError: "Unable to read pages." }),
+  );
+  $("org-paste").hidden = false;
+  $("org-use-paste").hidden = true;
+  $("org-reply").value = "";
+  $("org-reply-result").textContent = "";
+}
+
+async function checkReply() {
+  const batch = await apiRequest(batchPath(), {
+    method: "POST",
+    auth: true,
+    body: { reply: $("org-reply").value },
+    fallbackError: "Unable to check the reply.",
+  });
+  const { accepted, alreadyAnswered, invalid } = batch.result;
+  $("org-reply").value = "";
+  const parts = [`${count(accepted, "answer")} accepted.`];
+  if (alreadyAnswered) {
+    parts.push(`${count(alreadyAnswered, "page")} already had one.`);
+  }
+  if (invalid.length) {
+    parts.push(
+      `${count(invalid.length, "answer")} could not be used (${
+        invalid.slice(0, 3).map((item) => `${item.id}: ${item.reason}`).join(
+          "; ",
+        )
+      }). Those pages are in the next copy.`,
+    );
+  }
+  $("org-reply-result").textContent = parts.join(" ");
+  await renderBatch(batch);
+}
+
+/** The first click asks; the second one discards. */
+function confirmDiscard(button) {
+  if (button.dataset.sure) return true;
+  button.dataset.sure = "1";
+  button.textContent = "Discard all answers?";
+  return false;
+}
+
+function resetDiscard(id, label) {
+  $(id).textContent = label;
+  delete $(id).dataset.sure;
+}
+
+/** Toasts are behind the dialog, so the button itself confirms. */
+export function confirmOnButton(button, message) {
+  const label = button.dataset.label ||= button.textContent;
+  button.textContent = message;
+  clearTimeout(Number(button.dataset.timer));
+  button.dataset.timer = setTimeout(() => button.textContent = label, 1600);
 }
 
 /** Wires this feature's controls; called once at startup. */
 export function initOrganize() {
-  for (const pill of $("org-steps").querySelectorAll(".step-pill")) {
-    pill.addEventListener("click", () => {
-      const targetStep = Number(pill.dataset.step);
-      if (targetStep < orgState.step) setOrgStep(targetStep);
+  const onClick = (id, action) =>
+    $(id).addEventListener(
+      "click",
+      (event) => runAction(event.currentTarget, action),
+    );
+
+  for (const id of ["org-scope-new", "org-scope-all"]) {
+    $(id).addEventListener("change", refreshStart);
+  }
+  $("org-all-libraries").addEventListener("click", () => {
+    const all = activeWorkspaces();
+    orgState.libraries = new Set(
+      chosenLibraries().length === all.length ? [] : all.map((ws) => ws.id),
+    );
+    renderLibraryPicker();
+    refreshStart();
+  });
+  onClick("org-continue", startRun);
+  onClick(
+    "org-review-local",
+    () => openReview({ workspaceIds: chosenLibraries() }),
+  );
+  onClick("org-resume", () => openOrganizeRun(openBatchRun().id));
+  onClick("org-discard-open", async () => {
+    if (!confirmDiscard($("org-discard-open"))) return;
+    await discardRun(openBatchRun().id);
+    renderOpenRun();
+  });
+
+  onClick("org-copy-request", async () => {
+    await navigator.clipboard.writeText($("org-request").textContent);
+    confirmOnButton($("org-copy-request"), "Copied");
+  });
+  onClick("org-connect", openConnectAiDialog);
+  onClick("org-use-paste", showPaste);
+  onClick("org-copy-batch", async () => {
+    await navigator.clipboard.writeText(pastePrompt);
+    confirmOnButton($("org-copy-batch"), "Copied");
+  });
+  onClick("org-check-reply", checkReply);
+  onClick("org-review-partial", () => openReview({ runId: orgState.runId }));
+  for (const id of ["org-discard", "org-discard-review"]) {
+    onClick(id, async () => {
+      if (!confirmDiscard($(id))) return;
+      await discardRun(orgState.runId);
+      $("organize-dialog").close();
     });
   }
 
-  $("org-strip-query").addEventListener("change", refreshOrgStep1);
-
-  $("org-custom-note").addEventListener("input", (event) => {
-    if (orgState.workspace) {
-      saveWorkspaceOrgNote(orgState.workspace.id, event.target.value);
-    }
-  });
-
-  $("org-batch-select").addEventListener("change", (event) => {
-    orgState.batchIndex = Number(event.target.value) || 0;
-    refreshOrgStep1();
-  });
-
-  $("org-jump-exact").addEventListener("click", () => {
-    if (!orgState.exactDuplicates.length) return;
-    orgState.plan = {
-      summary: "Exact URL duplicates detected locally.",
-      removals: orgState.exactDuplicates,
-      updates: [],
-      newCategories: [],
-      unchangedCount: orgState.uniqueTabs.length,
-      omittedCount: 0,
-    };
-    renderOrgStep3();
-    setOrgStep(3);
-  });
-
-  $("org-to-step2").addEventListener("click", () => {
-    buildStep2Prompt();
-    $("org-reply").value = "";
-    validateOrgReply();
-    setOrgStep(2);
-  });
-
-  $("org-back-to-1").addEventListener("click", () => setOrgStep(1));
-
-  $("org-back-to-2").addEventListener("click", () => {
-    if (!orgState.promptBuild) buildStep2Prompt();
-    setOrgStep(2);
-  });
-
-  $("org-copy-prompt").addEventListener("click", async () => {
-    if (!orgState.promptBuild) buildStep2Prompt();
-    await copyText(
-      orgState.promptBuild.prompt,
-      "AI prompt copied to clipboard",
-      "Could not copy prompt — use Download .txt or preview below",
-    );
-  });
-
-  $("org-download-prompt").addEventListener("click", () => {
-    if (!orgState.promptBuild) buildStep2Prompt();
-    downloadFile(
-      orgState.promptBuild.prompt,
-      `${orgState.workspace.id}-organize-prompt.txt`,
-      "text/plain; charset=utf-8",
-    );
-  });
-
-  $("org-paste-reply").addEventListener("click", async () => {
-    try {
-      const text = await navigator.clipboard.readText();
-      $("org-reply").value = text;
-      validateOrgReply();
-    } catch (error) {
-      console.error(error);
-      toast("Clipboard read blocked — paste directly into the box");
-    }
-  });
-
-  $("org-reply").addEventListener("input", validateOrgReply);
-
-  $("org-copy-fix").addEventListener("click", async () => {
-    if (!orgState.fixPrompt) return;
-    await copyText(
-      orgState.fixPrompt,
-      "Fix prompt copied — paste it back to your AI",
-      "Could not copy fix prompt",
-    );
-  });
-
-  $("org-to-step3").addEventListener("click", () => {
-    if (!orgState.plan) return;
-    renderOrgStep3();
-    setOrgStep(3);
-  });
-
-  for (
-    const [btnId, listId, checked] of [
-      ["org-rem-all", "org-removals-list", true],
-      ["org-rem-none", "org-removals-list", false],
-      ["org-upd-all", "org-updates-list", true],
-      ["org-upd-none", "org-updates-list", false],
-    ]
-  ) {
-    $(btnId).addEventListener("click", () => {
-      for (const input of $(listId).querySelectorAll("input[type=checkbox]")) {
-        input.checked = checked;
-      }
-      updateOrgApplyButton();
-    });
-  }
-
-  handleForm("organize-form", "organize-dialog", "org-error", async () => {
-    if (!orgState.plan || !orgState.workspace) return;
-    const removeIds = [
-      ...$("org-removals-list").querySelectorAll("input:checked"),
-    ].map((input) => input.dataset.libraryId);
-    const selectedUpdateIds = new Set(
-      [...$("org-updates-list").querySelectorAll("input:checked")].map((
-        input,
-      ) => input.dataset.libraryId),
-    );
-    const updates = orgState.plan.updates.filter((u) =>
-      selectedUpdateIds.has(u.libraryId)
-    );
-    const { nextData, removedCount, updatedCount } = applyOrganizationPlan(
-      state.data,
-      orgState.workspace.id,
-      { removeIds, updates },
-    );
-    if (!removedCount && !updatedCount) {
-      throw new Error("Select at least one change to apply.");
-    }
-    const parts = [];
-    if (updatedCount) parts.push(`${updatedCount} updated`);
-    if (removedCount) parts.push(`${removedCount} removed`);
-    const stagedId = orgState.stagedPlanId;
-    await save(
-      nextData,
-      `Organized ${orgState.workspace.name} (${parts.join(", ")})`,
-      {
-        snapshotLabel: `Before AI organize · ${orgState.workspace.name}`,
-        undoable: true,
-      },
-    );
-    if (stagedId) {
-      orgState.stagedPlanId = null;
-      await deleteStagedPlan(stagedId).catch((err) => console.error(err));
-      await loadStagedPlans().catch((err) => console.error(err));
-    }
+  $("organize-dialog").addEventListener("close", () => {
+    clearTimeout(pollTimer);
+    orgState.runId = null;
+    loadOrganizeRuns().catch(report);
   });
 }

@@ -1,5 +1,5 @@
 {
-  "about": "Expected behavior shared by the dashboard (organizer.js, query.js) and the Rust service (src/organizer.rs, src/query.rs). Both test suites read this file; update it, not one implementation, when behavior changes.",
+  "about": "Expected behavior shared by the dashboard (organizer.js, query.js) and the Rust service (src/organizer.rs, src/query.rs); exactDuplicates is found by the service only. Both test suites read this file; update it, not one implementation, when behavior changes.",
   "canonicalUrlKey": [
     { "name": "drops tracking params, default port, and trailing slash; upgrades to https", "url": "http://Example.COM:80/docs/guide/?utm_source=x&id=2&fbclid=123", "key": "https://example.com/docs/guide?id=2" },
     { "name": "tracking param names match case-insensitively", "url": "https://example.com/?FBCLID=1&Gclid=2&keep=1", "key": "https://example.com/?keep=1" },

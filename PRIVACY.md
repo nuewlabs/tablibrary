@@ -126,6 +126,16 @@ the URLs it shares and omits page note bodies. A connected AI app can request
 full URLs, including query strings, which can contain private tokens. What the
 AI app does with that data is governed by its provider's privacy policy.
 
+To hide a library from connected AI apps, edit it and turn on **Keep this
+library out of AI**. TabLibrary then leaves it out of every list, search, and
+page it gives them, and refuses their requests to add pages or sign in there.
+Finding duplicates and similar category names in it still works, because that
+happens on your computer without AI.
+
+TabLibrary records the name of the last AI app that connected and when, only on
+your computer. Suggestions from an unfinished organize run are also kept there,
+for up to 30 days.
+
 ## When you contact or contribute
 
 When you email `contact@nuewlabs.com`, open a GitHub issue, or report a

@@ -57,6 +57,22 @@ pages, Markdown notes, linked logins, and encrypted secure notes.
   each type's `extra` map carries fields the server does not model so
   documents round-trip without loss. Code reads and edits typed fields, never
   JSON paths.
+- **Shared categories:** Pages store a plain category name; it is shared when
+  the document's `sharedCategories` lists it and local to its library
+  otherwise. The rules live in DOM-free `shared-categories.js` and
+  `validate()` enforces the same limits. `src/categories.rs` decides which
+  names mean the same and merges them with the same rules. Exports or archives
+  of one library leave the list out.
+- **Kept out of AI:** MCP tools read the library only through
+  `LibraryDocument::visible_to_ai()`, so a library marked `keepOutOfAi` never
+  appears in a response and agents cannot add pages or sign in there.
+- **Organize runs:** `src/organize/` holds the one set of AI rules, the
+  batches, and the checks on answers; MCP and copy and paste both call
+  `organize::submit`. Runs live in their own tables, outside the library
+  document. A batch never mixes libraries or names another library's
+  categories, a page's first answer stands, and only the person approves new
+  category names. The review is rebuilt from the latest library when shown and
+  when applied, so pages edited since are skipped.
 - **Versioned schema:** `PRAGMA user_version` records the SQLite schema;
   `storage/migrations.rs` applies each numbered migration once, and a database
   with a newer schema is refused rather than written.

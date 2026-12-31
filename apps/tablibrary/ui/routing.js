@@ -7,11 +7,18 @@ import { REVIEW_CATEGORY as REVIEW } from "../query.js";
 import { resolveInitialLibraries, syncWorkspaceSelection } from "./data.js";
 import { report } from "./dom.js";
 import { openHistoryDialog } from "./history.js";
-import { openOrganizeDialog, orgState } from "./organize.js";
+import { openOrganizeDialog, openOrganizeRun, orgState } from "./organize.js";
 import { render } from "./render.js";
 import { applyRouteFilters, promoteQueryTokens } from "./search.js";
-import { loadStagedPlans, openStagedPlanReview } from "./staged-plans.js";
 import { $, ALL_WORKSPACES, state } from "./state.js";
+
+function decodeSegment(raw) {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
 
 export function parseRoute(
   pathname = location.pathname,
@@ -24,11 +31,20 @@ export function parseRoute(
       libraries: [],
       ...emptyFilters,
       view: "history",
-      planId: null,
+      runId: null,
     };
   }
   const clean = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
   const parts = clean.split("/").filter(Boolean);
+  if (parts[0] === "organize" && parts.length <= 2) {
+    return {
+      workspaceHandle: null,
+      libraries: [],
+      ...emptyFilters,
+      view: parts[1] ? "run" : "organize",
+      runId: parts[1] ? decodeSegment(parts[1]) : null,
+    };
+  }
   if (parts[0] === "ws" && parts[1]) {
     let wsHandle = parts[1];
     try {
@@ -48,7 +64,7 @@ export function parseRoute(
         pinnedOnly: params.get("pinned") === "1",
         dupesOnly: params.get("dupes") === "1",
         view: "workspace",
-        planId: null,
+        runId: null,
       };
     }
     if (parts.length === 3) {
@@ -60,7 +76,7 @@ export function parseRoute(
           pinnedOnly: true,
           dupesOnly: false,
           view: "workspace",
-          planId: null,
+          runId: null,
         };
       }
       if (parts[2] === "review") {
@@ -71,7 +87,7 @@ export function parseRoute(
           pinnedOnly: false,
           dupesOnly: false,
           view: "workspace",
-          planId: null,
+          runId: null,
         };
       }
       if (parts[2] === "duplicates") {
@@ -82,7 +98,7 @@ export function parseRoute(
           pinnedOnly: false,
           dupesOnly: true,
           view: "workspace",
-          planId: null,
+          runId: null,
         };
       }
       if (parts[2] === "organize") {
@@ -91,7 +107,7 @@ export function parseRoute(
           libraries,
           ...emptyFilters,
           view: "organize",
-          planId: null,
+          runId: null,
         };
       }
     }
@@ -109,22 +125,16 @@ export function parseRoute(
         pinnedOnly: false,
         dupesOnly: false,
         view: "workspace",
-        planId: null,
+        runId: null,
       };
     }
     if (parts.length === 4 && parts[2] === "plans") {
-      let planId = parts[3];
-      try {
-        planId = decodeURIComponent(planId);
-      } catch {
-        // Keep raw segment.
-      }
       return {
         workspaceHandle: wsHandle,
         libraries,
         ...emptyFilters,
-        view: "plan",
-        planId,
+        view: "run",
+        runId: decodeSegment(parts[3]),
       };
     }
   }
@@ -133,7 +143,7 @@ export function parseRoute(
     libraries: [],
     ...emptyFilters,
     view: "workspace",
-    planId: null,
+    runId: null,
   };
 }
 
@@ -156,8 +166,8 @@ function currentUrlPath() {
     ? workspaceUrlPath(state.selectedLibraries[0])
     : "/ws/all";
   if ($("organize-dialog")?.open) {
-    return orgState.stagedPlanId
-      ? `${wsBase}/plans/${encodeURIComponent(orgState.stagedPlanId)}`
+    return orgState.runId
+      ? `/organize/${encodeURIComponent(orgState.runId)}`
       : `${wsBase}/organize`;
   }
   if (!hasCombinedOrMultiUiFilters()) {
@@ -221,7 +231,7 @@ export function initRouting() {
       }
       if (
         route.view !== "organize" &&
-        route.view !== "plan" &&
+        route.view !== "run" &&
         $("organize-dialog").open
       ) {
         $("organize-dialog").close();
@@ -237,16 +247,13 @@ export function initRouting() {
         syncWorkspaceSelection({ pushHistory: false });
       }
       render();
-      loadStagedPlans().catch((err) => console.error(err));
 
       if (route.view === "history") {
         openHistoryDialog({ pushHistory: false }).catch(report);
       } else if (route.view === "organize") {
-        openOrganizeDialog({ pushHistory: false });
-      } else if (route.view === "plan" && route.planId) {
-        openStagedPlanReview(route.planId, state.selectedLibraries[0] || null, {
-          pushHistory: false,
-        }).catch(report);
+        openOrganizeDialog({ pushHistory: false }).catch(report);
+      } else if (route.view === "run") {
+        openOrganizeRun(route.runId, { pushHistory: false }).catch(report);
       }
     } finally {
       handlingPopstate = false;

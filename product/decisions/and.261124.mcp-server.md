@@ -4,6 +4,7 @@
 - **Status:** Implemented
 - **Date:** 2026-11-24
 - **Scope:** `apps/tab-library`
+- **Superseded in part:** The staged-plan flow and the categorization guidelines are replaced by `and.261230.shared-categories`.
 
 ## 1. Context & Problem
 

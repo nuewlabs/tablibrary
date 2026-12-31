@@ -55,6 +55,7 @@ function isAllowedSender(senderUrl, port) {
   return (
     ["/", "/index.html"].includes(origin.pathname) ||
     /^\/history\/?$/.test(origin.pathname) ||
+    /^\/organize(?:\/[^/]+)?\/?$/.test(origin.pathname) ||
     /^\/ws\/[^/]+(?:\/(?:pinned|review|duplicates|organize|category\/[^/]+|plans\/[^/]+)?)?\/?$/
       .test(
         origin.pathname,
