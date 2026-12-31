@@ -43,7 +43,15 @@ Chrome, Microsoft Edge, Brave, Arc, Vivaldi) supporting the local
   any of them at `chrome://extensions/shortcuts`; a browser leaves a shortcut
   unset when another extension already uses the key.
 
-## Install via `tablibrary` Binary (Recommended)
+## Install from the Chrome Web Store (Recommended)
+
+Add TabLibrary from the
+[Chrome Web Store](https://chromewebstore.google.com/detail/tablibrary/ppmheabhkegcboehdbhmcdcjbinklkfo)
+in each browser profile you want to connect. The browser keeps it up to date. It
+connects to port `8765`; if TabLibrary uses another one, change **Port** under
+**Settings** in the popup.
+
+## Install via `tablibrary` Binary
 
 `tablibrary` embeds the extension bundle and stages it into a permanent OS
 directory (`~/Library/Application Support/TabLibrary/extension/` on macOS,

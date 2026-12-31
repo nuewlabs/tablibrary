@@ -15,8 +15,8 @@ open tabs.
 either from the
 [latest GitHub release](https://github.com/nuewlabs/tablibrary/releases/latest).
 On macOS, you can also install the signed app or CLI with Homebrew.
-The Chrome Web Store listing is not available yet, so browser capture requires
-manual extension installation using the CLI.
+The browser extension is on the
+[Chrome Web Store](https://chromewebstore.google.com/detail/tablibrary/ppmheabhkegcboehdbhmcdcjbinklkfo).
 {: .release-note}
 
 <nav class="page-jump" aria-labelledby="on-this-page">
@@ -115,8 +115,14 @@ sign in. The library is stored in `%LOCALAPPDATA%\TabLibrary\`.
 
 ## Install the browser extension
 
-The Chrome Web Store listing is not available yet. Install TabLibrary using a
-method above, then stage the extension for Chrome, Edge, Brave, or Arc:
+Install TabLibrary using a method above, then add the extension from the
+[Chrome Web Store](https://chromewebstore.google.com/detail/tablibrary/ppmheabhkegcboehdbhmcdcjbinklkfo)
+in Chrome, Edge, Brave, or Arc. Click the TabLibrary extension icon and choose
+**Save pages**. Repeat this in each browser profile you want to connect.
+
+### Without the Chrome Web Store
+
+Use the CLI to load the extension yourself:
 
 ```sh
 tablibrary extension install --browser chrome
@@ -126,8 +132,7 @@ Use `edge`, `brave`, or `arc` instead of `chrome` for those browsers. The
 command opens the browser's extensions page, copies the extension folder path,
 and prints the steps to load it in Developer mode. Switch to the profile you
 want to connect, enable Developer mode, choose **Load unpacked**, and select
-the copied folder. Click the TabLibrary extension icon and choose **Save
-pages**. Repeat the setup for each browser profile you want to connect.
+the copied folder.
 
 ## Connect an AI assistant
 
@@ -174,8 +179,11 @@ tablibrary extension update
 ```
 
 If you used the ZIP file, extract the new one over the old folder with
-`Expand-Archive -Force` in place of the `winget` line. After
-`extension update`, click **Reload** on the extension's card in the browser.
+`Expand-Archive -Force` in place of the `winget` line.
+
+The browser updates an extension from the Chrome Web Store by itself. If you
+loaded it with the CLI, click **Reload** on its card in the browser after
+`extension update`.
 
 `service stop` also closes the vault helper your browser runs, so the browser can
 stay open. If it says the program is still in use, close AI apps connected to
