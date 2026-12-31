@@ -42,10 +42,11 @@ Runs on macOS 13 or later and Windows 10/11, with a Chromium browser.
 - **Windows:** a prebuilt ZIP is on the
   [latest release](https://github.com/nuewlabs/tablibrary/releases/latest), and
   `winget install NuewLabs.TabLibrary` works once the package is listed.
+- **Browser extension:** add it from the
+  [Chrome Web Store](https://chromewebstore.google.com/detail/tablibrary/ppmheabhkegcboehdbhmcdcjbinklkfo).
 
 The [User Guide](apps/tablibrary/USER_GUIDE.md) has the install steps for both.
-The Chrome Web Store listing is not available yet. To build from source, install a
-[Rust toolchain](https://rustup.rs) (1.89+):
+To build from source, install a [Rust toolchain](https://rustup.rs) (1.89+):
 
 ```sh
 git clone https://github.com/nuewlabs/tablibrary.git

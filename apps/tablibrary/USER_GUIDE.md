@@ -29,9 +29,11 @@ Open a new terminal, then set it up:
 
 ```powershell
 tablibrary service install
-tablibrary extension install --browser edge
 tablibrary open
 ```
+
+Then add the browser extension from the
+[Chrome Web Store](https://chromewebstore.google.com/detail/tablibrary/ppmheabhkegcboehdbhmcdcjbinklkfo).
 
 Without winget, download `tablibrary-<version>-windows-x64.zip` and
 `SHA256SUMS` from the
@@ -65,8 +67,9 @@ or use the [NuewLabs Homebrew tap](https://github.com/nuewlabs/homebrew-tap).
 Download the signed `TabLibrary-<version>.dmg` from
 [the latest GitHub release](https://github.com/nuewlabs/tablibrary/releases/latest).
 Drag TabLibrary to Applications, then open it. The app starts the local service
-and opens the dashboard. Install the companion extension from its store listing
-when available. No Rust toolchain or Terminal is needed for this path.
+and opens the dashboard. Add the companion extension from the
+[Chrome Web Store](https://chromewebstore.google.com/detail/tablibrary/ppmheabhkegcboehdbhmcdcjbinklkfo).
+No Rust toolchain or Terminal is needed for this path.
 
 ### Prebuilt CLI
 
