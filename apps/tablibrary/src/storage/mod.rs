@@ -18,6 +18,7 @@ use std::time::Duration;
 use uuid::Uuid;
 
 mod migrations;
+pub mod runs;
 
 pub(crate) const BACKUP_PREFIX: &str = "tablibrary-";
 
@@ -52,27 +53,6 @@ pub struct HistoryEntry {
 pub struct RestoreOptions {
     pub name: Option<String>,
     pub handle: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StagedPlanSummary {
-    pub id: String,
-    pub workspace_id: String,
-    pub created_at: String,
-    pub summary: String,
-    pub updates_count: i64,
-    pub removals_count: i64,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StagedPlan {
-    pub id: String,
-    pub workspace_id: String,
-    pub created_at: String,
-    pub summary: String,
-    pub plan: Value,
 }
 
 pub struct Library {
@@ -783,7 +763,7 @@ impl Library {
         next_doc.validate()?;
         write_doc_tables_tx(&tx, &next_doc)?;
         tx.execute(
-            "DELETE FROM staged_plans WHERE workspace_id = ?1",
+            "DELETE FROM organize_pages WHERE workspace_id = ?1",
             params![ws_id],
         )?;
         tx.commit()?;
@@ -997,98 +977,6 @@ impl Library {
             .execute("DELETE FROM history WHERE id = ?1", params![id])?;
         if affected == 0 {
             return Err(LibraryError::NotFound(format!("No history entry {id}.")));
-        }
-        Ok(())
-    }
-
-    pub fn stage_plan(
-        &mut self,
-        workspace_id: &str,
-        summary: &str,
-        plan: &Value,
-    ) -> Result<StagedPlan, LibraryError> {
-        let id = Uuid::new_v4().to_string();
-        let created_at = now_iso_utc();
-        let plan_json = serde_json::to_string(plan)?;
-        let tx = self
-            .conn
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        tx.execute(
-            "INSERT INTO staged_plans (id, workspace_id, created_at, summary, plan_json)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![id, workspace_id, created_at, summary, plan_json],
-        )?;
-        tx.execute(
-            "DELETE FROM staged_plans WHERE rowid NOT IN (SELECT rowid FROM staged_plans ORDER BY created_at DESC, rowid DESC LIMIT 20)",
-            [],
-        )?;
-        tx.commit()?;
-        Ok(StagedPlan {
-            id,
-            workspace_id: workspace_id.to_string(),
-            created_at,
-            summary: summary.to_string(),
-            plan: plan.clone(),
-        })
-    }
-
-    pub fn list_staged_plans(
-        &self,
-        workspace_id: Option<&str>,
-    ) -> Result<Vec<StagedPlanSummary>, LibraryError> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, workspace_id, created_at, summary,
-                    COALESCE(json_array_length(plan_json, '$.updates'), 0),
-                    COALESCE(json_array_length(plan_json, '$.removals'), 0)
-             FROM staged_plans
-             WHERE (?1 IS NULL OR workspace_id = ?1)
-             ORDER BY created_at DESC, rowid DESC
-             LIMIT 20",
-        )?;
-        let rows = stmt.query_map(params![workspace_id], |row| {
-            Ok(StagedPlanSummary {
-                id: row.get(0)?,
-                workspace_id: row.get(1)?,
-                created_at: row.get(2)?,
-                summary: row.get(3)?,
-                updates_count: row.get(4)?,
-                removals_count: row.get(5)?,
-            })
-        })?;
-        let mut out = Vec::new();
-        for row in rows {
-            out.push(row?);
-        }
-        Ok(out)
-    }
-
-    pub fn get_staged_plan(&self, id: &str) -> Result<StagedPlan, LibraryError> {
-        let row: Option<(String, String, String, String)> = self
-            .conn
-            .query_row(
-                "SELECT workspace_id, created_at, summary, plan_json FROM staged_plans WHERE id = ?1",
-                params![id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-            )
-            .optional()?;
-        let (workspace_id, created_at, summary, plan_raw) =
-            row.ok_or_else(|| LibraryError::NotFound(format!("No staged plan {id}.")))?;
-        let plan: Value = serde_json::from_str(&plan_raw)?;
-        Ok(StagedPlan {
-            id: id.to_string(),
-            workspace_id,
-            created_at,
-            summary,
-            plan,
-        })
-    }
-
-    pub fn delete_staged_plan(&mut self, id: &str) -> Result<(), LibraryError> {
-        let affected = self
-            .conn
-            .execute("DELETE FROM staged_plans WHERE id = ?1", params![id])?;
-        if affected == 0 {
-            return Err(LibraryError::NotFound(format!("No staged plan {id}.")));
         }
         Ok(())
     }

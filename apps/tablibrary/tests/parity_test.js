@@ -4,11 +4,7 @@
 // The Rust service checks the same cases in integration_test.rs.
 import assert from "node:assert/strict";
 import parity from "./fixtures/parity.json" with { type: "json" };
-import {
-  canonicalUrlKey,
-  detectExactDuplicates,
-  isSearchEngineHost,
-} from "../organizer.js";
+import { canonicalUrlKey, isSearchEngineHost } from "../organizer.js";
 import { filterAndRankTabs } from "../query.js";
 
 Deno.test("canonical URL keys match the shared parity cases", () => {
@@ -30,21 +26,5 @@ Deno.test("search results and ranking match the shared parity cases", () => {
       hit.tab.libraryId
     );
     assert.deepEqual(found, ids, name);
-  }
-});
-
-Deno.test("duplicate keepers match the shared parity cases", () => {
-  for (const { name, pages, duplicates, uniqueIds } of parity.exactDuplicates) {
-    const { exactDuplicates, uniqueTabs } = detectExactDuplicates(pages);
-    assert.deepEqual(
-      exactDuplicates.map((d) => ({
-        libraryId: d.libraryId,
-        duplicateOf: d.duplicateOfLibraryId,
-        reason: d.reason,
-      })),
-      duplicates,
-      name,
-    );
-    assert.deepEqual(uniqueTabs.map((tab) => tab.libraryId), uniqueIds, name);
   }
 });

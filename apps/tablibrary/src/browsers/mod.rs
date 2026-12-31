@@ -25,7 +25,9 @@ pub use self::discovery::{
 };
 pub use self::launch::{dashboard_url, launch_urls_with_target, open_dashboard};
 
-pub use self::targets::{OpenExecutionPlan, parse_open_target, resolve_open_plan};
+pub use self::targets::{
+    OpenExecutionPlan, parse_open_target, resolve_open_plan, resolve_page_target,
+};
 
 /// Why opening pages or saving browser settings failed, independent of how
 /// the caller reports it.

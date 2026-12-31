@@ -50,8 +50,8 @@
     <main id="main">
       <div id="error-banner" class="banner" role="alert"
         hidden><span id="error-message"></span><button id="reload-library" type="button">Reload</button><button id="dismiss-error" type="button" aria-label="Dismiss" data-tip="Dismiss">×</button></div>
-      <div id="staged-plan-banner" class="info-banner" role="status"
-        hidden><span id="staged-plan-message"></span><button id="review-staged-plan" type="button" class="link-btn">Review plan</button><button id="dismiss-staged-plan" type="button" class="link-btn" data-mutation>Dismiss</button></div>
+      <div id="organize-banner" class="info-banner" role="status"
+        hidden><span id="organize-banner-message"></span><button id="organize-banner-review" type="button" class="link-btn">Review</button><button id="organize-banner-close" type="button" class="link-btn">Not now</button></div>
       <div class="status-bar">
         <div id="lib-chips" class="lib-chips"></div>
         <span id="lib-default-badge" class="lib-default-slot" hidden></span>
@@ -462,148 +462,95 @@
     </dialog>
 
     <dialog id="organize-dialog" class="wide">
-      <form id="organize-form">
+      <div class="dialog-panel">
         <div class="dialog-heading">
-          <div class="dialog-heading-text">
-            <h2 id="org-dialog-title">Organize library with AI</h2>
-            <p id="org-dialog-sub" class="dialog-sub"></p>
-          </div>
+          <h2>Organize</h2>
           <button type="button" class="dialog-close" data-tip="Close" data-close="organize-dialog" aria-label="Close">×</button>
         </div>
 
-        <div id="org-steps" class="step-pills" role="tablist" aria-label="Organization steps">
-          <button type="button" class="step-pill" role="tab" data-step="1" aria-selected="true"><span class="step-num">1</span><span>Configure</span></button>
-          <button type="button" class="step-pill" role="tab" data-step="2" aria-selected="false"><span class="step-num">2</span><span>Run in AI</span></button>
-          <button type="button" class="step-pill" role="tab" data-step="3" aria-selected="false"><span class="step-num">3</span><span>Review &amp; Apply</span></button>
-        </div>
-
-        <section id="org-step-1" class="org-step">
-          <div id="org-exact-callout" class="org-callout" hidden>
-            <div class="org-callout-text">
-              <strong id="org-exact-count"></strong>
-              <span class="field-note">Pre-detected deterministically up front and excluded from the AI prompt.</span>
-            </div>
-            <button id="org-jump-exact" type="button" class="link-btn">Review exact duplicates now →</button>
+        <section id="org-start" class="org-step">
+          <div id="org-open-run" class="org-callout" hidden>
+            <span id="org-open-run-text"></span>
+            <span class="diff-tools">
+              <button id="org-resume" type="button" class="link-btn">Resume</button>
+              <button id="org-discard-open" type="button" class="link-btn">Discard</button>
+            </span>
           </div>
-
-          <div class="org-section-label">Choose a goal</div>
-          <div id="org-presets" class="preset-grid"></div>
-
-          <div class="org-options-card">
-            <div class="org-section-label">Options</div>
-            <div class="org-options">
-              <label class="checkbox-label"><input id="org-prefer-existing" type="checkbox">Prefer existing categories</label>
-              <label class="checkbox-label"><input id="org-concise-tags" type="checkbox">Concise lowercase tags (1–3)</label>
-              <label class="checkbox-label"><input id="org-semantic-dupes" type="checkbox">Spot AI semantic duplicates</label>
-              <label class="checkbox-label"><input id="org-flag-junk" type="checkbox" checked>Flag login, redirect &amp; error pages</label>
-              <label class="checkbox-label"><input id="org-strip-query" type="checkbox" checked>Strip URL query params &amp; hashes</label>
-              <label class="checkbox-label"><input id="org-group-searches" type="checkbox">Group web searches under &ldquo;Saved Searches&rdquo;</label>
-            </div>
-          </div>
-
-          <div class="org-controls-row">
-            <div class="org-field">
-              <label class="field-label" for="org-granularity">Category granularity</label>
-              <select id="org-granularity">
-                <option value="auto">Auto (natural fit)</option>
-                <option value="compact">Compact (4–7 categories)</option>
-                <option value="detailed">Detailed (8–14 categories)</option>
-              </select>
-            </div>
-            <div id="org-batch-wrap" class="org-field" hidden>
-              <label class="field-label" for="org-batch-select">Batch to organize</label>
-              <select id="org-batch-select"></select>
-            </div>
-          </div>
-
-          <label>Optional focus note (1 line)
-            <input id="org-custom-note" maxlength="200" placeholder="e.g. Group Kubernetes and Terraform links under Infrastructure">
+          <details id="org-libraries-wrap" class="org-details">
+            <summary><span>Libraries · <strong id="org-libraries-summary"></strong></span><svg class="details-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="m3 4.5 3 3 3-3" /></svg></summary>
+            <div id="org-libraries" class="org-libraries"></div>
+            <button id="org-all-libraries" type="button" class="link-btn">Select all or none</button>
+          </details>
+          <p id="org-several-note" class="field-note" hidden>One AI conversation can receive pages from several libraries.</p>
+          <fieldset class="org-scope">
+            <legend>Pages</legend>
+            <label class="checkbox-label"><input id="org-scope-new" type="radio" name="org-scope" checked>New pages only (Inbox and Needs Review)</label>
+            <label class="checkbox-label"><input id="org-scope-all" type="radio" name="org-scope">Everything</label>
+            <p id="org-pages-note" class="field-note" role="status"></p>
+          </fieldset>
+          <label>Note for the AI (optional)
+            <input id="org-note" maxlength="500" placeholder="e.g. Group Kubernetes and Terraform pages under Infrastructure">
           </label>
-
+          <p id="org-found" class="org-found" role="status"></p>
           <details class="org-details">
-            <summary><span id="org-sample-summary">Privacy check · Preview sanitized page sent to AI</span><svg class="details-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="m3 4.5 3 3 3-3" /></svg></summary>
-            <pre id="org-sample-preview" class="code-box"></pre>
+            <summary><span>What gets shared with the AI</span><svg class="details-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="m3 4.5 3 3 3-3" /></svg></summary>
+            <p class="field-note">Titles, addresses, categories, and tags of these pages. Query strings and fragments are always removed. Notes, logins, and secure notes are never shared. One of your pages, as sent:</p>
+            <pre id="org-sample" class="code-box"></pre>
           </details>
-
-          <div class="dialog-actions dialog-actions-split">
-            <div class="dialog-actions-right">
-              <button type="button" class="button" data-close="organize-dialog">Cancel</button>
-              <button id="org-to-step2" type="button" class="button primary">Continue to AI prompt →</button>
-            </div>
+          <div class="dialog-actions">
+            <button type="button" class="button" data-close="organize-dialog">Cancel</button>
+            <button id="org-review-local" type="button" class="button">Review these now</button>
+            <button id="org-continue" type="button" class="button primary">Continue with AI</button>
           </div>
         </section>
 
-        <section id="org-step-2" class="org-step" hidden>
-          <div class="org-step-card">
-            <p id="org-payload-summary" class="dialog-sub"></p>
-            <div class="org-prompt-actions">
-              <button id="org-copy-prompt" type="button" class="button primary">Copy AI Prompt</button>
-              <button id="org-download-prompt" type="button" class="button">Download .txt</button>
-            </div>
+        <section id="org-run" class="org-step" hidden>
+          <p class="dialog-sub">Paste this into your connected AI app. You can close this window and come back; nothing changes until you approve it.</p>
+          <div class="org-request-row">
+            <p id="org-request" class="code-box">Organize my TabLibrary pages: keep calling next_organize_batch and submit_organize_batch until every page has an answer, then give me the review link.</p>
+            <button id="org-copy-request" type="button" class="button primary">Copy</button>
           </div>
-
-          <details class="org-details">
-            <summary><span>Preview generated prompt</span><svg class="details-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="m3 4.5 3 3 3-3" /></svg></summary>
-            <pre id="org-prompt-preview" class="code-box"></pre>
-          </details>
-
-          <div class="org-reply-head">
-            <span>Paste JSON response from ChatGPT, Claude, Gemini, or local LLM</span>
-            <button id="org-paste-reply" type="button" class="link-btn">Paste from clipboard</button>
-          </div>
-          <textarea id="org-reply" rows="7" spellcheck="false" placeholder='Paste the AI JSON reply here (markdown fences like ```json are automatically stripped)…'></textarea>
-
-          <div id="org-validate-box" class="org-validate-box" hidden>
-            <span id="org-validate-status"></span>
-            <button id="org-copy-fix" type="button" class="link-btn" hidden>Copy fix prompt</button>
-          </div>
-
-          <div class="dialog-actions dialog-actions-split">
-            <button id="org-back-to-1" type="button" class="button">← Back</button>
-            <div class="dialog-actions-right">
-              <button id="org-to-step3" type="button" class="button primary" disabled>Review changes →</button>
-            </div>
-          </div>
-        </section>
-
-        <section id="org-step-3" class="org-step" hidden>
-          <p id="org-review-summary" class="dialog-sub"></p>
-
-          <div id="org-removals-section" class="diff-section" hidden>
+          <strong id="org-run-title" role="status"></strong>
+          <ul id="org-progress" class="org-progress"></ul>
+          <button id="org-use-paste" type="button" class="link-btn org-use-paste">Use copy and paste instead</button>
+          <div id="org-paste" class="org-step-card" hidden>
             <div class="diff-head">
-              <strong>Proposed duplicate removals</strong>
-              <span class="diff-tools">
-                <button id="org-rem-all" type="button" class="link-btn">All</button>
-                <button id="org-rem-none" type="button" class="link-btn">None</button>
-              </span>
+              <strong id="org-batch-title"></strong>
+              <button id="org-copy-batch" type="button" class="button">Copy pages</button>
             </div>
-            <div id="org-removals-list" class="diff-list"></div>
-          </div>
-
-          <div id="org-updates-section" class="diff-section" hidden>
+            <p class="field-note">Paste the pages into any AI chat, then paste its reply here.</p>
+            <textarea id="org-reply" rows="5" spellcheck="false" aria-label="The AI’s reply" placeholder="Paste the reply here"></textarea>
             <div class="diff-head">
-              <strong>Category &amp; tag updates</strong>
-              <span class="diff-tools">
-                <button id="org-upd-all" type="button" class="link-btn">All</button>
-                <button id="org-upd-none" type="button" class="link-btn">None</button>
-              </span>
+              <p id="org-reply-result" class="field-note" role="status"></p>
+              <button id="org-check-reply" type="button" class="button">Use reply</button>
             </div>
-            <div id="org-updates-list" class="diff-list"></div>
           </div>
-
-          <p id="org-empty-diff" class="field-note" hidden>No changes proposed for these pages.</p>
-          <p class="field-note">A labeled snapshot is saved automatically before applying so you can undo anytime.</p>
-          <p id="org-error" class="form-error" role="alert"></p>
-
           <div class="dialog-actions dialog-actions-split">
-            <button id="org-back-to-2" type="button" class="button">← Back</button>
+            <button id="org-discard" type="button" class="button">Discard run</button>
             <div class="dialog-actions-right">
-              <button type="button" class="button" data-close="organize-dialog">Cancel</button>
-              <button id="org-apply" type="submit" class="button primary" data-mutation>Apply selected changes</button>
+              <button id="org-review-partial" type="button" class="button">Review answers so far</button>
+              <button type="button" class="button" data-close="organize-dialog">Close</button>
             </div>
           </div>
         </section>
-      </form>
+
+        <section id="org-review" class="org-step" hidden>
+          <p id="org-review-sub" class="dialog-sub"></p>
+          <p id="org-review-partial-note" class="org-callout" hidden></p>
+          <div id="org-review-groups" class="org-review-groups"></div>
+          <p id="org-review-empty" class="field-note" hidden>Nothing to change.</p>
+          <p id="org-review-several" class="field-note" hidden></p>
+          <p class="field-note">A restore point is saved first, so you can undo everything at once.</p>
+          <div class="dialog-actions dialog-actions-split">
+            <button id="org-discard-review" type="button" class="button">Discard run</button>
+            <div class="dialog-actions-right">
+              <button type="button" class="button" data-close="organize-dialog">Not now</button>
+              <button id="org-apply" type="button" class="button primary" data-mutation>Apply</button>
+            </div>
+          </div>
+        </section>
+        <p id="org-error" class="form-error" role="alert"></p>
+      </div>
     </dialog>
 
     <dialog id="history-dialog" class="wide">

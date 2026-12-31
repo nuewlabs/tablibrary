@@ -13,7 +13,8 @@ import {
   savedExtensionId,
   sendExtensionMessage,
 } from "./opening.js";
-import { updateOrgApplyButton } from "./organize.js";
+import { updateReviewApply } from "./organize-review.js";
+import { loadOrganizeRuns } from "./organize-runs.js";
 import { loadCredentialStatus } from "./page-pane.js";
 import { closeSuggest, focusSearch } from "./palette.js";
 import { render } from "./render.js";
@@ -23,7 +24,6 @@ import {
   effectiveQuery,
   findLibraryByToken,
 } from "./search.js";
-import { loadStagedPlans } from "./staged-plans.js";
 import { $, ALL_WORKSPACES, state } from "./state.js";
 import { updateDeleteWorkspaceButton } from "./workspace-dialogs.js";
 import {
@@ -120,7 +120,6 @@ export function switchWorkspace(
   state.selected = 0;
   syncWorkspaceSelection({ pushHistory });
   render();
-  loadStagedPlans().catch((err) => console.error(err));
   $("main").scrollTop = 0;
   focusSearch();
 }
@@ -152,7 +151,7 @@ export function setBusy(busy) {
   }
   updateDeleteWorkspaceButton();
   if ($("import-dialog").open) updateSelection();
-  if ($("organize-dialog").open) updateOrgApplyButton();
+  if ($("organize-dialog").open) updateReviewApply();
 }
 
 async function checkHealth() {
@@ -224,7 +223,7 @@ export async function load() {
   setData(result);
   $("error-banner").hidden = true;
   render();
-  loadStagedPlans().catch((err) => console.error(err));
+  loadOrganizeRuns().catch((err) => console.error(err));
   loadBrowsers().catch((err) => console.error(err));
   loadCredentialStatus().catch((err) => console.error(err));
   loadSiteIcons()

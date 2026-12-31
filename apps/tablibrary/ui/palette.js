@@ -364,12 +364,12 @@ function renderLibrarySuggest({ preserveIndex = false } = {}) {
       ),
     );
   }
-  if (singleWs && state.tabs.length) {
+  if (state.tabs.length) {
     cmdList.append(
       makeLibCmd(
-        `Organize “${singleWs.name}” with AI…`,
+        "Organize…",
         iconSvg("sparkle"),
-        () => openOrganizeDialog(),
+        () => openOrganizeDialog().catch(report),
       ),
     );
   }
@@ -695,11 +695,11 @@ function getCommandMatches(raw = state.query) {
       action: () => openReorderCategoriesDialog(editWs.id),
     });
   }
-  if (editWs && state.tabs.length) {
+  if (state.tabs.length) {
     cmds.push({
       group: "Libraries",
-      title: `Organize “${editWs.name}” with AI…`,
-      meta: "Dedupe & tag",
+      title: "Organize…",
+      meta: "Categories, tags, duplicates",
       icon: () => iconSvg("sparkle"),
       mutation: true,
       action: () => openOrganizeDialog(),

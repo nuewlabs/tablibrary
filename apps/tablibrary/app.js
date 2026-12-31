@@ -23,7 +23,13 @@ import {
   savedExtensionId,
 } from "./ui/opening.js";
 import { initOrdering } from "./ui/ordering.js";
-import { initOrganize, openOrganizeDialog, orgState } from "./ui/organize.js";
+import {
+  initOrganize,
+  openOrganizeDialog,
+  openOrganizeRun,
+} from "./ui/organize.js";
+import { initOrganizeReview } from "./ui/organize-review.js";
+import { initOrganizeRuns } from "./ui/organize-runs.js";
 import { initPageEditor, openEditor } from "./ui/page-editor.js";
 import { initPagePane, openPageDetails, PAGE_PANELS } from "./ui/page-pane.js";
 import { initRender, render } from "./ui/render.js";
@@ -38,7 +44,6 @@ import { hasAnyActiveSearch, promoteQueryTokens } from "./ui/search.js";
 import { initSecureNotes } from "./ui/secure-notes.js";
 import { initSharedCategories } from "./ui/shared-categories.js";
 import { initSimilarNames } from "./ui/similar-names.js";
-import { initStagedPlans, openStagedPlanReview } from "./ui/staged-plans.js";
 import { $, initState, MOD_KEY, state } from "./ui/state.js";
 import { initPasswordHistory } from "./ui/password-history.js";
 import { initVaultBackup } from "./ui/vault-backup.js";
@@ -83,7 +88,8 @@ initBrowserProfiles();
 initOpening();
 initWorkspaceDialogs();
 initOrganize();
-initStagedPlans();
+initOrganizeReview();
+initOrganizeRuns();
 initHistory();
 
 $("dismiss-error").addEventListener("click", () => {
@@ -102,7 +108,6 @@ for (const dialog of document.querySelectorAll("dialog")) {
       !handlingPopstate &&
       (dialog.id === "organize-dialog" || dialog.id === "history-dialog")
     ) {
-      if (dialog.id === "organize-dialog") orgState.stagedPlanId = null;
       syncUrl({ pushHistory: false });
     }
   });
@@ -193,15 +198,11 @@ try {
   } else if (initialRoute.view === "history") {
     await openHistoryDialog({ pushHistory: false });
   } else if (initialRoute.view === "organize") {
-    openOrganizeDialog({ pushHistory: false });
-  } else if (initialRoute.view === "plan" && initialRoute.planId) {
-    await openStagedPlanReview(initialRoute.planId, state.workspaceId, {
+    await openOrganizeDialog({ pushHistory: false });
+  } else if (initialRoute.runId || initialReviewPlan) {
+    await openOrganizeRun(initialRoute.runId || initialReviewPlan, {
       pushHistory: false,
-    });
-  } else if (initialReviewPlan) {
-    await openStagedPlanReview(initialReviewPlan, null, {
-      pushHistory: false,
-    });
+    }).catch(report);
   } else {
     syncUrl({ pushHistory: false });
   }

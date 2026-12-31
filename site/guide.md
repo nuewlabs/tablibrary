@@ -58,6 +58,10 @@ only the current library, where it becomes a local category. Typing one of its
 other names suggests the shared name and never forces it. Every change can be
 undone.
 
+An archived library is not renamed. If you restore one, its categories keep
+their old names; when the old name is listed as another name, the category menu
+offers the shared name.
+
 ### Similar names
 
 **Similar names…** in Commands finds categories that seem to mean the same
@@ -66,10 +70,6 @@ runs on your computer without AI. Check the ones to merge, choose the name to
 keep, and apply; names used in two or more libraries become shared. Unchecked
 names stay as they are and are not suggested again. The same list opens when
 you share a category that other libraries call something else.
-
-An archived library is not renamed. If you restore one, its categories keep
-their old names; when the old name is listed as another name, the category menu
-offers the shared name.
 
 ## Search
 
@@ -166,13 +166,43 @@ To hide a library from connected AI apps, edit it and turn on **Keep this
 library out of AI**. AI apps then cannot see it, add pages to it, or sign in to
 its pages.
 
-The copy-and-paste wizard works with any AI chat. It removes URL query strings
-and fragments from prompts by default, then asks for a structured plan. Review
-each proposed update and duplicate removal before applying it.
+### Organize your libraries
 
-An MCP client can list libraries, search pages, and stage organization plans
-for review in the dashboard. MCP writes create snapshots; direct writes are off
-unless you explicitly enable them.
+Choose **Organize…** in **Commands** or **Libraries**. It starts with the
+libraries you have selected, or all of them.
+
+- **Review these now** shows similar category names and exact duplicates, which
+  TabLibrary finds by itself.
+- **Continue with AI** also asks an AI to choose categories and tags, for new
+  pages (Inbox and Needs Review) or for everything.
+
+Copy the request into your connected AI app, or choose **Use copy and paste
+instead** to work with any AI chat. The AI gets about 100 pages at a time from
+one library. You can close the window, restart, and come back: a run is kept
+for 30 days, and one is open at a time.
+
+**What gets shared with the AI** shows one of your pages as it is sent. Query
+strings and fragments are always removed, and notes, logins, and secure notes
+are never part of a run.
+
+### Review the suggestions
+
+A banner says when the answers are ready. The review has four groups:
+
+- **Names** merges categories that mean the same.
+- **New** lists categories you do not have yet. Create each one in its library
+  or as a shared category, use an existing one instead, or skip it.
+- **Filing** groups moves and tag changes by category.
+- **Cleanup** removes exact duplicates. Removals the AI suggests start
+  unchecked.
+
+Open a group to uncheck single pages. Pages with no clear fit stay where they
+are, and so do pages you edited in the meantime. Everything you apply is saved
+together, with one **Undo**.
+
+An AI app can also list libraries, search pages, and send a finished plan for
+one library to the same review. Direct writes are off unless you explicitly
+enable them; even then, new categories wait for your review.
 
 ### Agent sign-in
 

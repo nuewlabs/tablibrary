@@ -86,7 +86,7 @@ export const state = {
   openUrlKeys: new Set(),
   collapsedHosts: new Set(),
   tagHits: new Set(),
-  stagedPlans: [],
+  organizeRuns: [],
 };
 
 const VIEW_PREFS_KEY = "tab-library-view-prefs";

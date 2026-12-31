@@ -156,10 +156,11 @@ A standalone Rust background service, CLI, and local web dashboard:
   `↑`/`↓` select, `Enter` open, `Esc` clear), inline add/edit/remove, move
   across categories and workspaces, rename or merge categories, live Chrome tab
   import into a chosen workspace, single-workspace or full-library JSON export,
-  and **Organize workspace with AI…** (deterministic canonical exact-URL
-  deduplication, query-stripped prompt generation for external or local LLMs,
-  functional type grouping and platform domain clustering with search-engine
-  exception, validated Patch Plan diff review, and one-click **Undo**).
+  and **Organize…**: similar names and exact duplicates found without AI, plus
+  resumable AI runs over one or more libraries through MCP or copy and paste.
+  Batches never mix libraries, every answer is checked against approved names,
+  and one grouped review (Names, New, Filing, Cleanup) applies in a single save
+  with one **Undo**.
 - **Shared categories:** With two or more libraries, a category name can be
   shared so every library uses it the same way; any other category is local to
   its library. A shared category has an optional description and up to 10 other
@@ -174,9 +175,11 @@ A standalone Rust background service, CLI, and local web dashboard:
   share them. A declined suggestion is remembered for that library.
 - **Local MCP Server (`tablibrary mcp`):** `stdio` Model Context Protocol
   server allowing Antigravity, Claude Desktop, Gemini CLI, and Cursor to list
-  workspaces, search pages with stripped query params, and submit staged
-  organization plans (`stage_organization_plan` → dashboard review banner) or
-  snapshot-protected direct writes (`--allow-writes`). In libraries the user
+  workspaces, search pages with stripped query params, organize in batches
+  (`next_organize_batch`, `submit_organize_batch`), or send a one-library plan
+  (`stage_organization_plan`); all of it ends in the dashboard review.
+  `--allow-writes` adds snapshot-protected direct writes into existing
+  categories. In libraries the user
   turns on, `sign_in_to_page` signs in with a page's linked login after a
   Touch ID / Windows Hello approval; the extension fills and submits the form,
   and the agent never sees the secret.

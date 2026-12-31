@@ -347,6 +347,16 @@ const STATIC_ASSETS: &[(&str, &str, &[u8])] = &[
         include_bytes!("../../ui/organize.js"),
     ),
     (
+        "ui/organize-review.js",
+        JS_MIME,
+        include_bytes!("../../ui/organize-review.js"),
+    ),
+    (
+        "ui/organize-runs.js",
+        JS_MIME,
+        include_bytes!("../../ui/organize-runs.js"),
+    ),
+    (
         "ui/page-editor.js",
         JS_MIME,
         include_bytes!("../../ui/page-editor.js"),
@@ -396,11 +406,6 @@ const STATIC_ASSETS: &[(&str, &str, &[u8])] = &[
         JS_MIME,
         include_bytes!("../../ui/similar-names.js"),
     ),
-    (
-        "ui/staged-plans.js",
-        JS_MIME,
-        include_bytes!("../../ui/staged-plans.js"),
-    ),
     ("ui/state.js", JS_MIME, include_bytes!("../../ui/state.js")),
     (
         "ui/vault-ui.js",
@@ -430,6 +435,8 @@ const STATIC_ASSETS: &[(&str, &str, &[u8])] = &[
 /// a trailing slash.
 const DASHBOARD_PATHS: &[&str] = &[
     "/history",
+    "/organize",
+    "/organize/{run_id}",
     "/ws/{handle}",
     "/ws/{handle}/pinned",
     "/ws/{handle}/review",

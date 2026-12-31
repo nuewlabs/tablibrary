@@ -25,7 +25,6 @@ import {
 } from "./data.js";
 import { el, toast } from "./dom.js";
 import { populateOpenTargetSelect } from "./opening.js";
-import { loadWorkspaceOrgNote, saveWorkspaceOrgNote } from "./organize.js";
 import { singleEffectiveWorkspace } from "./palette.js";
 import { setSelectedLibraries } from "./search.js";
 import {
@@ -546,13 +545,6 @@ export function initWorkspaceDialogs() {
         next,
         previousEditingId ? "Library updated" : "Library created",
       );
-      if (previousEditingId && handle !== previousEditingId) {
-        const savedNote = loadWorkspaceOrgNote(previousEditingId);
-        if (savedNote) {
-          saveWorkspaceOrgNote(handle, savedNote);
-          saveWorkspaceOrgNote(previousEditingId, "");
-        }
-      }
       if (renamedCurrent) {
         setSelectedLibraries(
           state.selectedLibraries.map((id) =>

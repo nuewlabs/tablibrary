@@ -142,7 +142,7 @@ tablibrary mcp --print-config
 For a macOS app-only install, run
 `/Applications/TabLibrary.app/Contents/MacOS/tablibrary mcp --print-config`.
 Add the printed entry to the MCP client configuration. By default, the assistant
-can search and stage organization plans for your review. Direct writes require
+can search and suggest categories and tags for your review. Direct writes require
 the explicit `--allow-writes` option.
 
 See the [AI and MCP guide]({{ '/guide/' | relative_url }}) for client setup and

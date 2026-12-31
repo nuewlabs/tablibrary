@@ -6,7 +6,7 @@
 //! the extension records. Secrets never pass through this process.
 
 use crate::browsers::{self, OpenTarget};
-use crate::document::{LibraryDocument, Page, Workspace};
+use crate::document::{LibraryDocument, Page};
 use crate::model::LibraryError;
 use crate::presence::{PRESENCE_NAME, user_presence_available};
 use crate::vault::{AgentSignInRequest, AgentSignInStatus, CredentialStore, NewAgentSignIn};
@@ -84,7 +84,7 @@ impl AgentSignIn {
             url,
         })?;
         let marked = request.marked_url();
-        let open_target = resolve_open_target(page, workspace);
+        let open_target = browsers::resolve_page_target(page, &page.category, workspace);
         let opened = (self.open)(&marked, open_target.as_ref(), self.config_path.as_deref())
             .or_else(|err| match open_target {
                 Some(_) => (self.open)(&marked, None, None),
@@ -182,31 +182,6 @@ fn outcome(request: &AgentSignInRequest) -> Value {
     })
 }
 
-/// Where the dashboard would open the page: its own setting, then its
-/// category's, then its library's, else the system default browser.
-fn resolve_open_target(page: &Page, workspace: &Workspace) -> Option<OpenTarget> {
-    let category = workspace
-        .extra
-        .get("categoryOpenTargets")
-        .and_then(|targets| targets.get(&page.category));
-    for setting in [
-        page.extra.get("openTarget"),
-        category,
-        workspace.extra.get("openTarget"),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        if setting.as_str() == Some("system") {
-            return None;
-        }
-        if let Ok(Some(target)) = browsers::parse_open_target(Some(setting)) {
-            return Some(target);
-        }
-    }
-    None
-}
-
 fn open_in_browser(
     url: &str,
     target: Option<&OpenTarget>,
@@ -244,7 +219,10 @@ mod tests {
         }))
         .unwrap();
         let ws = doc.workspace("work").unwrap();
-        let target = |id: &str| resolve_open_target(doc.page(id).unwrap(), ws);
+        let target = |id: &str| {
+            let page = doc.page(id).unwrap();
+            browsers::resolve_page_target(page, &page.category, ws)
+        };
         assert_eq!(
             target("a"),
             Some(OpenTarget {

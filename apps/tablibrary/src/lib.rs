@@ -11,6 +11,7 @@ pub mod keychain;
 pub mod logfile;
 pub mod mcp;
 pub mod model;
+pub mod organize;
 pub mod organizer;
 pub mod pages;
 pub mod paths;

@@ -3258,3 +3258,170 @@ Deno.test("E2E (Chromium): controlled, multi-step, shadow DOM, and HTTP login fo
   assert.equal(spaShadow.after.typedUsername, "shadow-user");
   assert.equal(spaShadow.after.typedPassword, "Shadow-Secret-77!");
 });
+
+Deno.test("E2E (Chromium): organize with copy and paste, review, and undo", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { homeDir, profileDir, appServer, chromePath } = await fixture(
+    stack,
+    true,
+  );
+  const libraryUrl = `${appServer.baseUrl}/api/library`;
+  const read = () => fetch(libraryUrl).then((res) => res.json());
+  const page = (id, workspaceId, category = "Inbox", url = null) => ({
+    libraryId: id,
+    workspaceId,
+    category,
+    groupId: -1,
+    title: `Page ${id}`,
+    url: url || `https://${id}.example/?token=private`,
+    tags: [],
+  });
+  const { version, token } = await read();
+  const seeded = await fetch(libraryUrl, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", "X-Library-Token": token },
+    body: JSON.stringify({
+      version,
+      data: {
+        schemaVersion: 1,
+        workspaces: [
+          { id: "alpha", name: "Alpha", archived: false },
+          { id: "beta", name: "Beta", archived: false },
+          { id: "quiet", name: "Quiet", archived: false, keepOutOfAi: true },
+        ],
+        sharedCategories: [{ name: "Email" }],
+        groups: [],
+        tabs: [
+          ...["a1", "a2", "a3"].map((id) => page(id, "alpha")),
+          ...["b1", "b2", "b3"].map((id) => page(id, "beta")),
+          page(
+            "a1-again",
+            "alpha",
+            "Inbox",
+            "https://a1.example/?token=private",
+          ),
+          page("q1", "quiet"),
+        ],
+      },
+    }),
+  });
+  assert.equal(seeded.status, 200, await seeded.text());
+  const browser = await launchHeadlessChrome(chromePath, profileDir, {
+    homeDir,
+  });
+  stack.defer(() => browser.close());
+  const click = (id) =>
+    browser.evaluate(`document.getElementById("${id}").click()`);
+  const text = (id) =>
+    browser.evaluate(`document.getElementById("${id}").textContent`);
+
+  await browser.goto(`${appServer.baseUrl}/organize`);
+  await browser.waitFor(
+    'document.getElementById("org-continue")?.disabled === false',
+  );
+  assert.match(await text("org-found"), /1 exact duplicate found without AI/);
+  // The library kept out of AI has a new page, but none is counted.
+  assert.match(await text("org-pages-note"), /^6 pages/);
+  assert.doesNotMatch(await text("org-sample"), /private|q1/);
+
+  await click("org-continue");
+  await browser.waitFor('!document.getElementById("org-run").hidden');
+  assert.match(
+    await browser.evaluate("location.pathname"),
+    /^\/organize\/[0-9a-f-]+$/,
+  );
+  await click("org-use-paste");
+  await browser.waitFor('!document.getElementById("org-paste").hidden');
+  assert.match(await text("org-batch-title"), /^Alpha · next 3 pages/);
+  const reply = async (pages) => {
+    await browser.evaluate(
+      `document.getElementById("org-reply").value = ${
+        JSON.stringify("Here:\n```json\n" + JSON.stringify({ pages }) + "\n```")
+      }`,
+    );
+    await click("org-check-reply");
+  };
+  await reply([
+    { id: "p1", category: "email" },
+    { id: "p2", category: "Launch", tags: ["Plan"] },
+    { id: "p3", category: 7 },
+  ]);
+  await browser.waitFor(
+    'document.getElementById("org-reply-result").textContent.includes("could not be used")',
+  );
+  assert.match(await text("org-batch-title"), /^Alpha · next 1 page/);
+  await reply([{ id: "p3", category: "Launch" }]);
+  await browser.waitFor(
+    'document.getElementById("org-batch-title").textContent.startsWith("Beta")',
+  );
+
+  // The run is still there after a reload.
+  await browser.goto(`${appServer.baseUrl}/ws/all`);
+  await browser.goto(`${appServer.baseUrl}/organize`);
+  await browser.waitFor('!document.getElementById("org-open-run").hidden');
+  assert.match(await text("org-open-run-text"), /3 of 6 pages/);
+  await click("org-resume");
+  await browser.waitFor('!document.getElementById("org-run").hidden');
+  await click("org-use-paste");
+  await browser.waitFor('!document.getElementById("org-paste").hidden');
+  await reply([
+    { id: "p4", category: "Launch" },
+    { id: "p5", category: null },
+    { id: "p6", remove: true, reason: "Blank page" },
+  ]);
+  await browser.waitFor('!document.getElementById("org-review").hidden');
+  const groups = await browser.evaluate(
+    `[...document.querySelectorAll("#org-review-groups .org-group summary")].map((s) => ({
+      title: s.querySelector(".org-group-title").textContent,
+      checked: s.querySelector("input")?.checked ?? null,
+      choice: s.querySelector("select")?.value ?? null,
+    }))`,
+  );
+  assert.deepEqual(groups, [
+    { title: "Launch", checked: true, choice: "shared" },
+    { title: "Email", checked: true, choice: null },
+    { title: "Remove exact duplicates", checked: true, choice: null },
+    { title: "Remove pages the AI suggests", checked: false, choice: null },
+    { title: "No clear fit", checked: null, choice: null },
+  ]);
+  // Leave one page of the new category where it is.
+  await browser.evaluate(
+    `document.querySelector("#org-review-groups .org-group").open = true`,
+  );
+  await browser.waitFor(
+    'document.querySelectorAll("#org-review-groups .org-group-pages input").length === 3',
+  );
+  await browser.evaluate(
+    `document.querySelector("#org-review-groups .org-group-pages input").click()`,
+  );
+  assert.equal(await text("org-apply"), "Apply 4 changes");
+  await click("org-apply");
+  await browser.waitFor('!document.getElementById("organize-dialog").open');
+
+  const categories = async () =>
+    Object.fromEntries(
+      (await read()).data.tabs.map((tab) => [tab.libraryId, tab.category]),
+    );
+  const applied = await read();
+  assert.deepEqual(applied.data.sharedCategories.map((c) => c.name), [
+    "Email",
+    "Launch",
+  ]);
+  const after = await categories();
+  assert.equal(Object.keys(after).length, 7);
+  assert.equal(
+    Object.values(after).filter((name) => name === "Launch").length,
+    2,
+  );
+  assert.equal(after.b2, "Inbox");
+  assert.equal(after.b3, "Inbox");
+  await browser.waitFor(
+    '[...document.querySelectorAll("#toast button, .toast button")].some((b) => b.textContent === "Undo")',
+  );
+  await browser.evaluate(
+    `[...document.querySelectorAll("#toast button, .toast button")].find((b) => b.textContent === "Undo").click()`,
+  );
+  await browser.waitFor(
+    `fetch("/api/library").then((r) => r.json()).then((r) => r.data.tabs.length === 8 && r.data.tabs.every((t) => t.category === "Inbox"))`,
+  );
+});

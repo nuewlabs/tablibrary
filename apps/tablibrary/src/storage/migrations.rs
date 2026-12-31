@@ -4,10 +4,12 @@
 //! The SQLite schema and its versioned migrations. `PRAGMA user_version`
 //! records the schema a database is on; each migration runs once, in order.
 
+use super::runs::{Answer, Run, RunKind, RunPage, insert_run};
 use super::{BACKUP_PREFIX, backup_connection};
 use crate::model::{DEFAULT_WORKSPACE_ID, DEFAULT_WORKSPACE_NAME, LibraryError, PINNED_CATEGORY};
 use jiff::Timestamp;
 use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::Value;
 use std::path::Path;
 
 const TABLES_SCHEMA: &str = r#"
@@ -136,13 +138,19 @@ struct Migration {
 
 /// Add new migrations at the end with the next version; never edit or
 /// reorder released ones.
-const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    apply: upgrade_unversioned,
-}];
+const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        apply: upgrade_unversioned,
+    },
+    Migration {
+        version: 2,
+        apply: add_organize_runs,
+    },
+];
 
 /// The schema version this build writes.
-pub(crate) const SCHEMA_VERSION: i64 = 1;
+pub(crate) const SCHEMA_VERSION: i64 = 2;
 
 /// Brings the database at `db_path` to [`SCHEMA_VERSION`]. A database
 /// written by a newer TabLibrary is refused before anything changes.
@@ -191,6 +199,157 @@ fn upgrade_unversioned(
     migrate_workspaces(conn, db_path, backup_dir)?;
     migrate_history_columns(conn)?;
     migrate_pinned_column(conn)
+}
+
+/// Version 2: organize runs replace staged plans. Each plan still waiting for
+/// review becomes a run with the same ID, so links to it keep working.
+fn add_organize_runs(
+    conn: &mut Connection,
+    _db_path: &Path,
+    _backup_dir: Option<&Path>,
+) -> Result<(), LibraryError> {
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    // The service and an MCP server can both open the database after an
+    // update; whichever waited here finds the work done.
+    let current: i64 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if current >= 2 {
+        return Ok(());
+    }
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS organize_runs (
+           id TEXT PRIMARY KEY,
+           kind TEXT NOT NULL CHECK (kind IN ('batches', 'plan')),
+           created_at TEXT NOT NULL,
+           note TEXT NOT NULL DEFAULT ''
+         );
+         CREATE TABLE IF NOT EXISTS organize_pages (
+           run_id TEXT NOT NULL REFERENCES organize_runs(id) ON DELETE CASCADE,
+           position INTEGER NOT NULL,
+           batch INTEGER NOT NULL,
+           workspace_id TEXT NOT NULL,
+           library_id TEXT NOT NULL,
+           category TEXT NOT NULL,
+           tags TEXT NOT NULL CHECK (json_valid(tags)),
+           answer TEXT CHECK (answer IS NULL OR json_valid(answer)),
+           PRIMARY KEY (run_id, position)
+         );
+         CREATE TABLE IF NOT EXISTS organize_same_names (
+           run_id TEXT NOT NULL REFERENCES organize_runs(id) ON DELETE CASCADE,
+           workspace_id TEXT NOT NULL,
+           name TEXT NOT NULL,
+           shared TEXT NOT NULL,
+           PRIMARY KEY (run_id, workspace_id, name)
+         );",
+    )?;
+    let plans: Vec<(String, String, String, String)> = tx
+        .prepare("SELECT id, workspace_id, created_at, plan_json FROM staged_plans")?
+        .query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    for (id, workspace_id, created_at, plan_json) in plans {
+        let pages = staged_plan_pages(&tx, &workspace_id, &serde_json::from_str(&plan_json)?)?;
+        if pages.is_empty() {
+            continue;
+        }
+        let run = Run {
+            id,
+            kind: RunKind::Plan,
+            created_at,
+            note: String::new(),
+            pages,
+            same_names: Vec::new(),
+        };
+        insert_run(&tx, &run)?;
+    }
+    tx.execute_batch("DROP TABLE staged_plans;")?;
+    // With the change itself, so a crash cannot leave one without the other.
+    tx.pragma_update(None, "user_version", 2)?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// The proposals in a staged plan. Its exact duplicates are left out, because
+/// review finds those again itself.
+fn staged_plan_pages(
+    tx: &Connection,
+    workspace_id: &str,
+    plan: &Value,
+) -> Result<Vec<RunPage>, LibraryError> {
+    let items = |key: &str| plan[key].as_array().cloned().unwrap_or_default();
+    let text = |item: &Value, key: &str| item[key].as_str().map(str::to_string);
+    let tags = |item: &Value, key: &str| -> Vec<String> {
+        item[key]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|tag| tag.as_str().map(str::to_string))
+            .collect()
+    };
+    let mut pages = Vec::new();
+    let mut push = |library_id: String, category: String, tags: Vec<String>, answer: Answer| {
+        pages.push(RunPage {
+            position: pages.len() as i64 + 1,
+            batch: 0,
+            workspace_id: workspace_id.to_string(),
+            library_id,
+            category,
+            tags,
+            answer: Some(answer),
+        });
+    };
+    for update in items("updates") {
+        let (Some(library_id), Some(old)) =
+            (text(&update, "libraryId"), text(&update, "oldCategory"))
+        else {
+            continue;
+        };
+        push(
+            library_id,
+            old,
+            tags(&update, "oldTags"),
+            Answer {
+                category: text(&update, "newCategory"),
+                tags: Some(tags(&update, "newTags")),
+                ..Answer::default()
+            },
+        );
+    }
+    for removal in items("removals") {
+        let Some(library_id) = text(&removal, "libraryId") else {
+            continue;
+        };
+        if removal["source"] == "exact" {
+            continue;
+        }
+        // Staged removals did not record what the AI saw, so use the page now.
+        let Some(category) = tx
+            .query_row(
+                "SELECT category FROM pages WHERE library_id = ?1",
+                params![library_id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?
+        else {
+            continue;
+        };
+        let current_tags = tx
+            .prepare("SELECT tag FROM page_tags WHERE library_id = ?1 ORDER BY position")?
+            .query_map(params![library_id], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        push(
+            library_id,
+            category,
+            current_tags,
+            Answer {
+                remove: true,
+                duplicate_of: text(&removal, "duplicateOfLibraryId"),
+                reason: text(&removal, "reason"),
+                ..Answer::default()
+            },
+        );
+    }
+    Ok(pages)
 }
 
 fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool, LibraryError> {

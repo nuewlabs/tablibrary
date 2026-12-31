@@ -1,16 +1,16 @@
 # TabLibrary — AI Organization, MCP & Snapshots User Guide
 
-Organizing dozens or hundreds of saved browser tabs by hand gets tiring fast. TabLibrary gives you **two easy ways** to use your favorite AI assistant (ChatGPT, Claude, Gemini, Copilot, Antigravity, Claude Desktop, or local models like Ollama) to deduplicate, categorize, and tag a workspace—while keeping your data private and letting you review every change before it touches your library.
+Organizing dozens or hundreds of saved browser tabs by hand gets tiring fast. TabLibrary gives you **two easy ways** to use your favorite AI assistant (ChatGPT, Claude, Gemini, Copilot, Antigravity, Claude Desktop, or local models like Ollama) to categorize, tag, and clean up your libraries—while keeping your data private and letting you review every change before it touches your library.
 
 | Method | Best For | Setup Needed |
 | :--- | :--- | :--- |
-| **1. Built-in Copy/Paste Wizard** | Any web AI chat (even on locked-down work machines) | None — built right into the dashboard |
-| **2. Direct AI Connection (MCP)** | Antigravity, Claude Desktop, Gemini CLI, Cursor | One-time 30-second config snippet |
+| **Connected AI app (MCP)** | Antigravity, Claude Desktop, Gemini CLI, Cursor | One-time setup |
+| **Copy and paste** | Any web AI chat (even on locked-down work machines) | None |
 
 ### Built-in Privacy & Safety Guarantees
 - **No URL query secrets shared:** By default, URL query parameters (`?token=`, `?code=`, etc.) and `#hashes` are stripped before any prompt or MCP tool sends page info to an AI.
 - **Original links stay untouched:** AI suggestions can **only** update categories, update tags, or propose duplicate removals—your page titles, URLs, and Chrome tab groups are never altered, and pages in the **Pinned** category are never removed or moved to another category.
-- **You review before anything saves:** Every change appears in a checkable diff list first.
+- **You review before anything saves:** Every change appears in a grouped, checkable review first.
 - **Automatic rollback snapshots:** Every save and restore keeps a snapshot in history, plus an instant **Undo** button right after applying changes.
 
 ---
@@ -119,53 +119,34 @@ the service or app keeps your library and encrypted vault.
 
 ---
 
-## Method 1: Organize with the Copy/Paste Wizard
+## Organize Your Libraries
 
-Use this if you want to paste a prompt into ChatGPT, Claude, Gemini, Copilot, or a local Ollama chat window—no API keys or setup required.
+Press **Ctrl+>** (**⌘>** on macOS) and choose **Organize…**. It starts with the libraries you have selected, or all of them.
 
-1. Switch to the workspace you want to clean up (single workspace only—switch away from **All workspaces** if active).
-2. Open the **workspace menu** (top right) or **TabLibrary ▾** (top left) and click **Organize workspace with AI…**.
+1. **Choose what to organize.** Open **Libraries** to change which ones. Under **Pages**, keep **New pages only** (Inbox and Needs Review) or choose **Everything**. Add a note for the AI if you like. **What gets shared with the AI** shows one of your pages exactly as it is sent.
+2. **Without AI:** **Review these now** shows the similar category names and exact duplicates TabLibrary found by itself.
+3. **With AI:** Click **Continue with AI**, copy the request, and paste it into your connected AI app. No connected app? Choose **Use copy and paste instead**: copy the pages, paste them into any AI chat, and paste its reply back. Repeat until every page has an answer.
 
-### Step 1 — Configure
-- **Exact Duplicates Shortcut (No AI needed):** TabLibrary automatically scans for identical URLs and tracking-link variants (`http:` vs `https:`, trailing `/`, `utm_*`, `fbclid`, `gclid`). If any are found, you'll see a banner with **Review exact duplicates now →** so you can clean them up immediately without opening an AI.
-- **Choose a Goal:**
-  - **Full Workspace Cleanup:** Groups related pages by initiative or project across tools and sites, adds clean tags, and spots near-duplicates. When no initiative is evident, it uses topic or tool-type categories.
-  - **Quick Triage:** Focuses *only* on pages sitting in **Needs Review** or **Inbox**, leaving your already-organized categories alone.
-  - **Deduplicate & Tag Only:** Keeps every existing category untouched; only adds concise tags and flags duplicates.
-  - **Re-group by Project / Topic:** Designs a fresh category structure across the whole workspace when old categories have gotten messy.
-- **Simple Controls:**
-  - **Prefer existing categories:** Reuses your current category names instead of inventing lots of new ones.
-  - **Category granularity:** Choose **Auto**, **Compact (4–7)**, or **Detailed (8–14)**.
-  - **Concise lowercase tags (1–3):** Keeps tags short and search-friendly.
-  - **Spot AI semantic duplicates:** Lets the AI flag near-duplicates (like the same guide saved from two different URLs).
-  - **Flag login, redirect & error pages:** Automatically spots obvious broken or ephemeral tabs (SSO sign-in screens, OAuth redirects, 404/Access Denied errors) so you can clean them out alongside duplicates.
-  - **Strip URL query params & hashes:** Stays **on by default** for privacy. *(Expand **Privacy check · Preview sanitized page sent to AI** at the bottom of Step 1 to verify exactly what one page looks like.)*
-  - **Group web searches under "Saved Searches":** Leave unchecked to categorize kept search tabs by topic; check it if you prefer all kept web searches grouped together.
-  - **Optional focus note (1 line):** Plain-English hint if you want (for example: *“Put Kubernetes and Terraform links under Infrastructure”*). **Remembered automatically per workspace** so you don't need to retype it next time.
-- **Large workspaces (> 180 pages):** Automatically split into manageable ~150-page batches with a **Batch to organize** selector.
+The AI gets about 100 pages at a time, always from one library. You can close the window or restart the computer and carry on later: a run is kept for 30 days, and one is open at a time. If some answers cannot be used, TabLibrary keeps the rest and asks for those pages again.
 
-Click **Continue to AI prompt →** when ready.
+### Review the Suggestions
 
-### Step 2 — Run in Your AI
-1. Click **Copy AI Prompt** *(or **Download .txt** if you prefer a file)*.
-2. Paste it into ChatGPT, Claude, Gemini, Copilot, or your local LLM and send.
-   - The prompt requests a single JSON plan with `schemaVersion: 1`, `summary`, `updates`, and `removals`. Empty change lists must be `[]`; the reply must not be a rewritten pages array or a category-to-URLs mapping.
-3. Copy the AI's reply and click **Paste from clipboard** *(or paste directly into the text box)*.
-   - TabLibrary automatically strips markdown fences (like ```` ```json ````) and extra chat text around the JSON.
-   - **If the AI made a formatting mistake:** An error box appears with a **Copy fix prompt** button. Click it, paste it back to your AI, and paste the corrected JSON reply.
-4. Once the green confirmation line appears (`Ready to review: …`), click **Review changes →**.
+A banner appears in every view when the answers are ready.
 
-### Step 3 — Review & Apply
-- Review **Proposed duplicate removals** (`Exact duplicate` or `AI duplicate`, showing which kept page it matches and why) and **Category & tag updates** (showing `Old → New`, **`New category`** badges, and updated `#tags`).
-- Uncheck any individual suggestion you want to skip, or use **All** / **None** per section.
-- Click **Apply selected changes**.
-- A confirmation toast pops up at the bottom with an **Undo** button if you change your mind.
+- **Names:** categories that mean the same, to merge or share.
+- **New:** categories you do not have yet. Create each one in its library, create it as a shared category, use an existing one, or skip it.
+- **Filing:** moves and tag changes, grouped by category.
+- **Cleanup:** exact duplicates, and removals the AI suggests. The AI's suggestions start unchecked.
+
+Open a group to uncheck single pages. A warning shows when a page would open in a different browser profile. Pages with no clear fit, and pages you edited in the meantime, stay as they are.
+
+**Apply** saves everything together, with one **Undo**.
 
 ---
 
-## Method 2: Connect Your AI Directly via MCP (`tablibrary mcp`)
+## Connect an AI App (MCP)
 
-If you use **Antigravity**, **Claude Desktop**, **Gemini CLI**, **Claude Code**, or **Cursor**, you can let your assistant read, search, and stage cleanup plans directly—no copying or pasting needed, and no batch size headaches.
+If you use **Antigravity**, **Claude Desktop**, **Gemini CLI**, **Claude Code**, or **Cursor**, you can let your assistant read, search, and organize directly, with no copying or pasting.
 
 ### One-Time Setup
 
@@ -194,7 +175,7 @@ If you use **Antigravity**, **Claude Desktop**, **Gemini CLI**, **Claude Code**,
    }
    ```
 
-> **Safe by Default (Staged Review):** With `"args": ["mcp"]`, AI assistants **cannot** overwrite your library directly. Instead, they stage a draft plan that you inspect and approve in the browser UI.
+> **Safe by default:** With `"args": ["mcp"]`, AI assistants **cannot** change your library. They send suggestions that you review and approve in TabLibrary.
 
 ### Example Prompts to Try
 
@@ -206,19 +187,11 @@ Start a fresh chat with your MCP-connected assistant and ask in plain English:
   > *"Search my TabLibrary for `site:github.com tag:runbook -is:stale` or Kubernetes probes."*
   In the search bar (and via MCP `search_pages` / `/api/ws/<handle>/pages?q=`), you can combine plain words with `#tag` / `tag:` / `t:`, `site:`, `cat:"Needs Review"`, `is:pinned`, `is:review`, `is:dupe`, `is:stale`, and `-` exclusions (such as `-site:google.com`, `-#stale`, or `-tag:stale`).
 - **Organize a workspace safely:**
-  > *"Organize my Work workspace in TabLibrary and stage the plan for me to review."*
-
-### Reviewing a Staged MCP Plan in the Browser
-
-When your AI finishes staging a plan, it gives you a `reviewUrl` link (`http://localhost:8765/ws/<handle>/plans/<planId>`)—or you can simply open or refresh `/ws/<handle>`:
-
-1. A banner appears at the top of that workspace: **`Staged MCP plan ready (… updates, … removals)`**.
-2. Click **Review plan** to open **Step 3 — Review & Apply** right away.
-3. Check or uncheck changes as you like and click **Apply selected changes** *(or click **Dismiss** on the banner to discard the draft)*.
+  > *"Organize my Work library in TabLibrary."*
 
 ### Optional: Allow Direct MCP Writes (`--allow-writes`)
 
-If you trust your assistant to apply changes without the extra browser confirmation click, change `"args"` to `["mcp", "--allow-writes"]`. This unlocks `apply_organization_plan` and `add_page`. Every write still creates a labeled rollback snapshot (`Before MCP organize · <Workspace>`) automatically.
+If you trust your assistant to apply changes without the extra browser confirmation click, change `"args"` to `["mcp", "--allow-writes"]`. This unlocks `apply_organization_plan` and `add_page`. It files pages into categories you already have; new categories and removals the AI suggests still wait for your review. Every write creates a labeled restore point (`Before MCP organize · <Workspace>`).
 
 ### Optional: Let Agents Sign In (`sign_in_to_page`)
 
@@ -264,7 +237,7 @@ Press **Ctrl+>** (**⌘>** on macOS), choose **Import logins from CSV…**, and 
 
 ## How Smart Categorization Works
 
-Both the Copy/Paste prompt and the MCP server share the same organization rules:
+Copy and paste and connected AI apps use the same rules. A page goes to its project or initiative first, then to its purpose:
 
 1. **Grouped by tool type, not brand:**
    Equivalent services share one clean category instead of creating separate vendor folders:
@@ -272,13 +245,13 @@ Both the Copy/Paste prompt and the MCP server share the same organization rules:
    - *Zoom*, *Google Meet*, *Microsoft Teams* → **`Meetings`**
    - *Slack*, *Discord* → **`Messaging`**
 2. **Same-platform clusters stay together:**
-   When you have 3+ tabs from the same platform (like *Jira*, *Confluence*, *GitHub*, or *Linear*), TabLibrary surfaces that cluster to the AI so related links stay grouped coherently instead of scattering.
+   Several pages from one specialized platform (like *Jira*, *Confluence*, *GitHub*, or *Linear*) stay together when no project or purpose fits better.
 3. **Search-engine exception (Google, Bing, DuckDuckGo, Perplexity):**
-   Search pages are **never** grouped into a generic `"Google"` category just because they share `google.com`. By default, each kept search tab is placed in a category matching **what you searched for** (or under **`Saved Searches`** if you opt in).
+   Search pages are **never** grouped into a generic `"Google"` category just because they share `google.com`. Each one goes to a category matching **what you searched for**.
 4. **High-signal tags & category hygiene:**
-   Tags avoid repeating the category name and focus instead on *what* the page is (`docs`, `runbook`, `dashboard`, `ticket`, `tool`) or project/tech facets. Original Chrome tab groups, the **Pinned** category, and existing category sizes are passed as hints so your established structure stays clean without creating vague `"Misc"` / `"Other"` buckets.
+   Tags avoid repeating the category name and focus instead on *what* the page is (`docs`, `runbook`, `dashboard`, `ticket`, `tool`) or project/tech facets. The AI sees your shared categories and the library's own ones and reuses them; a new category needs at least three pages and your approval.
 5. **Junk vs. `stale` cleanup:**
-   Obvious dead tabs (login prompts, OAuth redirects, 404 pages) are proposed for removal under **`AI cleanup`**, while older read-later pages are kept and tagged `#stale` so you can find them with `tag:stale`.
+   Obvious dead tabs (login prompts, OAuth redirects, 404 pages) are suggested for removal, unchecked, under **Cleanup**, while older read-later pages are kept and tagged `#stale` so you can find them with `tag:stale`.
 
 ---
 

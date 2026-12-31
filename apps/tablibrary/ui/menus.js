@@ -69,7 +69,6 @@ import {
   promoteQueryTokens,
 } from "./search.js";
 import { flushSecureSave, secureState, setSecureMode } from "./secure-notes.js";
-import { loadStagedPlans } from "./staged-plans.js";
 import { $, saveOpenNewWindowPref, state } from "./state.js";
 import { currentWorkspace, workspaceById } from "./workspaces.js";
 
@@ -662,7 +661,6 @@ export function initMenus() {
     }
     if (libAdded) {
       syncWorkspaceSelection({ pushHistory: true });
-      loadStagedPlans().catch((err) => console.error(err));
     }
     syncQueryParam();
     render();
