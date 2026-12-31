@@ -6,7 +6,8 @@
 //   git diff --no-renames --name-only -z HEAD^1 HEAD |
 //     deno run ops/github/changed-jobs.mjs
 
-const GATE = /^(\.github\/workflows\/ci\.yml|ops\/github\/changed-jobs\.mjs)$/;
+// Defines the test jobs, so changing it runs them.
+const CI_WORKFLOW = ".github/workflows/ci.yml";
 
 // Files the app and extension neither embed nor test. Any path not listed
 // here runs the app tests.
@@ -31,7 +32,7 @@ export function changedJobs(files) {
   const packaging = files.filter((file) => PACKAGING.test(file));
   return {
     app: files.some((file) =>
-      GATE.test(file) || !OUTSIDE_APP.some((pattern) => pattern.test(file))
+      file === CI_WORKFLOW || !OUTSIDE_APP.some((pattern) => pattern.test(file))
     ),
     macos_rehearsal: packaging.some((file) => !WINDOWS_ONLY.test(file)),
     windows_rehearsal: packaging.some((file) => !MACOS_ONLY.test(file)),
