@@ -10,9 +10,8 @@ permalink: /import-logins/
 Move your logins into the encrypted Local Vault from a CSV export.
 {: .content-lead}
 
-Import is new in version 0.4.0. Until that release is out, use a build
-[from source]({{ '/getting-started/' | relative_url }}#build-from-source), which
-reports a version such as 0.3.33.
+Import needs version 0.4.0 or later. To update, see
+[Get started]({{ '/getting-started/' | relative_url }}#update).
 {: .release-note}
 
 TabLibrary reads CSV exports from KeePass, KeePassXC, Chrome, Edge, Firefox,

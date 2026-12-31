@@ -24,7 +24,7 @@ SHA="$("${SUM[@]}" "$ARTIFACTS/$ZIP" | awk '{print toupper($1)}')"
 ID=NuewLabs.TabLibrary
 REPO=https://github.com/nuewlabs/tablibrary
 SITE=https://nuewlabs.github.io/tablibrary
-SCHEMA=1.10.0
+SCHEMA=1.28.0
 DIR="$2/manifests/n/NuewLabs/TabLibrary/$VERSION"
 if [[ -e "$DIR" ]]; then
   echo "Generated manifests already exist. Choose a new output directory." >&2

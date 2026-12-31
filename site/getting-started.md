@@ -11,11 +11,10 @@ Set up the local app or CLI, connect the Chromium extension, and import your
 open tabs.
 {: .content-lead}
 
-**TabLibrary runs on macOS 13 or later and Windows 10 or 11.** On macOS, install
-the signed app or CLI with Homebrew, or download them from the
+**TabLibrary runs on macOS 13 or later and Windows 10 or 11.** Download it for
+either from the
 [latest GitHub release](https://github.com/nuewlabs/tablibrary/releases/latest).
-Windows downloads start with version 0.4.0; until then,
-[build from source](#build-from-source).
+On macOS, you can also install the signed app or CLI with Homebrew.
 The Chrome Web Store listing is not available yet, so browser capture requires
 manual extension installation using the CLI.
 {: .release-note}
@@ -69,7 +68,6 @@ directory on your `PATH`.
 ## Windows
 
 TabLibrary runs on 64-bit Windows 10 and 11. It needs no administrator rights.
-The two install methods below work from version 0.4.0.
 
 **With winget**, once the package is listed:
 
