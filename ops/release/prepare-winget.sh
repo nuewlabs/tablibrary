@@ -13,12 +13,14 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 ARTIFACTS="$(cd "$1" && pwd)"
 VERSION="$(bash "$ROOT/ops/release/version.sh" app)"
 ZIP="tablibrary-$VERSION-windows-x64.zip"
-(cd "$ARTIFACTS" && shasum -a 256 -c SHA256SUMS)
+# Hosted Windows runners have only sha256sum, and older macOS only shasum.
+if command -v sha256sum >/dev/null; then SUM=(sha256sum); else SUM=(shasum -a 256); fi
+(cd "$ARTIFACTS" && "${SUM[@]}" -c SHA256SUMS)
 if ! grep -q "  $ZIP\$" "$ARTIFACTS/SHA256SUMS"; then
   echo "SHA256SUMS does not list $ZIP." >&2
   exit 1
 fi
-SHA="$(shasum -a 256 "$ARTIFACTS/$ZIP" | awk '{print toupper($1)}')"
+SHA="$("${SUM[@]}" "$ARTIFACTS/$ZIP" | awk '{print toupper($1)}')"
 ID=NuewLabs.TabLibrary
 REPO=https://github.com/nuewlabs/tablibrary
 SITE=https://nuewlabs.github.io/tablibrary
