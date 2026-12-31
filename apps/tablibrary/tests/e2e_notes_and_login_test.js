@@ -2073,6 +2073,11 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
       rowMatchesAvailability: true,
     },
   );
+  // Undoing the deleted login above hid the note again, so show it first.
+  await browser.evaluate('document.getElementById("secure-cover-btn").click()');
+  await browser.waitFor(
+    'document.getElementById("secure-editor").value.includes("E2E-RECOVERY-CODE-7741")',
+  );
   // Hide clears plaintext from the DOM; Show decrypts it again.
   await browser.evaluate('document.getElementById("secure-toggle").click()');
   await browser.waitFor(
@@ -2258,7 +2263,9 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
   });
   assert.equal(pinSeedRes.status, 200, await pinSeedRes.text());
 
-  // Visit Alpha and pin "Zeta", then "Daily" via category menus.
+  // Visit Alpha and pin "Zeta", then "Daily" via category menus. A page that
+  // just loaded still redraws, which closes an open menu, so each menu is
+  // opened and used in one step.
   await browser.goto(`${appServer.baseUrl}/ws/alpha`);
   await browser.waitFor(
     'document.querySelectorAll("#results .card").length === 3',
@@ -2278,11 +2285,8 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
         c.querySelector("h2")?.textContent === ${JSON.stringify(catName)}
       );
       card.querySelector(".card-menu-btn").click();
+      document.querySelector("#ctx-menu [data-act=pin]").click();
     })()`);
-    await browser.waitFor('!document.getElementById("ctx-menu").hidden');
-    await browser.evaluate(
-      'document.querySelector("#ctx-menu [data-act=\\"pin\\"]").click()',
-    );
     await browser.waitFor(
       `[...document.querySelectorAll("#results .card.is-pinned h2")].some((h) => h.textContent === ${
         JSON.stringify(catName)
@@ -2381,11 +2385,8 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
     ),
     "Sort pages",
   );
-  await browser.evaluate(
-    'document.getElementById("order-menu-btn").click()',
-  );
-  await browser.waitFor('!document.getElementById("ctx-menu").hidden');
   await browser.evaluate(`(() => {
+    document.getElementById("order-menu-btn").click();
     const option = [...document.querySelectorAll("#ctx-menu .ctx-item")].find(
       (item) => item.textContent.includes("Title (A–Z)")
     );
@@ -2464,11 +2465,8 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
       c.querySelector("h2")?.textContent === "Ops"
     );
     card.querySelector(".card-menu-btn").click();
+    document.querySelector("#ctx-menu [data-act=pin]").click();
   })()`);
-  await browser.waitFor('!document.getElementById("ctx-menu").hidden');
-  await browser.evaluate(
-    'document.querySelector("#ctx-menu [data-act=\\"pin\\"]").click()',
-  );
   await browser.waitFor(
     'document.querySelectorAll("#results .card.is-pinned").length === 1',
   );
@@ -3363,8 +3361,7 @@ Deno.test("E2E (Chromium): organize with copy and paste, review, and undo", asyn
   await browser.waitFor('document.getElementById("connect-ai-dialog").open');
   const { command, args } =
     JSON.parse(await text("connect-ai-setup")).mcpServers.tablibrary;
-  const mcp = new Deno.Command(command, {
-    args,
+  const mcp = programCommand(command, args, {
     stdin: "piped",
     stdout: "piped",
     stderr: "null",
