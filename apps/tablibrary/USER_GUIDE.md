@@ -153,7 +153,7 @@ If you use **Antigravity**, **Claude Desktop**, **Gemini CLI**, **Claude Code**,
 1. Press **Ctrl+>** (**⌘>** on macOS) and choose **Connect an AI app…**.
 2. Pick your app and click **Copy setup**. It already has the right path for your computer.
 3. Paste it where the steps say. TabLibrary does not change the app's files itself.
-4. Open the app again. The screen in TabLibrary shows when it has connected.
+4. Quit the app completely and open it again. Closing the window may not be enough: on Windows, Claude Desktop keeps running in the system tray until you right-click its icon and choose **Quit**. The screen in TabLibrary shows when the app has connected.
 
 Prefer a terminal? `tablibrary mcp --print-config` prints the same setup. In a macOS app-only install, the program is `/Applications/TabLibrary.app/Contents/MacOS/tablibrary`.
 
