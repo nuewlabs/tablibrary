@@ -676,121 +676,137 @@
           </div>
 
           <div id="vault-settings-builtin-box" class="vault-form-stack">
-            <div class="cred-kv-box">
-              <div class="cred-kv-row">
-                <span class="cred-kv-label">Local Vault</span>
-                <span id="vault-status-init" class="notes-meta-pill">Checking…</span>
-              </div>
-              <div class="cred-kv-row">
-                <span class="cred-kv-label">Authenticator app (TOTP)</span>
-                <div class="logins-actions-row">
-                  <span id="vault-status-totp" class="notes-meta-pill">Off</span>
-                  <button id="vault-totp-setup-btn" type="button" class="button small">Set up…</button>
-                  <button id="vault-totp-disable-btn" type="button" class="button small" hidden>Disable</button>
+            <section class="vault-settings-group" aria-labelledby="vs-unlocking">
+              <h3 id="vs-unlocking" class="logins-sec-label">Unlocking</h3>
+              <div class="cred-kv-box">
+                <div class="cred-kv-row">
+                  <span class="cred-kv-label">Local Vault</span>
+                  <span id="vault-status-init" class="notes-meta-pill">Checking…</span>
                 </div>
-              </div>
-              <div id="vault-touchid-row" class="cred-kv-row" hidden>
-                <span class="cred-kv-label"><span id="vault-touchid-label">Unlock with Touch ID or Apple Watch</span><small id="vault-touchid-note" class="vault-form-hint"></small></span>
-                <div class="logins-actions-row">
-                  <span id="vault-status-touchid" class="notes-meta-pill">Off</span>
-                  <button id="vault-touchid-btn" type="button" class="button small">Turn on</button>
-                </div>
-              </div>
-              <div class="cred-kv-row">
-                <label class="cred-kv-label" for="vault-clipboard-clear">Clear copied passwords after</label>
-                <select id="vault-clipboard-clear" class="cred-select">
-                  <option value="10">10 seconds</option>
-                  <option value="20">20 seconds</option>
-                  <option value="30">30 seconds</option>
-                  <option value="60">1 minute</option>
-                  <option value="90">90 seconds</option>
-                  <option value="120">2 minutes</option>
-                </select>
-              </div>
-              <div class="cred-kv-row">
-                <span class="cred-kv-label">Import logins<small class="vault-form-hint">CSV from a browser or password manager, such as Chrome, KeePass, 1Password, or Bitwarden</small></span>
-                <button id="vault-import-open" type="button" class="button small">Import…</button>
-              </div>
-              <div class="cred-kv-row">
-                <span class="cred-kv-label">Logins without a page<small class="vault-form-hint">Find, copy, and link logins that no saved page shows</small></span>
-                <button id="vault-unlinked-open" type="button" class="button small">View…</button>
-              </div>
-              <div class="cred-kv-row">
-                <span class="cred-kv-label">Export logins<small class="vault-form-hint">Unencrypted CSV for another password manager</small></span>
-                <button id="vault-export-open" type="button" class="button small">Export…</button>
-              </div>
-              <div class="cred-kv-row">
-                <span class="cred-kv-label">Emergency kit<small class="vault-form-hint">Encrypted file and printed sheet for someone you trust</small></span>
-                <button id="vault-kit-open" type="button" class="button small">Create…</button>
-              </div>
-              <div id="vault-backup-row" class="cred-kv-row" hidden>
-                <span class="cred-kv-label">Backups<small id="vault-backup-note" class="vault-form-hint vault-backup-note"></small></span>
-                <div class="logins-actions-row">
-                  <span id="vault-status-backup" class="notes-meta-pill">Checking…</span>
-                  <button id="vault-backup-btn" type="button" class="button small">Back up now</button>
-                </div>
-              </div>
-              <div class="cred-kv-row">
-                <span class="cred-kv-label">Recently deleted<small class="vault-form-hint">Deleted logins, notes, and secrets can be restored for 30 days</small></span>
-                <button id="vault-deleted-open" type="button" class="button small">View…</button>
-              </div>
-              <div class="cred-kv-row">
-                <span class="cred-kv-label">Breach check<small class="vault-form-hint">Sends only the first 5 characters of each password's SHA-1 hash to Have I Been Pwned, and only when you run it</small></span>
-                <div class="logins-actions-row">
-                  <span id="vault-status-breach" class="notes-meta-pill">Off</span>
-                  <button id="vault-breach-btn" type="button" class="button small">Turn on</button>
-                </div>
-              </div>
-              <div id="vault-agent-row" class="cred-kv-row" hidden>
-                <span class="cred-kv-label">Agent sign-in<small id="vault-agent-note" class="vault-form-hint"></small></span>
-                <div id="vault-agent-libraries" class="agent-library-list" role="group" aria-label="Libraries AI agents may sign in to"></div>
-              </div>
-              <div id="vault-agent-log-row" class="cred-kv-row" hidden>
-                <span class="cred-kv-label">Agent sign-in log<small class="vault-form-hint">What agents asked to sign in to in the last 90 days, kept on this computer</small></span>
-                <button id="vault-agent-log-open" type="button" class="button small">View…</button>
-              </div>
-              <div class="cred-kv-row">
-                <span class="cred-kv-label">Browser extension bridge</span>
-                <span id="vault-status-host" class="notes-meta-pill">Checking…</span>
-              </div>
-            </div>
-
-            <form id="vault-totp-setup-box" class="totp-setup-box" hidden>
-              <div class="field-label">Set up authenticator app</div>
-              <div class="totp-setup-grid">
-                <div id="vault-totp-qr" class="totp-qr" role="img" aria-label="QR code to add TabLibrary to your authenticator app"></div>
-                <div class="totp-setup-side">
-                  <ol class="totp-steps">
-                    <li>In Microsoft Authenticator, Google Authenticator, Authy, or 1Password, add an account and scan the QR code.</li>
-                    <li>Enter the 6-digit code the app shows.</li>
-                  </ol>
-                  <div class="totp-verify-row">
-                    <input id="vault-totp-verify-code" type="text" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="one-time-code" aria-label="6-digit verification code">
-                    <button type="submit" class="button small primary">Verify &amp; enable</button>
-                    <button id="vault-totp-cancel" type="button" class="button small">Cancel</button>
+                <div class="cred-kv-row">
+                  <span class="cred-kv-label">Authenticator app (TOTP)</span>
+                  <div class="logins-actions-row">
+                    <span id="vault-status-totp" class="notes-meta-pill">Off</span>
+                    <button id="vault-totp-setup-btn" type="button" class="button small">Set up…</button>
+                    <button id="vault-totp-disable-btn" type="button" class="button small" hidden>Disable</button>
                   </div>
-                  <p id="vault-totp-error" class="form-error" role="alert"></p>
+                </div>
+                <div id="vault-touchid-row" class="cred-kv-row" hidden>
+                  <span class="cred-kv-label"><span id="vault-touchid-label">Unlock with Touch ID or Apple Watch</span><small id="vault-touchid-note" class="vault-form-hint"></small></span>
+                  <div class="logins-actions-row">
+                    <span id="vault-status-touchid" class="notes-meta-pill">Off</span>
+                    <button id="vault-touchid-btn" type="button" class="button small">Turn on</button>
+                  </div>
+                </div>
+                <div class="cred-kv-row">
+                  <label class="cred-kv-label" for="vault-clipboard-clear">Clear copied passwords after</label>
+                  <select id="vault-clipboard-clear" class="cred-select">
+                    <option value="10">10 seconds</option>
+                    <option value="20">20 seconds</option>
+                    <option value="30">30 seconds</option>
+                    <option value="60">1 minute</option>
+                    <option value="90">90 seconds</option>
+                    <option value="120">2 minutes</option>
+                  </select>
                 </div>
               </div>
-              <details class="totp-manual">
-                <summary>Can't scan? Enter a setup key instead</summary>
-                <p class="totp-manual-meta">Account <strong>TabLibrary</strong> · Time-based · 6 digits · 30 seconds</p>
+              <form id="vault-totp-setup-box" class="totp-setup-box" hidden>
+                <div class="field-label">Set up authenticator app</div>
+                <div class="totp-setup-grid">
+                  <div id="vault-totp-qr" class="totp-qr" role="img" aria-label="QR code to add TabLibrary to your authenticator app"></div>
+                  <div class="totp-setup-side">
+                    <ol class="totp-steps">
+                      <li>In Microsoft Authenticator, Google Authenticator, Authy, or 1Password, add an account and scan the QR code.</li>
+                      <li>Enter the 6-digit code the app shows.</li>
+                    </ol>
+                    <div class="totp-verify-row">
+                      <input id="vault-totp-verify-code" type="text" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="one-time-code" aria-label="6-digit verification code">
+                      <button type="submit" class="button small primary">Verify &amp; enable</button>
+                      <button id="vault-totp-cancel" type="button" class="button small">Cancel</button>
+                    </div>
+                    <p id="vault-totp-error" class="form-error" role="alert"></p>
+                  </div>
+                </div>
+                <details class="totp-manual">
+                  <summary>Can't scan? Enter a setup key instead</summary>
+                  <p class="totp-manual-meta">Account <strong>TabLibrary</strong> · Time-based · 6 digits · 30 seconds</p>
+                  <div class="cmd-copy-row">
+                    <code id="vault-totp-secret-code"></code>
+                    <button id="vault-totp-copy-secret" type="button" class="app-pw-icon" data-tip="Copy setup key" aria-label="Copy setup key">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
+                    </button>
+                  </div>
+                </details>
+              </form>
+            </section>
+            <section class="vault-settings-group" aria-labelledby="vs-logins">
+              <h3 id="vs-logins" class="logins-sec-label">Your logins</h3>
+              <div class="cred-kv-box">
+                <div class="cred-kv-row">
+                  <span class="cred-kv-label">Import logins<small class="vault-form-hint">CSV from a browser or password manager, such as Chrome, KeePass, 1Password, or Bitwarden</small></span>
+                  <button id="vault-import-open" type="button" class="button small">Import…</button>
+                </div>
+                <div class="cred-kv-row">
+                  <span class="cred-kv-label">Logins without a page<small class="vault-form-hint">Find, copy, and link logins that no saved page shows</small></span>
+                  <button id="vault-unlinked-open" type="button" class="button small">View…</button>
+                </div>
+                <div class="cred-kv-row">
+                  <span class="cred-kv-label">Export logins<small class="vault-form-hint">Unencrypted CSV for another password manager</small></span>
+                  <button id="vault-export-open" type="button" class="button small">Export…</button>
+                </div>
+              </div>
+            </section>
+            <section class="vault-settings-group" aria-labelledby="vs-recovery">
+              <h3 id="vs-recovery" class="logins-sec-label">Backup and recovery</h3>
+              <div class="cred-kv-box">
+                <div id="vault-backup-row" class="cred-kv-row" hidden>
+                  <span class="cred-kv-label">Backups<small id="vault-backup-note" class="vault-form-hint vault-backup-note"></small></span>
+                  <div class="logins-actions-row">
+                    <span id="vault-status-backup" class="notes-meta-pill">Checking…</span>
+                    <button id="vault-backup-btn" type="button" class="button small">Back up now</button>
+                  </div>
+                </div>
+                <div class="cred-kv-row">
+                  <span class="cred-kv-label">Recently deleted<small class="vault-form-hint">Deleted logins, notes, and secrets can be restored for 30 days</small></span>
+                  <button id="vault-deleted-open" type="button" class="button small">View…</button>
+                </div>
+                <div class="cred-kv-row">
+                  <span class="cred-kv-label">Emergency kit<small class="vault-form-hint">Encrypted file and printed sheet for someone you trust</small></span>
+                  <button id="vault-kit-open" type="button" class="button small">Create…</button>
+                </div>
+              </div>
+            </section>
+            <section class="vault-settings-group" aria-labelledby="vs-connections">
+              <h3 id="vs-connections" class="logins-sec-label">Checks and connections</h3>
+              <div class="cred-kv-box">
+                <div class="cred-kv-row">
+                  <span class="cred-kv-label">Breach check<small class="vault-form-hint">Sends only the first 5 characters of each password's SHA-1 hash to Have I Been Pwned, and only when you run it</small></span>
+                  <div class="logins-actions-row">
+                    <span id="vault-status-breach" class="notes-meta-pill">Off</span>
+                    <button id="vault-breach-btn" type="button" class="button small">Turn on</button>
+                  </div>
+                </div>
+                <div id="vault-agent-row" class="cred-kv-row" hidden>
+                  <span class="cred-kv-label">Agent sign-in<small id="vault-agent-note" class="vault-form-hint"></small></span>
+                  <div id="vault-agent-libraries" class="agent-library-list" role="group" aria-label="Libraries AI agents may sign in to"></div>
+                </div>
+                <div id="vault-agent-log-row" class="cred-kv-row" hidden>
+                  <span class="cred-kv-label">Agent sign-in log<small class="vault-form-hint">What agents asked to sign in to in the last 90 days, kept on this computer</small></span>
+                  <button id="vault-agent-log-open" type="button" class="button small">View…</button>
+                </div>
+                <div class="cred-kv-row">
+                  <span class="cred-kv-label">Browser extension bridge</span>
+                  <span id="vault-status-host" class="notes-meta-pill">Checking…</span>
+                </div>
+              </div>
+              <div id="vault-cli-setup-box" class="cred-cli-box">
+                <div class="field-label">Optional: Chrome extension native bridge setup</div>
                 <div class="cmd-copy-row">
-                  <code id="vault-totp-secret-code"></code>
-                  <button id="vault-totp-copy-secret" type="button" class="app-pw-icon" data-tip="Copy setup key" aria-label="Copy setup key">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
-                  </button>
+                  <code>tablibrary vault install-host --browser chrome</code>
+                  <button type="button" class="button small" data-copy-cli="tablibrary vault install-host --browser chrome">Copy</button>
                 </div>
-              </details>
-            </form>
-
-            <div id="vault-cli-setup-box" class="cred-cli-box">
-              <div class="field-label">Optional: Chrome extension native bridge setup</div>
-              <div class="cmd-copy-row">
-                <code>tablibrary vault install-host --browser chrome</code>
-                <button type="button" class="button small" data-copy-cli="tablibrary vault install-host --browser chrome">Copy</button>
               </div>
-            </div>
+            </section>
           </div>
         </div>
 

@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 pub const NATIVE_HOST_NAME: &str = "com.nuewlabs.tablibrary.vault";
 pub const DEFAULT_EXTENSION_ID: &str = "ppmheabhkegcboehdbhmcdcjbinklkfo";
@@ -994,13 +995,32 @@ fn required_str<'a>(req: &'a Value, field: &str) -> Result<&'a str, LibraryError
         .ok_or_else(|| LibraryError::Validation(format!("{field} is required.")))
 }
 
+/// Exits this process when `tablibrary service stop` asks, because Windows
+/// cannot replace the program while a browser keeps it running. Holding
+/// `request` first lets a vault write and its reply finish.
+#[cfg(windows)]
+fn exit_when_service_stops(request: Arc<Mutex<()>>) {
+    use crate::win::{ShutdownEvent, StopTarget};
+    if let Ok(event) = ShutdownEvent::create(StopTarget::VaultHost) {
+        std::thread::spawn(move || {
+            event.wait();
+            let _finished = request.lock();
+            std::process::exit(0);
+        });
+    }
+}
+
 pub fn run_native_messaging_loop(store: CredentialStore) -> Result<(), LibraryError> {
+    let request = Arc::new(Mutex::new(()));
+    #[cfg(windows)]
+    exit_when_service_stops(Arc::clone(&request));
     let stdin = io::stdin();
     let stdout = io::stdout();
     let mut reader = stdin.lock();
     let mut writer = stdout.lock();
     let mut broker = VaultBroker::new(store);
     while let Some(frame) = read_native_frame(&mut reader)? {
+        let _busy = request.lock();
         let reply = broker.handle_message(&frame);
         write_native_frame(&mut writer, &reply)?;
     }

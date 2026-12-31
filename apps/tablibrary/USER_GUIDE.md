@@ -52,7 +52,9 @@ Expand-Archive tablibrary-*-windows-x64.zip -DestinationPath $dir
 
 The program is not code-signed yet, so Windows may show a warning the first time.
 Continue only if the checksum matched. Before an update, run
-`tablibrary service stop`: Windows cannot replace a program that is running.
+`tablibrary service stop`: Windows cannot replace a program that is running. If
+the command says the program is still in use, close AI apps connected to
+TabLibrary.
 
 ## Install on macOS
 

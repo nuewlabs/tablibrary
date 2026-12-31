@@ -91,7 +91,8 @@ set up with `vault install-host`, so the extension can still reach the vault.
 Stopping first matters on Windows, which refuses to replace a running
 `tablibrary.exe`; on macOS it makes sure the new binary is the one running.
 `service stop` lets TabLibrary finish open requests and close the database
-before it exits.
+before it exits. On Windows it also closes the vault helper that a connected
+browser keeps running; the browser starts it again when it next needs the vault.
 
 Cargo prints `tablibrary v0.0.0` while it installs because the version is
 computed during the build. Run `tablibrary --version` to see the installed

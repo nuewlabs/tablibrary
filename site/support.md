@@ -27,8 +27,9 @@ delete the library or vault.
 
 ## Windows cannot replace or delete tablibrary.exe
 
-The service is still running. Run `tablibrary service stop`, then update or
-delete the program.
+TabLibrary is still running. Run `tablibrary service stop`, then update or
+delete the program. If the command says the program is still in use, close AI apps
+connected to TabLibrary and run it again.
 
 ## An imported login does not fill
 

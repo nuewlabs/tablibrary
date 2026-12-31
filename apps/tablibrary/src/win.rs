@@ -5,15 +5,18 @@
 
 use std::ffi::OsStr;
 use std::io;
-use std::os::windows::ffi::OsStrExt;
-use std::path::PathBuf;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::path::{Path, PathBuf};
 use std::ptr;
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, GlobalFree, HANDLE,
+    CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, GlobalFree, HANDLE, INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardSequenceNumber, OpenClipboard,
     RegisterClipboardFormatW, SetClipboardData,
+};
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
@@ -22,7 +25,8 @@ use windows_sys::Win32::System::Registry::{
     RegDeleteTreeW, RegGetValueW, RegSetKeyValueW,
 };
 use windows_sys::Win32::System::Threading::{
-    CreateEventW, EVENT_MODIFY_STATE, INFINITE, OpenEventW, SetEvent, WaitForSingleObject,
+    CreateEventW, EVENT_MODIFY_STATE, INFINITE, OpenEventW, OpenProcess,
+    PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW, SetEvent, WaitForSingleObject,
 };
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -236,10 +240,22 @@ unsafe fn set_clipboard_bytes(format: u32, bytes: &[u8]) -> bool {
     }
 }
 
-/// Named event a running server waits on; `service stop` sets it to request
+/// The kinds of TabLibrary process `service stop` can ask to exit. They use
+/// separate events so stopping helpers never stops a server on another port.
+#[derive(Clone, Copy, Debug)]
+pub enum StopTarget {
+    Server,
+    VaultHost,
+}
+
+/// Named event a running process waits on; `service stop` sets it to request
 /// a clean shutdown. `Local\` keeps it inside the user's sign-in session.
-fn shutdown_event_name(pid: u32) -> Vec<u16> {
-    wide(format!(r"Local\com.nuewlabs.tablibrary.shutdown.{pid}"))
+fn shutdown_event_name(target: StopTarget, pid: u32) -> Vec<u16> {
+    let kind = match target {
+        StopTarget::Server => "shutdown",
+        StopTarget::VaultHost => "vault-host-shutdown",
+    };
+    wide(format!(r"Local\com.nuewlabs.tablibrary.{kind}.{pid}"))
 }
 
 pub struct ShutdownEvent(HANDLE);
@@ -249,8 +265,8 @@ unsafe impl Send for ShutdownEvent {}
 
 impl ShutdownEvent {
     /// Creates this process's shutdown event.
-    pub fn create() -> io::Result<Self> {
-        let name = shutdown_event_name(std::process::id());
+    pub fn create(target: StopTarget) -> io::Result<Self> {
+        let name = shutdown_event_name(target, std::process::id());
         // SAFETY: a manual-reset, initially unset event with default security.
         let handle = unsafe { CreateEventW(ptr::null(), 1, 0, name.as_ptr()) };
         if handle.is_null() {
@@ -274,10 +290,10 @@ impl Drop for ShutdownEvent {
     }
 }
 
-/// Asks the server process `pid` to shut down. Returns false when it has no
-/// shutdown event, for example a build that predates clean stops.
-pub fn request_shutdown(pid: u32) -> bool {
-    let name = shutdown_event_name(pid);
+/// Asks process `pid` to shut down. Returns false when it has no shutdown
+/// event of that kind, for example a build that predates clean stops.
+pub fn request_shutdown(target: StopTarget, pid: u32) -> bool {
+    let name = shutdown_event_name(target, pid);
     // SAFETY: opens an existing named event with only the right to set it.
     let handle = unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr()) };
     if handle.is_null() {
@@ -289,6 +305,64 @@ pub fn request_shutdown(pid: u32) -> bool {
         CloseHandle(handle);
         ok
     }
+}
+
+/// Other processes running from the program file `exe`. Windows refuses to
+/// replace or delete the file while there are any.
+pub fn other_processes_running(exe: &Path) -> io::Result<Vec<u32>> {
+    // Windows reports the path a process was started with, which can hold
+    // short names such as `RUNNER~1`, so both sides are resolved.
+    let wanted = exe.canonicalize()?;
+    Ok(process_ids()?
+        .into_iter()
+        .filter(|pid| *pid != std::process::id())
+        .filter(|pid| {
+            process_image_path(*pid)
+                .and_then(|path| path.canonicalize().ok())
+                .is_some_and(|path| path == wanted)
+        })
+        .collect())
+}
+
+fn process_ids() -> io::Result<Vec<u32>> {
+    let mut pids = Vec::new();
+    // SAFETY: the snapshot handle is checked and closed, and `entry` is
+    // zero-initialized plain data with its size set as the API requires.
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+        let mut more = Process32FirstW(snapshot, &mut entry) != 0;
+        while more {
+            pids.push(entry.th32ProcessID);
+            more = Process32NextW(snapshot, &mut entry) != 0;
+        }
+        CloseHandle(snapshot);
+    }
+    Ok(pids)
+}
+
+/// The program file of process `pid`, or None when it has exited or belongs
+/// to another user.
+fn process_image_path(pid: u32) -> Option<PathBuf> {
+    // The longest path Windows supports.
+    let mut buffer = vec![0u16; 32_768];
+    let mut length = buffer.len() as u32;
+    // SAFETY: the handle is checked and closed, and `length` holds the
+    // buffer's size in characters.
+    let ok = unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return None;
+        }
+        let ok = QueryFullProcessImageNameW(process, 0, buffer.as_mut_ptr(), &mut length);
+        CloseHandle(process);
+        ok != 0
+    };
+    ok.then(|| PathBuf::from(std::ffi::OsString::from_wide(&buffer[..length as usize])))
 }
 
 /// `%LOCALAPPDATA%`, `%ProgramFiles%`, and `%ProgramFiles(x86)%` roots that
@@ -348,9 +422,11 @@ mod tests {
 
     #[test]
     fn shutdown_event_is_set_by_pid() {
-        assert!(!request_shutdown(std::process::id()));
-        let event = ShutdownEvent::create().unwrap();
-        assert!(request_shutdown(std::process::id()));
+        let pid = std::process::id();
+        assert!(!request_shutdown(StopTarget::Server, pid));
+        let event = ShutdownEvent::create(StopTarget::Server).unwrap();
+        assert!(!request_shutdown(StopTarget::VaultHost, pid));
+        assert!(request_shutdown(StopTarget::Server, pid));
         event.wait();
     }
 

@@ -27,7 +27,8 @@ paths:
   notes, Pinned, Needs review, and Duplicates, plus categories and operators),
   **Libraries** (`⌘;` / `Ctrl+;` — single/multi-library selection and library
   management commands), and **Commands** (`⌘>` / `Ctrl+>` — global actions with
-  keyboard shortcuts), with `Esc to close` in the tab bar and no redundant
+  keyboard shortcuts; the **Vault** group lists everyday vault commands, and
+  export, backup, and recovery ones appear once typed), with `Esc to close` in the tab bar and no redundant
   footer. The popup stays open after selecting filters or libraries so users
   can compose multiple changes, closes on `Esc` or clicking outside, and never
   auto-opens on page refresh, focus-in, or blur.
