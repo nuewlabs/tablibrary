@@ -42,6 +42,10 @@ import {
   resetAllFilters,
   setSelectedLibraries,
 } from "./search.js";
+import {
+  canShareCategories,
+  openSharedCategoriesDialog,
+} from "./shared-categories.js";
 import { $, ALL_WORKSPACES, IS_MAC, MOD_KEY, state } from "./state.js";
 import { backUpVaultNow } from "./vault-backup.js";
 import { openVaultDeletedDialog } from "./vault-deleted.js";
@@ -347,6 +351,15 @@ function renderLibrarySuggest({ preserveIndex = false } = {}) {
         "Merge libraries…",
         iconSvg("merge"),
         () => openMergeWorkspacesDialog(),
+      ),
+    );
+  }
+  if (canShareCategories()) {
+    cmdList.append(
+      makeLibCmd(
+        "Shared categories…",
+        iconSvg("shared"),
+        () => openSharedCategoriesDialog(),
       ),
     );
   }
@@ -699,6 +712,16 @@ function getCommandMatches(raw = state.query) {
     mutation: true,
     action: () => openWorkspaceDialog(),
   });
+  if (canShareCategories()) {
+    cmds.push({
+      group: "Libraries",
+      title: "Shared categories…",
+      meta: "Same names everywhere",
+      icon: () => iconSvg("shared"),
+      mutation: true,
+      action: () => openSharedCategoriesDialog(),
+    });
+  }
   const activeLibs = activeWorkspaces();
   if (activeLibs.length >= 2) {
     cmds.push({

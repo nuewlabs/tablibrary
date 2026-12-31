@@ -21,6 +21,7 @@ import {
   togglePinCategory,
 } from "./categories.js";
 import { openEditCategoryDialog } from "./category-dialogs.js";
+import { sharedBadge, shareMenuAction } from "./shared-categories.js";
 import { switchWorkspace } from "./data.js";
 import { el, host, openableHost } from "./dom.js";
 import {
@@ -473,6 +474,8 @@ export function render() {
         pinBadge.append(iconSvg("pin"));
         header.append(pinBadge);
       }
+      const shared = sharedBadge(name);
+      if (shared) header.append(shared);
       header.append(el("span", "count", String(entries.length)));
 
       for (
@@ -560,6 +563,8 @@ export function render() {
             action: () => togglePinCategory(name, targetPinWsIds),
           });
         }
+        const share = shareMenuAction(name, targetPinWsIds);
+        if (share) catActions.push(share);
         if (catWsId) {
           catActions.push({
             id: "edit",

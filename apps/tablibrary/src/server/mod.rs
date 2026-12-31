@@ -210,6 +210,11 @@ const STATIC_ASSETS: &[(&str, &str, &[u8])] = &[
     ("organizer.js", JS_MIME, EMBED_ORGANIZER_JS),
     ("page-signals.js", JS_MIME, EMBED_PAGE_SIGNALS_JS),
     ("open-targets.js", JS_MIME, EMBED_OPEN_TARGETS_JS),
+    (
+        "shared-categories.js",
+        JS_MIME,
+        include_bytes!("../../shared-categories.js"),
+    ),
     ("ui/extension-id.js", JS_MIME, EMBED_EXTENSION_ID_JS),
     (
         "design-tokens.css",
@@ -379,6 +384,11 @@ const STATIC_ASSETS: &[(&str, &str, &[u8])] = &[
         "ui/secure-notes.js",
         JS_MIME,
         include_bytes!("../../ui/secure-notes.js"),
+    ),
+    (
+        "ui/shared-categories.js",
+        JS_MIME,
+        include_bytes!("../../ui/shared-categories.js"),
     ),
     (
         "ui/staged-plans.js",

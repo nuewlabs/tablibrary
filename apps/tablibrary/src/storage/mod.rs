@@ -275,6 +275,9 @@ fn insert_history_snapshot(
 fn write_doc_tables_tx(tx: &Connection, doc: &LibraryDocument) -> Result<(), LibraryError> {
     let mut meta = doc.extra.clone();
     meta.insert("schemaVersion".into(), doc.schema_version.into());
+    if !doc.shared_categories.is_empty() {
+        meta.insert("sharedCategories".into(), json!(doc.shared_categories));
+    }
 
     tx.execute_batch(
         "DELETE FROM page_tags; DELETE FROM pages; DELETE FROM tab_groups; DELETE FROM workspaces;",
@@ -738,6 +741,8 @@ impl Library {
             }],
             groups: ws_groups,
             tabs: ws_tabs,
+            // An archive holds one library, so the app-wide list stays out of it.
+            shared_categories: Vec::new(),
             ..cur_doc.clone()
         };
 

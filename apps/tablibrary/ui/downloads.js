@@ -51,6 +51,8 @@ export function exportDisplayedJson() {
     groups: state.data.groups.filter((group) => groupIds.has(group.id)),
     tabs,
   };
+  // The app-wide list can name topics from libraries that are not exported.
+  delete payload.sharedCategories;
   const ws = currentWorkspace();
   const filename = filtered
     ? `${ws ? ws.id : "tablibrary"}-filtered-tabs.json`

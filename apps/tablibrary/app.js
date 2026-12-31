@@ -36,6 +36,7 @@ import {
 } from "./ui/routing.js";
 import { hasAnyActiveSearch, promoteQueryTokens } from "./ui/search.js";
 import { initSecureNotes } from "./ui/secure-notes.js";
+import { initSharedCategories } from "./ui/shared-categories.js";
 import { initStagedPlans, openStagedPlanReview } from "./ui/staged-plans.js";
 import { $, initState, MOD_KEY, state } from "./ui/state.js";
 import { initPasswordHistory } from "./ui/password-history.js";
@@ -73,6 +74,7 @@ initVaultExport();
 initEmergencyKit();
 initNotesUi();
 initCategoryDialogs();
+initSharedCategories();
 initOrdering();
 initImport();
 initBrowserProfiles();

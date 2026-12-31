@@ -2796,6 +2796,7 @@ fn library_archive_snapshot_preserve_and_additive_restore_with_conflict() {
     let db_path = dir.path().join("archive-snap.db");
     let seed = json!({
         "schemaVersion": 1,
+        "sharedCategories": [{ "name": "Core", "otherNames": ["Main"] }],
         "workspaces": [
             { "id": "default", "name": "Default", "archived": false },
             { "id": "empty", "name": "Empty", "archived": false },
@@ -2924,6 +2925,10 @@ fn library_archive_snapshot_preserve_and_additive_restore_with_conflict() {
     let exp_doc: Value = serde_json::from_str(&exp_body).unwrap();
     assert_eq!(exp_doc["workspaces"].as_array().unwrap().len(), 1);
     assert_eq!(exp_doc["tabs"].as_array().unwrap().len(), 1);
+    // The app-wide list never travels with one library.
+    assert!(exp_doc.get("sharedCategories").is_none());
+    let (_, _, ws_export) = http_request(port, "GET", "/api/ws/default/export", &[], None);
+    assert!(!ws_export.contains("sharedCategories"));
 
     // Restore while "client" is free -> additive merge preserves "default"
     let (rest1_status, _, rest1_body) = http_request(
@@ -2936,6 +2941,11 @@ fn library_archive_snapshot_preserve_and_additive_restore_with_conflict() {
     assert_eq!(rest1_status, 200);
     let rest1_json: Value = serde_json::from_str(&rest1_body).unwrap();
     assert_eq!(rest1_json["restoredWorkspace"]["id"], "client");
+    // Shared categories survive saves, the archive, and restoring it.
+    assert_eq!(
+        rest1_json["data"]["sharedCategories"],
+        json!([{ "name": "Core", "otherNames": ["Main"] }])
+    );
     assert_eq!(
         rest1_json["data"]["workspaces"].as_array().unwrap().len(),
         2

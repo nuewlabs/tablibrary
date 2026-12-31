@@ -39,6 +39,29 @@ belong to one library and one category. Pin high-value pages by moving them to
 The browser extension saves one page or the open tabs and tab groups in the
 current browser profile. Import JSON when the browser extension is unavailable.
 
+### Shared categories
+
+With two or more libraries, you can use the same category name for the same
+kind of page everywhere. Open a category's menu and choose **Share across
+libraries**. Any other category belongs to its own library.
+
+Open **Shared categories…** from the Libraries tab of the search box to:
+
+- add a category, with a short description and its other names, such as "Docs"
+  for "Documentation";
+- rename it in every library at once, keeping its pin, order, and browser
+  profile in each library;
+- stop sharing it. Its pages stay where they are.
+
+When you rename a shared category from its own menu, choose **Everywhere** or
+only the current library, where it becomes a local category. Typing one of its
+other names suggests the shared name and never forces it. Every change can be
+undone.
+
+An archived library is not renamed. If you restore one, its categories keep
+their old names; when the old name is listed as another name, the category menu
+offers the shared name.
+
 ## Search
 
 Search titles, domains, tags, categories, URL paths, and notes. Combine words

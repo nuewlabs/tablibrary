@@ -594,6 +594,8 @@ async fn export_ws(State(state): State<AppState>, Path(handle): Path<String>) ->
         workspaces: vec![ws.clone()],
         groups: doc.groups_of(&tabs).into_iter().cloned().collect(),
         tabs: tabs.into_iter().cloned().collect(),
+        // The app-wide list can name other libraries' topics.
+        shared_categories: Vec::new(),
         ..doc.clone()
     };
     let export = match export.to_value() {

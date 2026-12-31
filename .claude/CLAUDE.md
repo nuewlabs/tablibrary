@@ -57,6 +57,11 @@ pages, Markdown notes, linked logins, and encrypted secure notes.
   each type's `extra` map carries fields the server does not model so
   documents round-trip without loss. Code reads and edits typed fields, never
   JSON paths.
+- **Shared categories:** Pages store a plain category name; it is shared when
+  the document's `sharedCategories` lists it and local to its library
+  otherwise. The rules live in DOM-free `shared-categories.js` and
+  `validate()` enforces the same limits. Exports or archives of one library
+  leave the list out.
 - **Versioned schema:** `PRAGMA user_version` records the SQLite schema;
   `storage/migrations.rs` applies each numbered migration once, and a database
   with a newer schema is refused rather than written.

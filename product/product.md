@@ -160,6 +160,13 @@ A standalone Rust background service, CLI, and local web dashboard:
   deduplication, query-stripped prompt generation for external or local LLMs,
   functional type grouping and platform domain clustering with search-engine
   exception, validated Patch Plan diff review, and one-click **Undo**).
+- **Shared categories:** With two or more libraries, a category name can be
+  shared so every library uses it the same way; any other category is local to
+  its library. A shared category has an optional description and up to 10 other
+  names. It can be renamed in every library at once or only in one (where it
+  becomes local), and renaming keeps each library's pins, order, and browser
+  profile settings. Other names suggest the shared name and never force it.
+  Single-library exports and archives leave the shared list out.
 - **Local MCP Server (`tablibrary mcp`):** `stdio` Model Context Protocol
   server allowing Antigravity, Claude Desktop, Gemini CLI, and Cursor to list
   workspaces, search pages with stripped query params, and submit staged

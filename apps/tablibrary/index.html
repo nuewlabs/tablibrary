@@ -194,6 +194,12 @@
           <p id="cat-open-help" class="field-note"></p>
           <p id="cat-open-target-note" class="field-note" hidden></p>
         </div>
+        <fieldset id="rename-scope" class="rename-scope" hidden>
+          <legend>This category is shared. Rename it</legend>
+          <label class="checkbox-label"><input type="radio" name="rename-scope" value="everywhere" checked>Everywhere</label>
+          <label class="checkbox-label"><input type="radio" name="rename-scope" value="library"><span id="rename-scope-library"></span></label>
+        </fieldset>
+        <p id="rename-shared-hint" class="field-note" hidden><span id="rename-shared-text"></span> <button id="rename-use-shared" type="button" class="link-btn"></button></p>
         <p id="rename-note"
           class="field-note">Rename this category or move all its pages to another library. Using an existing category name merges the two.</p>
         <p id="rename-error" class="form-error" role="alert"></p>
@@ -221,6 +227,45 @@
         <div class="dialog-actions">
           <button type="button" class="button" data-close="delete-category-dialog">Cancel</button>
           <button id="delete-cat-submit" type="submit" class="button danger" data-mutation>Delete pages</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="shared-cats-dialog" class="wide">
+      <div class="dialog-panel">
+        <div class="dialog-heading">
+          <h2>Shared categories</h2>
+          <button type="button" class="dialog-close" data-tip="Close" data-close="shared-cats-dialog" aria-label="Close">×</button>
+        </div>
+        <p class="dialog-sub">Use the same name for the same kind of page in every library. Any other category belongs to its own library.</p>
+        <div class="vault-form-stack">
+          <ul id="shared-cats-list" class="vh-list" aria-label="Shared categories"></ul>
+          <p id="shared-cats-empty" class="vh-empty" hidden>No shared categories yet. Add one here, or share a category from its menu.</p>
+          <p id="shared-cats-error" class="form-error" role="alert"></p>
+        </div>
+        <div class="logins-drawer-foot vault-dlg-foot">
+          <span id="shared-cats-status" role="status"></span>
+          <button id="shared-cats-add" type="button" class="button small" data-mutation>Add…</button>
+          <button type="button" class="button small primary" data-close="shared-cats-dialog">Done</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="shared-cat-dialog">
+      <form id="shared-cat-form">
+        <div class="dialog-heading">
+          <h2 id="shared-cat-title">Add shared category</h2>
+          <button type="button" class="dialog-close" data-tip="Close" data-close="shared-cat-dialog" aria-label="Close">×</button>
+        </div>
+        <label>Name<input id="shared-cat-name" list="category-options" maxlength="160" required autocomplete="off"></label>
+        <p id="shared-cat-note" class="field-note" role="status"></p>
+        <label>What belongs here (optional)<input id="shared-cat-description" maxlength="160" placeholder="e.g. Guides, references, and API docs" autocomplete="off"></label>
+        <label>Other names (optional, one per line)<textarea id="shared-cat-others" class="shared-cat-others" rows="3" placeholder="Docs" spellcheck="false"></textarea></label>
+        <p class="field-note">Typing one of these names suggests the shared name.</p>
+        <p id="shared-cat-error" class="form-error" role="alert"></p>
+        <div class="dialog-actions">
+          <button type="button" class="button" data-close="shared-cat-dialog">Cancel</button>
+          <button id="shared-cat-save" type="submit" class="button primary" data-mutation>Add</button>
         </div>
       </form>
     </dialog>

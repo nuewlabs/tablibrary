@@ -4,6 +4,7 @@
 // Loading and saving the library, site icons, and open-tab status.
 
 import { canonicalUrlKey } from "../organizer.js";
+import { sharedCategories } from "../shared-categories.js";
 import { el, openableHost, toast } from "./dom.js";
 import { restoreSnapshot } from "./history.js";
 import { updateSelection } from "./import.js";
@@ -80,7 +81,12 @@ export function syncWorkspaceSelection({ pushHistory = false } = {}) {
     : "TabLibrary";
 
   $("category-options").replaceChildren(
-    ...[...new Set(state.tabs.map((tab) => tab.category))].sort().map(
+    ...[
+      ...new Set([
+        ...state.tabs.map((tab) => tab.category),
+        ...sharedCategories(state.data).map((item) => item.name),
+      ]),
+    ].sort().map(
       (name) => {
         const option = el("option");
         option.value = name;
@@ -340,6 +346,7 @@ export async function save(
         "The library changed somewhere else. Reload to get the latest version, then try again.",
     });
     applySavedLibrary(result, message, { undoable });
+    return result;
   } finally {
     setBusy(false);
   }
