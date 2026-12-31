@@ -172,6 +172,10 @@ impl McpServer {
                     .to_string()
             })
             .unwrap_or_default();
+        // Only shown to the user, so a busy database must not stop the app.
+        if let Err(err) = self.library.record_ai_client(&self.client_name) {
+            eprintln!("Could not record the connection: {err}");
+        }
         let requested = params
             .get("protocolVersion")
             .and_then(Value::as_str)
@@ -1025,10 +1029,14 @@ pub fn run_stdio_loop(server: &mut McpServer) -> Result<(), LibraryError> {
 }
 
 pub fn render_mcp_config_snippet(exe_path: &Path, allow_writes: bool) -> String {
-    let mut args = vec!["mcp"];
+    let mut args = vec!["mcp".to_string()];
     if allow_writes {
-        args.push("--allow-writes");
+        args.push("--allow-writes".into());
     }
+    render_config(exe_path, &args)
+}
+
+fn render_config(exe_path: &Path, args: &[String]) -> String {
     let doc = json!({
         "mcpServers": {
             "tablibrary": {
@@ -1038,4 +1046,71 @@ pub fn render_mcp_config_snippet(exe_path: &Path, allow_writes: bool) -> String 
         }
     });
     serde_json::to_string_pretty(&doc).unwrap_or_else(|_| "{}".into())
+}
+
+/// Ready-made setup for connecting an AI app to one running service.
+pub struct AiSetup {
+    /// The `mcpServers` JSON most apps take.
+    pub config: String,
+    /// The same as a Claude Code command.
+    pub claude_code_command: String,
+}
+
+/// `data_dir` and `port` are given only when they are not the defaults, so
+/// the app reaches the same library and links open in the same dashboard.
+pub fn ai_setup(exe_path: &Path, data_dir: Option<&Path>, port: Option<u16>) -> AiSetup {
+    let mut args = vec!["mcp".to_string()];
+    if let Some(dir) = data_dir {
+        args.extend(["--data-dir".into(), dir.display().to_string()]);
+    }
+    if let Some(port) = port {
+        args.extend(["--port".into(), port.to_string()]);
+    }
+    let command = std::iter::once(&exe_path.display().to_string())
+        .chain(&args)
+        .map(|arg| quoted(arg))
+        .collect::<Vec<_>>()
+        .join(" ");
+    AiSetup {
+        config: render_config(exe_path, &args),
+        claude_code_command: format!("claude mcp add --scope user tablibrary -- {command}"),
+    }
+}
+
+/// Quotes a shell word. Single quotes keep backslashes, `$`, and spaces as
+/// they are in PowerShell and POSIX shells alike.
+fn quoted(arg: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_./:".contains(c);
+    if arg.chars().all(plain) {
+        arg.to_string()
+    } else if cfg!(windows) {
+        format!("'{}'", arg.replace('\'', "''"))
+    } else {
+        format!("'{}'", arg.replace('\'', r"'\''"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn setup_names_a_custom_data_folder_and_port() {
+        let exe = Path::new("/Applications/My Apps/tablibrary");
+        let plain = ai_setup(exe, None, None);
+        let config: Value = serde_json::from_str(&plain.config).unwrap();
+        let entry = &config["mcpServers"]["tablibrary"];
+        assert_eq!(entry["command"], "/Applications/My Apps/tablibrary");
+        assert_eq!(entry["args"], json!(["mcp"]));
+        assert_eq!(
+            plain.claude_code_command,
+            "claude mcp add --scope user tablibrary -- '/Applications/My Apps/tablibrary' mcp"
+        );
+        let custom = ai_setup(exe, Some(Path::new("/data")), Some(9000));
+        let config: Value = serde_json::from_str(&custom.config).unwrap();
+        assert_eq!(
+            config["mcpServers"]["tablibrary"]["args"],
+            json!(["mcp", "--data-dir", "/data", "--port", "9000"])
+        );
+    }
 }

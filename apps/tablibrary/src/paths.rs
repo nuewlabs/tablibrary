@@ -60,6 +60,12 @@ pub struct AppPaths {
 }
 
 impl AppPaths {
+    /// Whether TabLibrary uses `dir` when nothing says otherwise.
+    pub fn is_default_data_dir(dir: &Path) -> bool {
+        let home = BaseDirs::new().map(|dirs| dirs.home_dir().to_path_buf());
+        default_os_data_dir(home.as_deref()).is_ok_and(|default| default == dir)
+    }
+
     /// Resolves where TabLibrary keeps its files: an explicit `data_dir` wins
     /// over `TABLIBRARY_HOME`, which wins over the OS data folder.
     pub fn resolve(

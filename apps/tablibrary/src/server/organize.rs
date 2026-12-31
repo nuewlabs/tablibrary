@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::categories::{NameChoice, accept_names, decline_names, suggest_names};
+use crate::mcp::ai_setup;
 use crate::model::LibraryError;
 use axum::Router;
 use axum::body::Body;
@@ -17,6 +18,7 @@ use super::{AppState, json_response, map_library_error, read_json_object_body, v
 use crate::document::LibraryDocument;
 use crate::organize::{self, Decisions, Progress, Scope, apply_review, build_review, scoped_pages};
 use crate::organizer::detect_exact_duplicates;
+use crate::paths::{AppPaths, DEFAULT_LIVE_PORT};
 use crate::storage::Library;
 use crate::storage::runs::Run;
 
@@ -25,6 +27,7 @@ const MAX_REQUEST_BYTES: usize = 2 * 1024 * 1024;
 pub(super) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/organize", get(get_status))
+        .route("/api/organize/setup", get(get_setup))
         .route("/api/organize/names", get(get_names).post(post_names))
         .route("/api/organize/preview", post(post_preview))
         .route("/api/organize/runs", post(post_run))
@@ -114,7 +117,26 @@ async fn get_status(State(state): State<AppState>) -> Response {
             .iter()
             .map(|run| organize::progress(&doc, run))
             .collect();
-        Ok(json!({ "runs": runs }))
+        Ok(json!({ "runs": runs, "client": library.last_ai_client()? }))
+    })
+}
+
+/// What to paste into an AI app so it reaches this library.
+async fn get_setup(State(state): State<AppState>) -> Response {
+    respond(&state, "Prepare AI app setup failed", |library| {
+        let exe = std::env::current_exe()?;
+        let data_dir = state
+            .config_path
+            .as_deref()
+            .and_then(|path| path.parent())
+            .filter(|dir| !AppPaths::is_default_data_dir(dir));
+        let port = (state.port != DEFAULT_LIVE_PORT).then_some(state.port);
+        let setup = ai_setup(&exe, data_dir, port);
+        Ok(json!({
+            "config": setup.config,
+            "claudeCodeCommand": setup.claude_code_command,
+            "client": library.last_ai_client()?
+        }))
     })
 }
 

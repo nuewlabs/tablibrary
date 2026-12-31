@@ -64,9 +64,9 @@ extension folder path. Turn on **Developer mode**, click **Load unpacked**, and
 paste the path. Then click the toolbar icon (`Alt+Shift+L` / `⌥⇧L`) and choose
 **Save pages**.
 
-To connect an AI agent, run `tablibrary mcp --print-config` and add the
-printed entry to your MCP client's config. The
-[User Guide](apps/tablibrary/USER_GUIDE.md) covers each client.
+To connect an AI app, choose **Connect an AI app…** in the commands popup and
+paste the setup it gives you. For scripts, `tablibrary mcp --print-config` prints
+the same setup. The [User Guide](apps/tablibrary/USER_GUIDE.md) has more.
 
 Your library lives in `~/Library/Application Support/TabLibrary/` on macOS and
 `%LOCALAPPDATA%\TabLibrary\` on Windows. Uninstalling the service with

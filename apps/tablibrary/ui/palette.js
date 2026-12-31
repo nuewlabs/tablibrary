@@ -21,6 +21,7 @@ import {
   saveOpenPages,
 } from "./opening.js";
 import { openReorderCategoriesDialog } from "./ordering.js";
+import { openConnectAiDialog } from "./connect-ai.js";
 import { openOrganizeDialog } from "./organize.js";
 import { openEditor } from "./page-editor.js";
 import {
@@ -702,9 +703,16 @@ function getCommandMatches(raw = state.query) {
       meta: "Categories, tags, duplicates",
       icon: () => iconSvg("sparkle"),
       mutation: true,
-      action: () => openOrganizeDialog(),
+      action: () => openOrganizeDialog().catch(report),
     });
   }
+  cmds.push({
+    group: "Libraries",
+    title: "Connect an AI app…",
+    meta: "Search and organize",
+    icon: () => iconSvg("sparkle"),
+    action: () => openConnectAiDialog().catch(report),
+  });
   cmds.push({
     group: "Libraries",
     title: "New library…",

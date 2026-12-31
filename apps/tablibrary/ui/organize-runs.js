@@ -37,6 +37,7 @@ export async function loadOrganizeRuns() {
     fallbackError: "Unable to read organize runs.",
   });
   state.organizeRuns = result.runs;
+  state.aiClient = result.client;
   renderBanner();
   return result;
 }

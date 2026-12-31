@@ -4,7 +4,7 @@ Organizing dozens or hundreds of saved browser tabs by hand gets tiring fast. Ta
 
 | Method | Best For | Setup Needed |
 | :--- | :--- | :--- |
-| **Connected AI app (MCP)** | Antigravity, Claude Desktop, Gemini CLI, Cursor | One-time setup |
+| **Connected AI app (MCP)** | Antigravity, Claude Desktop, Claude Code, Gemini CLI, Cursor | One-time setup |
 | **Copy and paste** | Any web AI chat (even on locked-down work machines) | None |
 
 ### Built-in Privacy & Safety Guarantees
@@ -150,30 +150,12 @@ If you use **Antigravity**, **Claude Desktop**, **Gemini CLI**, **Claude Code**,
 
 ### One-Time Setup
 
-1. Run this command in your terminal to print your exact config snippet:
-   ```sh
-   /Applications/TabLibrary.app/Contents/MacOS/tablibrary mcp --print-config
-   ```
-   On Windows, use `tablibrary mcp --print-config`. For Homebrew, use `tablibrary mcp --print-config`. For a direct CLI install,
-   use `"$HOME/.local/bin/tablibrary" mcp --print-config`. A source checkout can
-   use `./apps/tablibrary/target/release/tablibrary mcp --print-config`.
-2. Paste that JSON into your AI app's MCP configuration:
-   - **Antigravity (global):** `~/.gemini/config/mcp_config.json`
-     *(Verify it is connected under **Additional Options (`...`) → MCP Servers**.)*
-   - **Claude Desktop (macOS):** `~/Library/Application Support/Claude/claude_desktop_config.json`
-   - **Claude Desktop (Windows):** `%APPDATA%\Claude\claude_desktop_config.json`
+1. Press **Ctrl+>** (**⌘>** on macOS) and choose **Connect an AI app…**.
+2. Pick your app and click **Copy setup**. It already has the right path for your computer.
+3. Paste it where the steps say. TabLibrary does not change the app's files itself.
+4. Open the app again. The screen in TabLibrary shows when it has connected.
 
-   It looks like this:
-   ```json
-   {
-     "mcpServers": {
-       "tablibrary": {
-         "command": "/Applications/TabLibrary.app/Contents/MacOS/tablibrary",
-         "args": ["mcp"]
-       }
-     }
-   }
-   ```
+Prefer a terminal? `tablibrary mcp --print-config` prints the same setup. In a macOS app-only install, the program is `/Applications/TabLibrary.app/Contents/MacOS/tablibrary`.
 
 > **Safe by default:** With `"args": ["mcp"]`, AI assistants **cannot** change your library. They send suggestions that you review and approve in TabLibrary.
 

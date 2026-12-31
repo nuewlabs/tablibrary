@@ -132,6 +132,10 @@ page it gives them, and refuses their requests to add pages or sign in there.
 Finding duplicates and similar category names in it still works, because that
 happens on your computer without AI.
 
+TabLibrary records the name of the last AI app that connected and when, only on
+your computer. Suggestions from an unfinished organize run are also kept there,
+for up to 30 days.
+
 ## When you contact or contribute
 
 When you email `contact@nuewlabs.com`, open a GitHub issue, or report a

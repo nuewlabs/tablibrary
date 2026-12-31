@@ -162,6 +162,11 @@ tablibrary run --env GITHUB_TOKEN="GitHub CI" -- gh repo list
 
 ## AI organization and MCP
 
+**Connect an AI app…** in **Commands** gives you ready-made setup for Claude
+Desktop, Claude Code, Cursor, Gemini CLI, Antigravity, and other MCP apps, and
+shows which app connected last. You paste the setup yourself; TabLibrary does not
+change another app's files.
+
 To hide a library from connected AI apps, edit it and turn on **Keep this
 library out of AI**. AI apps then cannot see it, add pages to it, or sign in to
 its pages.

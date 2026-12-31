@@ -512,6 +512,7 @@
           </div>
           <strong id="org-run-title" role="status"></strong>
           <ul id="org-progress" class="org-progress"></ul>
+          <p class="field-note org-client"><span id="org-client"></span> <button id="org-connect" type="button" class="link-btn">Connect an AI app</button></p>
           <button id="org-use-paste" type="button" class="link-btn org-use-paste">Use copy and paste instead</button>
           <div id="org-paste" class="org-step-card" hidden>
             <div class="diff-head">
@@ -550,6 +551,31 @@
           </div>
         </section>
         <p id="org-error" class="form-error" role="alert"></p>
+      </div>
+    </dialog>
+
+    <dialog id="connect-ai-dialog" class="wide">
+      <div class="dialog-panel">
+        <div class="dialog-heading">
+          <h2>Connect an AI app</h2>
+          <button type="button" class="dialog-close" data-tip="Close" data-close="connect-ai-dialog" aria-label="Close">×</button>
+        </div>
+        <p class="dialog-sub">A connected app can search your pages and suggest how to organize them. You approve every change.</p>
+        <label>App
+          <select id="connect-ai-app"></select>
+        </label>
+        <ol id="connect-ai-steps" class="connect-ai-steps"></ol>
+        <code id="connect-ai-file" class="handle-url"></code>
+        <div class="org-request-row">
+          <pre id="connect-ai-setup" class="code-box"></pre>
+          <button id="connect-ai-copy" type="button" class="button primary">Copy setup</button>
+        </div>
+        <p id="connect-ai-status" class="org-found" role="status"></p>
+        <p class="field-note">TabLibrary does not change the app’s files. The last connection is recorded only on this computer.</p>
+        <p id="connect-ai-error" class="form-error" role="alert"></p>
+        <div class="dialog-actions">
+          <button type="button" class="button" data-close="connect-ai-dialog">Close</button>
+        </div>
       </div>
     </dialog>
 

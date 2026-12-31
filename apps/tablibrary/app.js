@@ -7,6 +7,7 @@ import {
   applyPlatformCopy,
   initBrowserProfiles,
 } from "./ui/browser-profiles.js";
+import { initConnectAi } from "./ui/connect-ai.js";
 import { initCategoryDialogs } from "./ui/category-dialogs.js";
 import { initData, load, syncWorkspaceSelection } from "./ui/data.js";
 import { report } from "./ui/dom.js";
@@ -89,6 +90,7 @@ initOpening();
 initWorkspaceDialogs();
 initOrganize();
 initOrganizeReview();
+initConnectAi();
 initOrganizeRuns();
 initHistory();
 

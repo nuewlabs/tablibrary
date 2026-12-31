@@ -1540,7 +1540,7 @@ fn an_ai_app_organizes_in_batches_and_the_person_applies() {
     );
     assert!(applied["library"]["snapshotId"].is_number());
     let (_, _, status) = http_request(port, "GET", "/api/organize", &[], None);
-    assert_eq!(status, r#"{"runs":[]}"#);
+    assert_eq!(status, r#"{"client":null,"runs":[]}"#);
 
     // Copy and paste runs through the same checks.
     let (_, started) = post("/api/organize/runs", again);
@@ -1664,7 +1664,7 @@ fn mcp_stdio_protocol_staged_review_and_allow_writes() {
     // initialize
     let init: Value = serde_json::from_str(
         &mcp.handle_json_rpc(
-            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","clientInfo":{"name":"Claude"}}}"#,
         )
         .unwrap(),
     )
@@ -1792,6 +1792,10 @@ fn mcp_stdio_protocol_staged_review_and_allow_writes() {
     let (_, _, status) = http_request(port, "GET", "/api/organize", &[], None);
     let status: Value = serde_json::from_str(&status).unwrap();
     assert_eq!(status["runs"][0]["id"], plan_id);
+    assert_eq!(status["client"]["name"], "Claude");
+    let (_, _, setup) = http_request(port, "GET", "/api/organize/setup", &[], None);
+    let setup: Value = serde_json::from_str(&setup).unwrap();
+    assert!(setup["config"].as_str().unwrap().contains("mcpServers"));
     assert_eq!(status["runs"][0]["ready"], true);
     let body = json!({ "runId": plan_id }).to_string();
     let (st, _, review) = http_request(port, "POST", "/api/organize/review", &auth, Some(&body));

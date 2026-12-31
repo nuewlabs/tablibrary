@@ -342,6 +342,11 @@ const STATIC_ASSETS: &[(&str, &str, &[u8])] = &[
         include_bytes!("../../ui/ordering.js"),
     ),
     (
+        "ui/connect-ai.js",
+        JS_MIME,
+        include_bytes!("../../ui/connect-ai.js"),
+    ),
+    (
         "ui/organize.js",
         JS_MIME,
         include_bytes!("../../ui/organize.js"),

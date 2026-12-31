@@ -165,7 +165,39 @@ pub(super) fn insert_run(tx: &Transaction, run: &Run) -> Result<(), LibraryError
     Ok(())
 }
 
+/// The AI app that connected last, kept only in this database.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiClient {
+    pub name: String,
+    pub connected_at: String,
+}
+
 impl Library {
+    pub fn record_ai_client(&mut self, name: &str) -> Result<(), LibraryError> {
+        let client = AiClient {
+            name: name.to_string(),
+            connected_at: now_iso_utc(),
+        };
+        self.conn.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES ('ai_client', ?1)",
+            params![serde_json::to_string(&client)?],
+        )?;
+        Ok(())
+    }
+
+    pub fn last_ai_client(&self) -> Result<Option<AiClient>, LibraryError> {
+        let raw: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'ai_client'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(raw.map(|raw| serde_json::from_str(&raw)).transpose()?)
+    }
+
     fn runs_tx(&mut self) -> Result<Transaction<'_>, LibraryError> {
         Ok(self
             .conn

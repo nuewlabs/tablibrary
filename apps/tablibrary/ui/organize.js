@@ -4,6 +4,7 @@
 // Organizing libraries: choosing what to organize, and following a run while
 // an AI answers it. The review is in organize-review.js.
 
+import { describeClient, openConnectAiDialog } from "./connect-ai.js";
 import { apiRequest, showDialog } from "./data.js";
 import { count, el, inLibraries, report, toast } from "./dom.js";
 import { discardRun, loadOrganizeRuns, openBatchRun } from "./organize-runs.js";
@@ -204,6 +205,10 @@ const hasPages = (ws) => state.allTabs.some((tab) => tab.workspaceId === ws.id);
 // Following a run
 
 function renderProgress(run) {
+  const client = describeClient(state.aiClient);
+  $("org-client").textContent = client
+    ? `${client}.`
+    : "No AI app has connected yet.";
   $("org-run-title").textContent = run.ready
     ? "Every page has an answer"
     : `${run.answered} of ${count(run.total, "page")} answered`;
@@ -360,7 +365,7 @@ function resetDiscard(id, label) {
 }
 
 /** Toasts are behind the dialog, so the button itself confirms. */
-function confirmOnButton(button, message) {
+export function confirmOnButton(button, message) {
   const label = button.dataset.label ||= button.textContent;
   button.textContent = message;
   clearTimeout(Number(button.dataset.timer));
@@ -402,6 +407,7 @@ export function initOrganize() {
     await navigator.clipboard.writeText($("org-request").textContent);
     confirmOnButton($("org-copy-request"), "Copied");
   });
+  onClick("org-connect", openConnectAiDialog);
   onClick("org-use-paste", showPaste);
   onClick("org-copy-batch", async () => {
     await navigator.clipboard.writeText(pastePrompt);

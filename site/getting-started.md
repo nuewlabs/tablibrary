@@ -133,17 +133,13 @@ pages**. Repeat the setup for each browser profile you want to connect.
 
 ## Connect an AI assistant
 
-For an MCP client that supports stdio servers, run:
+Open **Commands** in TabLibrary and choose **Connect an AI app…**. Pick your
+app, copy the setup, and paste it where the steps say. The screen shows when
+the app has connected. For scripts, `tablibrary mcp --print-config` prints the
+same setup.
 
-```sh
-tablibrary mcp --print-config
-```
-
-For a macOS app-only install, run
-`/Applications/TabLibrary.app/Contents/MacOS/tablibrary mcp --print-config`.
-Add the printed entry to the MCP client configuration. By default, the assistant
-can search and suggest categories and tags for your review. Direct writes require
-the explicit `--allow-writes` option.
+By default, the assistant can search and suggest categories and tags for your
+review. Direct writes require the explicit `--allow-writes` option.
 
 See the [AI and MCP guide]({{ '/guide/' | relative_url }}) for client setup and
 the copy-and-paste workflow.

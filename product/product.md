@@ -168,6 +168,9 @@ A standalone Rust background service, CLI, and local web dashboard:
   becomes local), and renaming keeps each library's pins, order, and browser
   profile settings. Other names suggest the shared name and never force it.
   Single-library exports and archives leave the shared list out.
+- **Connect an AI app:** Ready-made setup per app with the right program path
+  to copy, and the last connection recorded only on this computer. Another
+  app's files are never edited.
 - **Library exclusion:** **Keep this library out of AI** hides a library from
   every MCP response and refuses agent page additions and sign-ins there.
 - **Similar names:** Matches category names locally, without AI, by spelling

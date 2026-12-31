@@ -87,6 +87,7 @@ export const state = {
   collapsedHosts: new Set(),
   tagHits: new Set(),
   organizeRuns: [],
+  aiClient: null,
 };
 
 const VIEW_PREFS_KEY = "tab-library-view-prefs";

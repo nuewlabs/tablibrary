@@ -3330,6 +3330,36 @@ Deno.test("E2E (Chromium): organize with copy and paste, review, and undo", asyn
     await browser.evaluate("location.pathname"),
     /^\/organize\/[0-9a-f-]+$/,
   );
+  // The setup to paste reaches this library, and the connection shows up.
+  assert.match(await text("org-client"), /No AI app has connected yet/);
+  await click("org-connect");
+  await browser.waitFor('document.getElementById("connect-ai-dialog").open');
+  const { command, args } =
+    JSON.parse(await text("connect-ai-setup")).mcpServers.tablibrary;
+  const mcp = new Deno.Command(command, {
+    args,
+    stdin: "piped",
+    stdout: "piped",
+    stderr: "null",
+  }).spawn();
+  const input = mcp.stdin.getWriter();
+  for (
+    const message of [
+      { method: "initialize", params: { clientInfo: { name: "Test App" } } },
+      { method: "tools/call", params: { name: "next_organize_batch" } },
+    ].map((item, n) => ({ jsonrpc: "2.0", id: n, ...item }))
+  ) {
+    await input.write(new TextEncoder().encode(JSON.stringify(message) + "\n"));
+  }
+  await input.close();
+  const { stdout } = await mcp.output();
+  assert.match(new TextDecoder().decode(stdout), /Page a1/);
+  await browser.waitFor(
+    'document.getElementById("connect-ai-status").textContent.includes("Test App last connected today")',
+  );
+  await browser.evaluate(
+    'document.getElementById("connect-ai-dialog").close()',
+  );
   await click("org-use-paste");
   await browser.waitFor('!document.getElementById("org-paste").hidden');
   assert.match(await text("org-batch-title"), /^Alpha · next 3 pages/);
