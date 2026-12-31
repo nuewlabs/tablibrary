@@ -26,8 +26,8 @@ jobs:
   test:
     name: Test
     # Formatting, lint, and the staged-extension E2E run here; Windows runs
-    # its own platform-specific build and tests below. Intel because
-    # jobs on GitHub's arm64 macOS runners often never get a machine.
+    # its own platform-specific build and tests below. Not an
+    # Intel runner: Chrome hangs in the dashboard E2E on macos-26-intel.
     runs-on: macos-26
     timeout-minutes: 20
     steps:
