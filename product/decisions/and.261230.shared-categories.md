@@ -97,9 +97,11 @@ reserved: they cannot be shared, merged, or used as other names.
 | Type another name by hand | The shared name is suggested, never forced |
 | Decline a merge | Remembered for that library and not suggested again |
 
-Renaming **Everywhere** includes archived libraries, so unarchiving one does
-not bring the old name back. The confirmation states how many libraries and
-pages change.
+Renaming **Everywhere** changes every active library, and the confirmation
+states how many libraries and pages change. An archived library is a history
+snapshot, which a rename never rewrites. The old name is instead kept as one of
+the category's other names, when there is room, so restoring an archived library
+offers the shared name for it.
 
 ### 5.3 Merging
 
