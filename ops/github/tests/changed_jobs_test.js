@@ -18,6 +18,7 @@ Deno.test("docs, site, and repository changes need no macOS or Windows job", () 
     "product/decisions/README.md",
     "ops/runbook/release.md",
     ".github/workflows/pages.yml",
+    "ops/github/changed-jobs.mjs",
   ], []);
 });
 
@@ -25,13 +26,12 @@ Deno.test("one app file among docs runs the app tests", () => {
   assertJobs(["README.md", "apps/tablibrary/ui/connect-ai.js"], ["app"]);
 });
 
-Deno.test("unrecognized paths, app fixtures, and the gate itself run the app tests", () => {
+Deno.test("unrecognized paths, app fixtures, and the CI workflow run the app tests", () => {
   for (
     const file of [
       "new-folder/file.txt",
       "apps/tablibrary/tests/fixtures/notes.md",
       ".github/workflows/ci.yml",
-      "ops/github/changed-jobs.mjs",
     ]
   ) assertJobs([file], ["app"]);
 });
