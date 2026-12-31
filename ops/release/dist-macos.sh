@@ -26,12 +26,12 @@ if $NOTARIZE && ! $SIGN; then
   echo "--notarize requires --sign." >&2
   exit 1
 fi
+if $SIGN; then
+  : "${SIGNING_IDENTITY:?Set SIGNING_IDENTITY to a Developer ID Application identity.}"
+fi
 if [[ "$(uname -s)" != Darwin ]]; then
   echo "macOS release packaging requires macOS." >&2
   exit 1
-fi
-if $SIGN; then
-  : "${SIGNING_IDENTITY:?Set SIGNING_IDENTITY to a Developer ID Application identity.}"
 fi
 for tool in git cargo rustc cargo-deny cargo-about rustup python3 lipo codesign hdiutil \
   plutil ditto zip shasum otool; do

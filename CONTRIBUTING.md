@@ -93,9 +93,11 @@ record.
 
 - **Branch from `main`** in your fork. `main` accepts changes only through
   pull requests.
-- **CI runs the checks above** on every pull request, checks that every
-  target compiles on Rust 1.89, and builds the locked release on stable.
-  All required jobs must pass.
+- **CI runs the checks above**, checks that every target compiles on Rust
+  1.89, and builds the locked release on stable. All required jobs must pass.
+  The macOS and Windows tests are skipped, which counts as passing, when a
+  pull request changes only docs, the site, or `ops/`;
+  `ops/github/changed-jobs.mjs` decides. Pushes to `main` run everything.
 - **The CLA check** asks each commit author who has not yet accepted the CLA
   to reply with the exact sentence it gives. Commits must use an email linked
   to your GitHub account.

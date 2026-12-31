@@ -6,6 +6,8 @@ on:
   push:
     tags: ["v*"]
   pull_request:
+    # ops/github/changed-jobs.mjs picks the platforms to rehearse; keep its
+    # packaging paths in step with these.
     paths:
       - "ops/release/**"
       - "apps/tablibrary/build.rs"
@@ -26,8 +28,33 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      macos_rehearsal: ${{ steps.jobs.outputs.macos_rehearsal }}
+      windows_rehearsal: ${{ steps.jobs.outputs.windows_rehearsal }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2 # the merge commit and its first parent, the base
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: v2.x
+      - id: jobs
+        shell: bash
+        run: |
+          git diff --no-renames --name-only -z HEAD^1 HEAD |
+            deno run ops/github/changed-jobs.mjs | tee -a "$GITHUB_OUTPUT"
+
+  # Each rehearsal runs unless Changes says no, so it also runs when Changes
+  # fails or, on manual dispatch, is skipped.
   rehearsal:
-    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.sign)
+    needs: changes
+    if: >-
+      ${{ !cancelled() && needs.changes.outputs.macos_rehearsal != 'false' &&
+      (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.sign)) }}
     runs-on: macos-26
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -50,7 +77,10 @@ jobs:
           if-no-files-found: error
 
   rehearsal-windows:
-    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.sign)
+    needs: changes
+    if: >-
+      ${{ !cancelled() && needs.changes.outputs.windows_rehearsal != 'false' &&
+      (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.sign)) }}
     runs-on: windows-2025
     timeout-minutes: 30
     defaults:

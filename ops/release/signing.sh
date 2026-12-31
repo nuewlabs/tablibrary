@@ -32,7 +32,8 @@ fail() {
 }
 
 mode_of() {
-  stat -f %Lp "$1" 2>/dev/null || stat -c %a "$1"
+  # GNU form first: GNU stat reads -f as "file system" and prints that too.
+  stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"
 }
 
 require_private() {

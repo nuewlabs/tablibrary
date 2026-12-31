@@ -256,8 +256,8 @@ Secrets are never written to the repository, workflow logs, or uploaded
 artifacts. Rotating a credential means replacing the file in the signing folder
 and running `signing.sh github` again.
 
-- Pull requests affecting packaging run an unsigned rehearsal on macOS and
-  Windows.
+- Pull requests affecting packaging run an unsigned rehearsal on the platforms
+  they affect: macOS, Windows, or both.
 - Manual dispatch defaults to unsigned; selecting `sign` requests an
   environment-approved signed/notarized rehearsal without creating a release.
 - A `v*` tag must be the next release version or the next major
