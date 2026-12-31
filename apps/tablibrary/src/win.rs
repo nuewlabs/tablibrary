@@ -310,22 +310,16 @@ pub fn request_shutdown(target: StopTarget, pid: u32) -> bool {
 /// Other processes running from the program file `exe`. Windows refuses to
 /// replace or delete the file while there are any.
 pub fn other_processes_running(exe: &Path) -> io::Result<Vec<u32>> {
-    let resolved = exe.canonicalize()?;
-    let resolved = resolved.to_string_lossy();
-    let wanted = match resolved.strip_prefix(r"\\?\UNC\") {
-        Some(share) => format!(r"\\{share}"),
-        None => resolved
-            .strip_prefix(r"\\?\")
-            .unwrap_or(&resolved)
-            .to_owned(),
-    }
-    .to_lowercase();
+    // Windows reports the path a process was started with, which can hold
+    // short names such as `RUNNER~1`, so both sides are resolved.
+    let wanted = exe.canonicalize()?;
     Ok(process_ids()?
         .into_iter()
         .filter(|pid| *pid != std::process::id())
         .filter(|pid| {
             process_image_path(*pid)
-                .is_some_and(|path| path.to_string_lossy().to_lowercase() == wanted)
+                .and_then(|path| path.canonicalize().ok())
+                .is_some_and(|path| path == wanted)
         })
         .collect())
 }
