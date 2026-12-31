@@ -389,7 +389,7 @@ fn running_service_pid(paths: &AppPaths, port: u16) -> Option<u32> {
 fn signal_shutdown(pid: u32) -> bool {
     #[cfg(windows)]
     {
-        crate::win::request_shutdown(pid)
+        crate::win::request_shutdown(crate::win::StopTarget::Server, pid)
     }
     #[cfg(unix)]
     {
@@ -415,6 +415,56 @@ fn request_graceful_stop(paths: &AppPaths, port: u16) -> bool {
     wait_until(STOP_TIMEOUT, || {
         crate::server::probe_health(port).is_none() && runtime_pid(paths, port) != Some(pid)
     })
+}
+
+/// Asks the vault helpers that browsers started from `exe` to exit, and
+/// returns the processes still running from it. A browser starts its helper
+/// again when the extension next needs the vault.
+#[cfg(windows)]
+pub fn close_vault_hosts(exe: &Path) -> Result<Vec<u32>, LibraryError> {
+    use crate::win::{StopTarget, other_processes_running, request_shutdown};
+    let asked: Vec<u32> = other_processes_running(exe)?
+        .into_iter()
+        .filter(|pid| request_shutdown(StopTarget::VaultHost, *pid))
+        .collect();
+    let mut running = Vec::new();
+    let mut lookup = Ok(());
+    wait_until(STOP_TIMEOUT, || match other_processes_running(exe) {
+        Ok(pids) => {
+            running = pids;
+            !running.iter().any(|pid| asked.contains(pid))
+        }
+        Err(err) => {
+            lookup = Err(err);
+            true
+        }
+    });
+    lookup?;
+    Ok(running)
+}
+
+/// Frees the program file after the server stopped, so an update can replace
+/// it. Other processes are the person's to close, so they are only named.
+#[cfg(windows)]
+fn release_program_file() {
+    let found = std::env::current_exe()
+        .map_err(LibraryError::from)
+        .and_then(|exe| Ok((close_vault_hosts(&exe)?, exe)));
+    match found {
+        Ok((running, _)) if running.is_empty() => {}
+        Ok((running, exe)) => {
+            let pids: Vec<String> = running.iter().map(u32::to_string).collect();
+            eprintln!(
+                "Warning: {} is still in use (process {}), so Windows cannot replace or delete it yet. \
+                 Close AI apps connected to TabLibrary, then run this command again.",
+                exe.display(),
+                pids.join(", ")
+            );
+        }
+        Err(err) => {
+            eprintln!("Warning: could not check for other running TabLibrary processes: {err}")
+        }
+    }
 }
 
 fn print_service_logs(paths: &AppPaths) -> Result<(), LibraryError> {
@@ -708,6 +758,7 @@ fn platform_service_command(action: &str, paths: &AppPaths, port: u16) -> Result
                 fs::remove_file(&paths.service_definition_path)?;
             }
             println!("Uninstalled the {task} scheduled task");
+            release_program_file();
         }
         "start" => {
             if let Some(health) = probe_health(port) {
@@ -730,6 +781,7 @@ fn platform_service_command(action: &str, paths: &AppPaths, port: u16) -> Result
             }
             stop_service()?;
             println!("Stopped the {task} scheduled task");
+            release_program_file();
         }
         "restart" => {
             if !installed() {

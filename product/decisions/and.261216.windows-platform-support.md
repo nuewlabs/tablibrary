@@ -59,7 +59,12 @@ refused, and the native host could not be registered.
   stderr at the new file. `service logs` spans the current and previous file.
 - **Upgrades:** stop the service, install the new binary, then reinstall the
   service and update the extension. Windows cannot replace a running
-  executable.
+  executable, and each connected browser runs a `vault-host` helper from the
+  same file. `service stop` and `uninstall` therefore also set each helper's
+  own event (`Local\com.nuewlabs.tablibrary.vault-host-shutdown.<pid>`). The
+  helper finishes its current request and exits, and the browser starts a new
+  one when the extension next needs the vault. Other processes using the file,
+  such as an MCP connection, are named in a warning and left running.
 - **Quick unlock:** Windows Hello (`UserConsentVerifier`) replaces Touch ID.
   The prompt is parented to the foreground window, so it opens over the
   dashboard or extension popup that asked for it, and times out after two

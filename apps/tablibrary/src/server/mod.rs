@@ -725,7 +725,7 @@ pub fn wait_for_shutdown_signal() {
 /// Resolves when `tablibrary service stop` asks this process to exit.
 #[cfg(windows)]
 async fn stop_requested() {
-    let Ok(event) = crate::win::ShutdownEvent::create() else {
+    let Ok(event) = crate::win::ShutdownEvent::create(crate::win::StopTarget::Server) else {
         return std::future::pending().await;
     };
     let (tx, rx) = oneshot::channel();

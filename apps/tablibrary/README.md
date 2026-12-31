@@ -50,7 +50,9 @@ in a temporary folder that registers a sign-in task.
   lines across the current and previous file.
 - **Upgrading:** run `service stop`, install the new binary, then
   `service install` and `extension update`. Windows cannot replace a running
-  `tablibrary.exe`.
+  `tablibrary.exe`, so there `service stop` and `uninstall` also close the
+  `vault-host` helpers that browsers started from the same file, and name any
+  other process still using it, such as an AI app's `mcp` connection.
 
 Other CLI commands:
 

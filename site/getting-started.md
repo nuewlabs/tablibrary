@@ -183,6 +183,10 @@ If you used the ZIP file, extract the new one over the old folder with
 `Expand-Archive -Force` in place of the `winget` line. After
 `extension update`, click **Reload** on the extension's card in the browser.
 
+`service stop` also closes the vault helper your browser runs, so the browser can
+stay open. If it says the program is still in use, close AI apps connected to
+TabLibrary and run it again.
+
 ## Uninstall and local data
 
 Run `tablibrary service uninstall` before you remove the program. On Windows,

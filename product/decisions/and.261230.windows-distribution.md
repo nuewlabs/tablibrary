@@ -41,4 +41,4 @@ release now also builds a Windows archive, and winget installs that archive.
 - The program is not code-signed, so SmartScreen can warn and Defender can be
   stricter. A certificate is a separate purchase and decision.
 - winget cannot replace a running program, so an update starts with
-  `tablibrary service stop`.
+  `tablibrary service stop`, which also closes the browsers' vault helpers.
