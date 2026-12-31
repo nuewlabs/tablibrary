@@ -734,6 +734,7 @@ async function launchHeadlessChrome(
       );
     };
     return {
+      send,
       goto,
       evaluate,
       waitFor,
@@ -758,6 +759,9 @@ async function launchHeadlessChrome(
       target.type === "page" && target.url === "about:blank"
     );
     const page = await connect(initial);
+    // Tests read downloads from the page, never from disk. Saving the file can
+    // hang Chrome on GitHub's macOS 26 runner.
+    await page.send("Browser.setDownloadBehavior", { behavior: "deny" });
     return {
       ...page,
       targets,
