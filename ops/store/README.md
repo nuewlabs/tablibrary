@@ -21,8 +21,10 @@ The popup image and video chapter show the running extension's popup document
 over a synthetic HTTPS page, not the Chrome toolbar. The dashboard capture shows
 a synthetic Local Vault login without revealing its password.
 
-The Pages site uses the five selected screenshots and the two MP4 demos in
-`assets/`. `ops/site/prepare-pages.mjs` stages them with the site build.
+The Pages site uses the wide light and dark dashboards, four high-resolution
+screenshots, and the two MP4 demos in `assets/`. `ops/site/prepare-pages.mjs`
+stages them with the site build. The `.shot-*` rules in `site/assets/site.css`
+crop the four screenshots, so check those crops after a new capture.
 
 Use a full FFmpeg build to join the chapters and export an animated preview:
 

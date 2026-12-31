@@ -99,12 +99,12 @@ capturing, organizing, and retrieving browser sessions:
 ### `apps/browser-extension`
 A lightweight Manifest V3 companion extension (Chrome, Edge, Brave, Arc, Vivaldi)
 embedded in and staged by `tablibrary extension install`:
-- **Companion popup (`Alt+Shift+L`) & commands:** **Open TabLibrary**,
+- **Companion popup (`Alt+Shift+L` / `⌥⇧L`) & commands:** **Open TabLibrary**,
   **Save page** (`?add=1`), **Save pages (N)** (with automatic
   `?import=chrome&ext=<id>` handshake), and offline **Export as JSON** under
   **Settings** (`chrome-tabs.json`). Saving a page that is already in the library
   updates it instead of adding a copy, plus customizable port settings and `open-library` /
-  `save-current-tab` commands. The fill shortcut (`Alt+Shift+F`) fills the page
+  `save-current-tab` commands. The fill shortcut (`Alt+Shift+F` / `⌥⇧F`) fills the page
   when exactly one login is approved for its address, and opens the popup
   otherwise. The popup's header shows whether the vault is locked and locks or
   unlocks it.

@@ -48,6 +48,7 @@ const requiredRoutes = [
   "/security/",
   "/licensing/",
   "/support/",
+  "/import-logins/",
 ];
 for (const route of requiredRoutes) {
   const outputPath = route.replace(/^\/+/, "");
@@ -60,11 +61,11 @@ for (const route of requiredRoutes) {
 const privacyPage = await Deno.readTextFile(
   join(output, "privacy/index.html"),
 );
-assert.match(privacyPage, /<title>Privacy Policy<\/title>/);
+assert.match(privacyPage, /<title>Privacy Policy · TabLibrary<\/title>/);
 assert.match(privacyPage, /What the app and extension send NuewLabs/);
 assert.doesNotMatch(privacyPage, /<\/?html>\s*# Privacy Policy/);
 await requireFile(join(output, "assets/og-card.jpg"), "Open Graph image");
-await requireFile(join(output, "assets/dashboard.jpg"), "Dashboard image");
+await requireFile(join(output, "404.html"), "Not-found page");
 await requireFile(join(output, "assets/icon.svg"), "Favicon");
 
 const robots = await Deno.readTextFile(join(output, "robots.txt"));
@@ -91,6 +92,7 @@ for (const route of requiredRoutes) {
 }
 assert(!locations.some((url) => url.endsWith("/robots.txt")));
 assert(!locations.some((url) => url.endsWith("/sitemap.xml")));
+assert(!locations.some((url) => url.endsWith("/404.html")));
 
 const builtFiles = await filesUnder(output);
 const pages = builtFiles.filter((path) => extname(path) === ".html");
@@ -112,6 +114,10 @@ for (const path of pages) {
     currentLinks,
     mainNavRoutes.has(route) ? [`${basePath}${route}`] : [],
     `Current navigation link for ${route}`,
+  );
+  assert(
+    html.includes(`href="${basePath}/support/"`),
+    `${route} must link to Support.`,
   );
   const ids = new Set(
     [...html.matchAll(/\sid="([^"]+)"/g)].map(([, id]) => id),

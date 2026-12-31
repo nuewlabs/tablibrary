@@ -1,7 +1,7 @@
 ---
 layout: default
 title: User guide
-description: Use workspaces, search, notes, Local Vault, password import and health, AI organization, MCP, agent sign-in, and backups in TabLibrary.
+description: Use libraries, search, notes, Local Vault, password import and health, AI organization, MCP, agent sign-in, and backups in TabLibrary.
 permalink: /guide/
 ---
 
@@ -15,10 +15,25 @@ Most tools open from the commands popup: press **Ctrl+>** (**⌘>** on macOS) an
 type part of the name. Less common ones, such as export, appear only when you
 type.
 
-## Workspaces and page organization
+<nav class="page-jump" aria-labelledby="on-this-page">
+  <p id="on-this-page">On this page</p>
+  <ul>
+    <li><a href="#libraries-and-page-organization">Libraries</a></li>
+    <li><a href="#search">Search</a></li>
+    <li><a href="#running-markdown-notes">Notes</a></li>
+    <li><a href="#local-vault">Local Vault</a></li>
+    <li><a href="#import-and-export-logins">Import logins</a></li>
+    <li><a href="#password-health">Password health</a></li>
+    <li><a href="#ai-organization-and-mcp">AI and MCP</a></li>
+    <li><a href="#agent-sign-in">Agent sign-in</a></li>
+    <li><a href="#snapshots-and-backups">Backups</a></li>
+  </ul>
+</nav>
 
-Create separate workspaces for personal browsing, projects, or clients. Pages
-belong to one workspace and one category. Pin high-value pages by moving them to
+## Libraries and page organization
+
+Create separate libraries for personal browsing, projects, or clients. Pages
+belong to one library and one category. Pin high-value pages by moving them to
 **Pinned**; AI organization does not remove or recategorize pinned pages.
 
 The browser extension saves one page or the open tabs and tab groups in the
@@ -64,7 +79,7 @@ The rest of this section is **New in 0.4.0**.
 
 ### Fill with the keyboard
 
-Press **Alt+Shift+F** on a sign-in page to fill its login. The popup shows
+Press **Alt+Shift+F** (**⌥⇧F** on macOS) on a sign-in page to fill its login. The popup shows
 whether the vault is locked. To change the keys, open
 `chrome://extensions/shortcuts` (`edge://extensions/shortcuts` in Edge).
 
@@ -119,7 +134,7 @@ The copy-and-paste wizard works with any AI chat. It removes URL query strings
 and fragments from prompts by default, then asks for a structured plan. Review
 each proposed update and duplicate removal before applying it.
 
-An MCP client can list workspaces, search pages, and stage organization plans
+An MCP client can list libraries, search pages, and stage organization plans
 for review in the dashboard. MCP writes create snapshots; direct writes are off
 unless you explicitly enable them.
 

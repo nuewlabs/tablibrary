@@ -74,13 +74,16 @@ Deno.test("site social preview uses the prepared Open Graph image", async () => 
   assert.deepEqual(published, source);
 });
 
-Deno.test("site stages Sprint 004 screenshots and demo videos", async () => {
+Deno.test("site stages the screenshots and demo videos it shows", async () => {
   const media = [
-    "02-search-github-docs.jpg",
-    "05-running-markdown-notes.jpg",
-    "08-ai-review-diff.jpg",
-    "09-extension-popup.jpg",
-    "10-local-vault.jpg",
+    "02-search-github-docs-retina.jpg",
+    "08-ai-review-diff-retina.jpg",
+    "09-extension-popup-retina.jpg",
+    "10-local-vault-retina.jpg",
+    "11-dashboard-wide.jpg",
+    "11-dashboard-wide-retina.jpg",
+    "13-dashboard-wide-dark.jpg",
+    "13-dashboard-wide-dark-retina.jpg",
     "bulk-tab-offload.mp4",
     "ai-review.mp4",
   ];
@@ -95,6 +98,47 @@ Deno.test("site stages Sprint 004 screenshots and demo videos", async () => {
   }
   const landing = await Deno.readTextFile(join(SITE, "index.html"));
   for (const asset of media) assert(landing.includes(asset), asset);
+});
+
+// Reads width and height from a JPEG's start-of-frame segment.
+function jpegSize(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  for (let at = 2; at < bytes.length;) {
+    const marker = view.getUint16(at);
+    if (marker >= 0xffc0 && marker <= 0xffc2) {
+      return [view.getUint16(at + 7), view.getUint16(at + 5)];
+    }
+    at += 2 + view.getUint16(at + 2);
+  }
+  assert.fail("JPEG has no size.");
+}
+
+Deno.test("site images keep their proportions", async () => {
+  const landing = await Deno.readTextFile(join(SITE, "index.html"));
+  const images = [...landing.matchAll(/<img\b[^>]*>/g)].map(([tag]) => tag);
+  assert(images.length > 0);
+  for (const tag of images) {
+    const asset = tag.match(/src="\{\{ '([^']+)'/)[1];
+    const size = jpegSize(await Deno.readFile(join(SITE, asset)));
+    const declared = [
+      Number(tag.match(/\bwidth="(\d+)"/)?.[1]),
+      Number(tag.match(/\bheight="(\d+)"/)?.[1]),
+    ];
+    assert.deepEqual(declared, size, `${asset} must declare its real size.`);
+  }
+
+  // The height attribute stretches an image unless CSS sets height to auto.
+  const css = await Deno.readTextFile(join(SITE, "assets/site.css"));
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)];
+  const imageRules = rules.filter(([, selector]) => /\bimg\s*$/.test(selector));
+  assert(imageRules.some(([, , body]) => /(?:^|\s)height:\s*auto;/.test(body)));
+  for (const [, selector, body] of imageRules) {
+    assert.doesNotMatch(
+      body,
+      /(?:^|\s)height:(?!\s*auto;)/,
+      `${selector.trim()} must not fix the image height.`,
+    );
+  }
 });
 
 Deno.test("site pages contain no remote runtime assets", async () => {

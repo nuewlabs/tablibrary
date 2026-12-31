@@ -2,163 +2,126 @@
 # SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 layout: default
-title: Private browsing memory for you and your AI agents
+title: "TabLibrary: private browsing memory for you and your AI agents"
 description: Save, search, and organize your browsing memory on your own Mac or Windows PC. Local SQLite, no account, no cloud sync, no telemetry.
 permalink: /
 ---
 <section class="hero">
-  <p class="eyebrow">TabLibrary by NuewLabs</p>
-  <h1>Private browsing memory for you and your AI agents.</h1>
+  <h1>Private browsing memory for you and your AI agents</h1>
   <p class="hero-copy">
     Save pages across browsers, find them in a keystroke, and let your AI
     assistant organize them with you. Your library stays on your computer.
   </p>
   <div class="hero-actions">
     <a class="button"
-      href="{{ '/getting-started/' | relative_url }}">Get started on macOS or Windows</a>
+      href="{{ '/getting-started/' | relative_url }}">Get started</a>
     <a class="button secondary"
-      href="https://github.com/nuewlabs/tablibrary">Explore the source</a>
+      href="https://github.com/nuewlabs/tablibrary">View the source</a>
   </div>
-  <div class="privacy-strip" aria-label="Privacy guarantees">
-    <span>127.0.0.1 only</span>
-    <span>SQLite you own</span>
-    <span>No accounts or telemetry</span>
+  <p class="availability">
+    Version 0.3.1 is available for macOS 13 or later. Windows 10 and 11
+    downloads start with 0.4.0; until then,
+    <a href="{{ '/getting-started/' | relative_url }}#build-from-source">build from source</a>.
+  </p>
+  <div class="shot hero-shot">
+    <picture>
+      <source media="(prefers-color-scheme: light)"
+        srcset="{{ '/assets/11-dashboard-wide.jpg' | relative_url }} 1440w, {{ '/assets/11-dashboard-wide-retina.jpg' | relative_url }} 2880w"
+        sizes="(max-width: 720px) 210vw, 1000px">
+      <img src="{{ '/assets/13-dashboard-wide-dark.jpg' | relative_url }}"
+        srcset="{{ '/assets/13-dashboard-wide-dark.jpg' | relative_url }} 1440w, {{ '/assets/13-dashboard-wide-dark-retina.jpg' | relative_url }} 2880w"
+        sizes="(max-width: 720px) 210vw, 1000px"
+        width="1440" height="900"
+        alt="TabLibrary dashboard showing a sample Platform Engineering library with pinned references, documentation, and infrastructure pages">
+    </picture>
   </div>
-  <img
-    class="hero-image"
-    src="{{ '/assets/dashboard.jpg' | relative_url }}"
-    width="1280"
-    height="800"
-    alt="TabLibrary dashboard showing a synthetic Platform Engineering library with pinned references, documentation, and infrastructure pages"
-  >
 </section>
 
-<section class="section-wrap" aria-labelledby="features-title">
-  <h2 class="section-title"
-    id="features-title">A useful memory, built from your browser</h2>
-  <div class="feature-grid">
-    <article class="feature-card">
-      <h2>Save the whole session</h2>
-      <p>Capture pages and tab groups together. Keep live tabs open while you decide what to organize.</p>
-    </article>
-    <article class="feature-card">
-      <h2>Find pages fast</h2>
-      <p>Search titles, sites, categories, tags, and notes with focused operators and keyboard navigation.</p>
-    </article>
-    <article class="feature-card">
-      <h2>Organize with AI, safely</h2>
-      <p>Use a copy-and-paste workflow or local MCP connection. Review every proposed change before it saves.</p>
-    </article>
-    <article class="feature-card">
-      <h2>Keep logins with their pages</h2>
-      <p>Store logins, one-time codes, and secure notes in an encrypted local vault. Unlock it with Touch ID or Windows Hello, and fill with a click or Alt+Shift+F.</p>
-    </article>
-    <article class="feature-card">
-      <h2>Bring your passwords</h2>
+<section class="section-wrap features" aria-labelledby="features-title">
+  <h2 class="section-title" id="features-title">A useful memory, built from your browser</h2>
+  <article class="feature">
+    <div class="feature-text">
+      <h3>Save the whole session</h3>
+      <p>Capture one page, or every open tab and tab group at once. Your live tabs stay open while you decide what to keep.</p>
+      <p><a href="{{ '/assets/bulk-tab-offload.mp4' | relative_url }}">Watch a session being saved (23 seconds)</a></p>
+    </div>
+    <div class="shot shot-popup">
+      <img src="{{ '/assets/09-extension-popup-retina.jpg' | relative_url }}"
+        width="2560" height="1600" loading="lazy"
+        alt="The TabLibrary extension popup, with a button to save the open pages">
+    </div>
+  </article>
+  <article class="feature">
+    <div class="feature-text">
+      <h3>Find any page in seconds</h3>
+      <p>Search titles, sites, categories, tags, and your own Markdown notes. Narrow the results with filters such as <code>site:github.com</code> and <code>#docs</code>, without leaving the keyboard.</p>
+      <p><a href="{{ '/guide/' | relative_url }}#search">See the search operators</a></p>
+    </div>
+    <div class="shot shot-search">
+      <img src="{{ '/assets/02-search-github-docs-retina.jpg' | relative_url }}"
+        width="2560" height="1600" loading="lazy"
+        alt="A search filtered to github.com and the docs tag, showing one matching page">
+    </div>
+  </article>
+  <article class="feature">
+    <div class="feature-text">
+      <h3>Let AI organize, and approve every change</h3>
+      <p>Connect an assistant over local MCP, or copy and paste with any AI chat. You review each move, tag, and duplicate before it saves, and can undo it afterwards.</p>
+      <p><a href="{{ '/assets/ai-review.mp4' | relative_url }}">Watch a plan being reviewed (16 seconds)</a></p>
+    </div>
+    <div class="shot shot-review">
+      <img src="{{ '/assets/08-ai-review-diff-retina.jpg' | relative_url }}"
+        width="2560" height="1600" loading="lazy"
+        alt="A proposed AI plan listing one duplicate to remove and two pages to recategorize, each with a checkbox">
+    </div>
+  </article>
+  <article class="feature">
+    <div class="feature-text">
+      <h3>Keep logins with their pages</h3>
+      <p>Store logins and secure notes in an encrypted vault on your computer, next to the pages they belong to. Unlock it with your passphrase, Touch ID, or Windows Hello.</p>
+      <p><a href="{{ '/guide/' | relative_url }}#local-vault">How Local Vault works</a></p>
+    </div>
+    <div class="shot shot-vault">
+      <img src="{{ '/assets/10-local-vault-retina.jpg' | relative_url }}"
+        width="2560" height="1600" loading="lazy"
+        alt="A saved page with one linked login in Local Vault">
+    </div>
+  </article>
+</section>
+
+<section class="section-wrap" aria-labelledby="next-title">
+  <h2 class="section-title" id="next-title">New in 0.4.0</h2>
+  <p class="section-lead">These are not in the 0.3.1 download. To use them before 0.4.0 is out, <a href="{{ '/getting-started/' | relative_url }}#build-from-source">build from source</a>.</p>
+  <div class="columns">
+    <div>
+      <h3>Bring your passwords</h3>
       <p>Import logins from KeePass, 1Password, Bitwarden, or your browser, then find the weak and reused ones. <a href="{{ '/import-logins/' | relative_url }}">See how to import.</a></p>
-    </article>
-    <article class="feature-card">
-      <h2>Let agents sign in, not see in</h2>
+    </div>
+    <div>
+      <h3>Fill from the keyboard</h3>
+      <p>Press Alt+Shift+F (⌥⇧F on macOS) on a sign-in page to fill its login, and keep one-time codes with it.</p>
+    </div>
+    <div>
+      <h3>Let agents sign in, not see in</h3>
       <p>Approve a sign-in with Touch ID or Windows Hello. Your AI assistant learns whether it worked, never the password.</p>
-    </article>
-  </div>
-</section>
-
-<section class="section-wrap" aria-labelledby="demo-title">
-  <h2 class="section-title" id="demo-title">See TabLibrary in action</h2>
-  <div class="demo-grid">
-    <figure class="demo-card">
-      <video controls preload="none"
-        poster="{{ '/assets/09-extension-popup.jpg' | relative_url }}">
-        <source
-          src="{{ "/assets/bulk-tab-offload.mp4" | relative_url }}"
-          type="video/mp4">
-        Your browser does not support embedded video.
-      </video>
-      <figcaption>
-        <strong>Save a browsing session.</strong>
-        Capture a group of tabs, then find and organize the saved pages.
-      </figcaption>
-    </figure>
-    <figure class="demo-card">
-      <video controls preload="none"
-        poster="{{ '/assets/08-ai-review-diff.jpg' | relative_url }}">
-        <source src="{{ "/assets/ai-review.mp4" | relative_url }}"
-          type="video/mp4">
-        Your browser does not support embedded video.
-      </video>
-      <figcaption>
-        <strong>Review AI-suggested changes.</strong>
-        Keep the edits you approve and undo the operation when needed.
-      </figcaption>
-    </figure>
-  </div>
-  <h3 class="showcase-title">A look around the app</h3>
-  <div class="showcase-grid">
-    <figure class="showcase-card">
-      <img src="{{ '/assets/02-search-github-docs.jpg' | relative_url }}"
-        alt="Search results for GitHub documentation in a sample library"
-        loading="lazy">
-      <figcaption>Search across saved pages.</figcaption>
-    </figure>
-    <figure class="showcase-card">
-      <img
-        src="{{ '/assets/05-running-markdown-notes.jpg' | relative_url }}"
-        alt="A Markdown note open in the TabLibrary editor"
-        loading="lazy">
-      <figcaption>Write notes beside your references.</figcaption>
-    </figure>
-    <figure class="showcase-card">
-      <img src="{{ '/assets/09-extension-popup.jpg' | relative_url }}"
-        alt="The TabLibrary extension popup over a sample browser page"
-        loading="lazy">
-      <figcaption>Save pages from the browser.</figcaption>
-    </figure>
-    <figure class="showcase-card">
-      <img src="{{ '/assets/10-local-vault.jpg' | relative_url }}"
-        alt="A sample login in the encrypted Local Vault"
-        loading="lazy">
-      <figcaption>Keep logins in the encrypted Local Vault.</figcaption>
-    </figure>
+    </div>
   </div>
 </section>
 
 <section class="section-wrap" aria-labelledby="first-run-title">
-  <h2 class="section-title"
-    id="first-run-title">From install to your first saved pages</h2>
-  <div class="steps">
-    <article class="step-card">
-      <span class="step-number">1</span>
-      <h2>Choose an install path</h2>
-      <p>
-        Use the signed macOS app or CLI, or run TabLibrary on Windows 10
-        or 11.
-        <a href="{{ '/getting-started/' | relative_url }}">See install instructions.</a>
-      </p>
-    </article>
-    <article class="step-card">
-      <span class="step-number">2</span>
-      <h2>Connect the extension</h2>
-      <p>
-        The Chrome Web Store listing is not available yet.
-        <a href="{{ '/getting-started/' | relative_url }}#install-the-browser-extension">Follow the manual setup steps</a>
-        to load the extension in Developer mode.
-      </p>
-    </article>
-    <article class="step-card">
-      <span class="step-number">3</span>
-      <h2>Import and search</h2>
-      <p>Save your open pages, choose a workspace, and find a reference whenever you need it.</p>
-    </article>
-  </div>
-</section>
-
-<section class="section-wrap">
-  <div class="notice">
-    <strong>TabLibrary runs on macOS 13 or later and Windows 10 or 11.</strong>
-    The latest release is 0.3.1, for macOS. Windows downloads start with version
-    0.4.0; until then, build it from source. Version 0.4.0 also adds
-    login import, password health, and agent sign-in.
-    <a href="{{ "/getting-started/" | relative_url }}">See current installation options.</a>
-  </div>
+  <h2 class="section-title" id="first-run-title">From install to your first saved pages</h2>
+  <ol class="columns steps">
+    <li>
+      <h3>Install TabLibrary</h3>
+      <p>Use the signed macOS app or CLI, or build it on Windows. <a href="{{ '/getting-started/' | relative_url }}">See install instructions.</a></p>
+    </li>
+    <li>
+      <h3>Connect the extension</h3>
+      <p>The Chrome Web Store listing is not available yet, so you load the extension in Developer mode. <a href="{{ '/getting-started/' | relative_url }}#install-the-browser-extension">Follow the setup steps.</a></p>
+    </li>
+    <li>
+      <h3>Save and search</h3>
+      <p>Save your open pages, choose a library, and find a reference whenever you need it.</p>
+    </li>
+  </ol>
 </section>
