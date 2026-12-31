@@ -26,20 +26,19 @@ permalink: /privacy/
   const assetsDir = join(SITE, "assets");
   await Deno.mkdir(assetsDir, { recursive: true });
   await Deno.copyFile(
-    join(ROOT, "ops/store/assets/01-dashboard-platform-engineering.jpg"),
-    join(assetsDir, "dashboard.jpg"),
-  );
-  await Deno.copyFile(
     join(ROOT, "ops/store/assets/06-open-graph-card.jpg"),
     join(assetsDir, "og-card.jpg"),
   );
   for (
     const asset of [
-      "02-search-github-docs.jpg",
-      "05-running-markdown-notes.jpg",
-      "08-ai-review-diff.jpg",
-      "09-extension-popup.jpg",
-      "10-local-vault.jpg",
+      "02-search-github-docs-retina.jpg",
+      "08-ai-review-diff-retina.jpg",
+      "09-extension-popup-retina.jpg",
+      "10-local-vault-retina.jpg",
+      "11-dashboard-wide.jpg",
+      "11-dashboard-wide-retina.jpg",
+      "13-dashboard-wide-dark.jpg",
+      "13-dashboard-wide-dark-retina.jpg",
       "bulk-tab-offload.mp4",
       "ai-review.mp4",
     ]

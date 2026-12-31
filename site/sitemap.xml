@@ -5,7 +5,7 @@ layout: null
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   {% for page in site.pages %}
   {% unless page.url == '/sitemap.xml' %}
-  {% unless page.url == '/robots.txt' %}
+  {% unless page.url == '/robots.txt' or page.url == '/404.html' %}
   <url>
     <loc>{{ page.url | absolute_url | xml_escape }}</loc>
   </url>
