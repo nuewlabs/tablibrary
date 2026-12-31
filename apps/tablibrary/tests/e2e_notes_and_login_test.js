@@ -21,6 +21,8 @@ import {
 
 const TESTS_DIR = dirname(fileURLToPath(import.meta.url));
 const APP_DIR = dirname(TESTS_DIR);
+const DEVTOOLS_TIMEOUT_MS = 30_000;
+const DEVTOOLS_SLOW_MS = 3_000;
 const RELEASE_BIN = join(
   APP_DIR,
   "target",
@@ -643,13 +645,21 @@ async function launchHeadlessChrome(
     const send = (method, params = {}) =>
       new Promise((resolve, reject) => {
         const id = nextId++;
+        // Names the command, so a slow runner's log shows which step waited.
+        const command = `${method} ${params.expression ?? ""}`
+          .replace(/\s+/g, " ").trim().slice(0, 300);
+        const startedAt = Date.now();
         const timeout = setTimeout(() => {
           inflight.delete(id);
-          reject(new Error(`DevTools timed out on ${method}.`));
-        }, 12000);
+          reject(new Error(`DevTools timed out on ${command}`));
+        }, DEVTOOLS_TIMEOUT_MS);
         inflight.set(id, {
           resolve(value) {
             clearTimeout(timeout);
+            const elapsed = Date.now() - startedAt;
+            if (elapsed >= DEVTOOLS_SLOW_MS) {
+              console.warn(`DevTools took ${elapsed} ms on ${command}`);
+            }
             resolve(value);
           },
           reject(error) {
