@@ -12,7 +12,8 @@ that release or, until it is out, a build
 [from source]({{ '/getting-started/' | relative_url }}#build-from-source).
 
 Most tools open from the commands popup: press **Ctrl+>** (**⌘>** on macOS) and
-type part of the name.
+type part of the name. Less common ones, such as export, appear only when you
+type.
 
 ## Workspaces and page organization
 

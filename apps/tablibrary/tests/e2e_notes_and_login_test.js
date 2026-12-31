@@ -1719,6 +1719,35 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
       token: "synthetic-api-token",
     },
   );
+  // The commands popup lists everyday vault commands in their own group, and
+  // the rest once someone types.
+  const vaultCommands = (query) =>
+    browser.evaluate(`(async () => {
+      const palette = await import("/ui/palette.js");
+      const { $, state } = await import("/ui/state.js");
+      palette.openCommandPalette();
+      $("q").value = state.query = ${JSON.stringify(query)};
+      palette.openSuggest({ mode: "commands" });
+      const heading = [...document.querySelectorAll("#suggest h3")]
+        .find((h3) => h3.textContent === "Vault");
+      const titles = [
+        ...(heading?.nextElementSibling.querySelectorAll(".cmd-title") ?? []),
+      ].map((title) => title.textContent);
+      palette.closeSuggest();
+      return titles;
+    })()`);
+  assert.deepEqual(await vaultCommands(""), [
+    "Lock Local Vault",
+    "Logins without a page…",
+    "Password health…",
+    "Import logins from CSV…",
+    "Vault & Logins settings…",
+  ]);
+  assert.deepEqual(await vaultCommands("export"), ["Export logins to CSV…"]);
+  assert.deepEqual(await vaultCommands("backup"), ["Back up Local Vault now"]);
+  assert.deepEqual(await vaultCommands("deleted"), [
+    "Recently deleted vault items…",
+  ]);
   // The breach check is off until turned on in Vault settings, and the health
   // dialog says so instead of sending anything.
   await browser.evaluate('document.getElementById("vault-breach-btn").click()');

@@ -526,6 +526,70 @@ export function openCommandPalette() {
   openSuggest({ mode: "commands" });
 }
 
+/** Vault commands, everyday ones first. The `searchOnly` ones appear once
+ * someone types, and are also in the settings dialog. */
+function vaultCommands() {
+  const external = state.credStatus?.provider === "external";
+  const cmds = [];
+  if (!external && state.credStatus?.vaultInitialized) {
+    cmds.push({
+      title: vaultUiState.unlocked ? "Lock Local Vault" : "Unlock Local Vault",
+      meta: `${MOD_KEY}⇧L`,
+      icon: () => iconSvg(vaultUiState.unlocked ? "lockOpen" : "lock"),
+      action: () => toggleVaultLockInApp(),
+    }, {
+      title: "Logins without a page…",
+      meta: "Find, copy, and link them",
+      icon: () => iconSvg("key"),
+      action: () => openVaultUnlinkedDialog(),
+    }, {
+      title: "Password health…",
+      meta: "Weak, reused, one-time codes",
+      icon: () => iconSvg("key"),
+      action: () => openVaultHealthDialog(),
+    });
+  }
+  if (!external) {
+    // Importing sets up a vault when there is none yet.
+    cmds.push({
+      title: "Import logins from CSV…",
+      meta: "Chrome, KeePass, 1Password…",
+      icon: () => iconSvg("importJson"),
+      action: () => openVaultImportDialog(),
+    });
+  }
+  cmds.push({
+    title: "Vault & Logins settings…",
+    meta: external
+      ? (state.credStatus?.externalManagerName || "Manager")
+      : "Local Vault",
+    icon: () => iconSvg("link"),
+    action: () => openVaultSettingsDialog(),
+  });
+  if (!external && state.credStatus?.vaultInitialized) {
+    cmds.push({
+      searchOnly: true,
+      title: "Export logins to CSV…",
+      meta: "Unencrypted file",
+      icon: () => iconSvg("export"),
+      action: () => openVaultExportDialog(),
+    }, {
+      searchOnly: true,
+      title: "Back up Local Vault now",
+      meta: "Encrypted backup on this computer",
+      icon: () => iconSvg("export"),
+      action: () => backUpVaultNow(),
+    }, {
+      searchOnly: true,
+      title: "Recently deleted vault items…",
+      meta: "Restore within 30 days",
+      icon: () => iconSvg("trash"),
+      action: () => openVaultDeletedDialog(),
+    });
+  }
+  return cmds.map((cmd) => ({ group: "Vault", ...cmd }));
+}
+
 function getCommandMatches(raw = state.query) {
   const needle = raw.trim().toLowerCase();
   const editWs = singleEffectiveWorkspace();
@@ -657,6 +721,7 @@ function getCommandMatches(raw = state.query) {
   }
 
   cmds.push(
+    ...vaultCommands(),
     {
       group: "Tools",
       title: "Snapshots & history…",
@@ -671,61 +736,6 @@ function getCommandMatches(raw = state.query) {
       icon: () => iconSvg("openExternal"),
       action: () => openBrowserProfilesDialog(),
     },
-    ...(state.credStatus?.provider !== "external" &&
-        state.credStatus?.vaultInitialized
-      ? [{
-        group: "Tools",
-        title: vaultUiState.unlocked ? "Vault lock" : "Vault unlock",
-        meta: `${MOD_KEY}⇧L`,
-        icon: () => iconSvg(vaultUiState.unlocked ? "lockOpen" : "lock"),
-        action: () => toggleVaultLockInApp(),
-      }, {
-        group: "Tools",
-        title: "Password health…",
-        meta: "Weak, reused, one-time codes",
-        icon: () => iconSvg("key"),
-        action: () => openVaultHealthDialog(),
-      }, {
-        group: "Tools",
-        title: "Import logins from CSV…",
-        meta: "Chrome, KeePass, 1Password…",
-        icon: () => iconSvg("importJson"),
-        action: () => openVaultImportDialog(),
-      }, {
-        group: "Tools",
-        title: "Logins without a page…",
-        meta: "Find, copy, and link them",
-        icon: () => iconSvg("key"),
-        action: () => openVaultUnlinkedDialog(),
-      }, {
-        group: "Tools",
-        title: "Export logins to CSV…",
-        meta: "Unencrypted file",
-        icon: () => iconSvg("export"),
-        action: () => openVaultExportDialog(),
-      }, {
-        group: "Tools",
-        title: "Back up Local Vault now",
-        meta: "Encrypted copy on this computer",
-        icon: () => iconSvg("export"),
-        action: () => backUpVaultNow(),
-      }, {
-        group: "Tools",
-        title: "Recently deleted vault items…",
-        meta: "Restore within 30 days",
-        icon: () => iconSvg("trash"),
-        action: () => openVaultDeletedDialog(),
-      }]
-      : []),
-    {
-      group: "Tools",
-      title: "Vault & Logins settings…",
-      meta: state.credStatus?.provider === "external"
-        ? (state.credStatus?.externalManagerName || "Manager")
-        : "Local Vault",
-      icon: () => iconSvg("link"),
-      action: () => openVaultSettingsDialog(),
-    },
     {
       group: "Tools",
       title: "Chrome connection…",
@@ -736,10 +746,11 @@ function getCommandMatches(raw = state.query) {
   );
 
   return cmds.filter((c) =>
-    !needle ||
-    c.title.toLowerCase().includes(needle) ||
-    (c.meta && c.meta.toLowerCase().includes(needle)) ||
-    c.group.toLowerCase().includes(needle)
+    needle
+      ? [c.title, c.meta, c.group].some((text) =>
+        text?.toLowerCase().includes(needle)
+      )
+      : !c.searchOnly
   );
 }
 
@@ -860,7 +871,7 @@ function renderCommandSuggest(commands) {
     );
   } else {
     const groups = new Map();
-    for (const groupName of ["Pages", "Libraries", "Tools"]) {
+    for (const groupName of ["Pages", "Libraries", "Vault", "Tools"]) {
       groups.set(groupName, []);
     }
     for (const cmd of commands) {
