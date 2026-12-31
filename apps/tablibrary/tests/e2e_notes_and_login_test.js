@@ -532,6 +532,21 @@ async function closeBrowserViaDevTools(devTools) {
   }
 }
 
+// Prints the main-thread stacks of a stalled Chrome, for hangs that only
+// happen on a CI runner. macOS only: it ships the `sample` tool.
+async function printChromeStacks(pid) {
+  if (Deno.build.os !== "darwin") return;
+  const script = `for p in ${pid} $(pgrep -P ${pid}); do
+    ps -o pid=,command= -p "$p" | cut -c1-200
+    sample "$p" 1 2>/dev/null | grep -A60 "^Call graph" | cut -c1-200
+  done`;
+  const { stdout } = await new Deno.Command("/bin/bash", {
+    args: ["-c", script],
+    signal: AbortSignal.timeout(20_000),
+  }).output();
+  console.warn(new TextDecoder().decode(stdout));
+}
+
 async function launchHeadlessChrome(
   chromePath,
   profileDir,
@@ -651,7 +666,9 @@ async function launchHeadlessChrome(
         const startedAt = Date.now();
         const timeout = setTimeout(() => {
           inflight.delete(id);
-          reject(new Error(`DevTools timed out on ${command}`));
+          const error = new Error(`DevTools timed out on ${command}`);
+          printChromeStacks(child.pid).catch(console.warn)
+            .finally(() => reject(error));
         }, DEVTOOLS_TIMEOUT_MS);
         inflight.set(id, {
           resolve(value) {
