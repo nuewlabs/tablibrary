@@ -61,7 +61,7 @@ Scheduler task on Windows; neither needs administrator rights.
 
 `extension install` opens the browser's extensions page and copies the
 extension folder path. Turn on **Developer mode**, click **Load unpacked**, and
-paste the path. Then click the toolbar icon (`Alt+Shift+L`) and choose
+paste the path. Then click the toolbar icon (`Alt+Shift+L` / `⌥⇧L`) and choose
 **Save pages**.
 
 To connect an AI agent, run `tablibrary mcp --print-config` and add the

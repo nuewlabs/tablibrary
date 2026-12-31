@@ -78,7 +78,7 @@ The rest of this section is **New in 0.4.0**.
 
 ### Fill with the keyboard
 
-Press **Alt+Shift+F** on a sign-in page to fill its login. The popup shows
+Press **Alt+Shift+F** (**⌥⇧F** on macOS) on a sign-in page to fill its login. The popup shows
 whether the vault is locked. To change the keys, open
 `chrome://extensions/shortcuts` (`edge://extensions/shortcuts` in Edge).
 

@@ -402,7 +402,7 @@ can read it; move it another way if that matters.
    ```sh
    tablibrary extension install --browser chrome   # or edge | brave | arc
    ```
-2. Click the **TabLibrary** extension toolbar icon (`Alt+Shift+L`) and choose
+2. Click the **TabLibrary** extension toolbar icon (`Alt+Shift+L` / `⌥⇧L`) and choose
    **Save pages**—this automatically connects that browser profile's
    extension ID and opens the import picker. (Or open **TabLibrary ▾ → Connect
    Chrome…** to connect manually.)

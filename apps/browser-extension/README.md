@@ -15,7 +15,7 @@ Chrome, Microsoft Edge, Brave, Arc, Vivaldi) supporting the local
   Markdown editor with **Save** and **Cancel**, work while the vault is locked,
   and remain unencrypted. Saves preserve library history; conflicts leave the
   draft in the popup without overwriting another edit.
-- **Fill shortcut (`Alt+Shift+F`):** Fills the active HTTPS page when exactly
+- **Fill shortcut (`Alt+Shift+F` / `⌥⇧F`):** Fills the active HTTPS page when exactly
   one login is approved for its address. Otherwise, such as when the vault is
   locked or several logins match, it opens the popup so you can choose. It
   never submits the form. Point at **Fill** in the popup to see the key.
@@ -38,7 +38,7 @@ Chrome, Microsoft Edge, Brave, Arc, Vivaldi) supporting the local
   (Schema v1, retaining duplicate URLs, tab groups, and pinned/incognito state).
 - **Custom port & shortcuts:** Defaults to `config.js` (`8765`), supports
   changing the target port under **Settings** in the popup, and binds
-  `Alt+Shift+L` to open the popup and `Alt+Shift+F` to fill a login (plus
+  `Alt+Shift+L` / `⌥⇧L` to open the popup and `Alt+Shift+F` / `⌥⇧F` to fill a login (plus
   customizable `open-library` and `save-current-tab` commands). Change or set
   any of them at `chrome://extensions/shortcuts`; a browser leaves a shortcut
   unset when another extension already uses the key.
