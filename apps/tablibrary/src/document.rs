@@ -52,6 +52,9 @@ pub struct Workspace {
     pub archived: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pinned_categories: Option<Vec<String>>,
+    /// Connected AI apps never see or change this workspace.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_out_of_ai: bool,
     /// Similar names the person chose to keep apart in this workspace.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub declined_merges: Vec<DeclinedMerge>,
@@ -155,6 +158,7 @@ impl Default for LibraryDocument {
                 color: None,
                 archived: false,
                 pinned_categories: None,
+                keep_out_of_ai: false,
                 declined_merges: Vec::new(),
                 extra: Map::new(),
             }],
@@ -198,6 +202,38 @@ impl LibraryDocument {
         self.tabs
             .iter()
             .filter(move |page| page.workspace_id == workspace_id)
+    }
+
+    /// The part of the library AI may see: workspaces kept out of AI are gone,
+    /// with their pages and the tab groups only they use.
+    pub fn visible_to_ai(&self) -> LibraryDocument {
+        let hidden: HashSet<&str> = self
+            .workspaces
+            .iter()
+            .filter(|ws| ws.keep_out_of_ai)
+            .map(|ws| ws.id.as_str())
+            .collect();
+        if hidden.is_empty() {
+            return self.clone();
+        }
+        let tabs: Vec<&Page> = self
+            .tabs
+            .iter()
+            .filter(|page| !hidden.contains(page.workspace_id.as_str()))
+            .collect();
+        LibraryDocument {
+            schema_version: self.schema_version,
+            workspaces: self
+                .workspaces
+                .iter()
+                .filter(|ws| !ws.keep_out_of_ai)
+                .cloned()
+                .collect(),
+            groups: self.groups_of(&tabs).into_iter().cloned().collect(),
+            tabs: tabs.into_iter().cloned().collect(),
+            shared_categories: self.shared_categories.clone(),
+            extra: self.extra.clone(),
+        }
     }
 
     /// The tab groups that `pages` belong to, in document order.
@@ -471,6 +507,9 @@ fn check_types(value: &Value) -> Result<(), LibraryError> {
         if ws.get("archived").is_some_and(|v| !v.is_boolean()) {
             return Err(invalid("Workspace archived flag must be a boolean."));
         }
+        if ws.get("keepOutOfAi").is_some_and(|v| !v.is_boolean()) {
+            return Err(invalid("Workspace keepOutOfAi flag must be a boolean."));
+        }
     }
 
     if let Some(shared) = root.get("sharedCategories") {
@@ -614,7 +653,8 @@ mod tests {
                 { "id": "default", "name": "Default", "archived": false, "sortOrder": 2 },
                 { "id": "work", "name": "Work", "color": 210, "archived": true,
                   "pinnedCategories": ["Docs"],
-                  "declinedMerges": [{ "name": "Docs", "into": "Documentation" }] }
+                  "declinedMerges": [{ "name": "Docs", "into": "Documentation" }],
+                  "keepOutOfAi": true }
             ],
             "sharedCategories": [
                 { "name": "Documentation", "description": "Guides and references",
@@ -662,6 +702,7 @@ mod tests {
                 json!(" default "),
                 "names must be unique",
             ),
+            ("/workspaces/1/keepOutOfAi", json!("yes"), "keepOutOfAi"),
             (
                 "/workspaces/1/declinedMerges",
                 json!([{ "name": "Docs" }]),

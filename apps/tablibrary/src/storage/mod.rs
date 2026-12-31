@@ -296,6 +296,9 @@ fn write_doc_tables_tx(tx: &Connection, doc: &LibraryDocument) -> Result<(), Lib
         if let Some(pinned) = &ws.pinned_categories {
             extra.insert("pinnedCategories".into(), json!(pinned));
         }
+        if ws.keep_out_of_ai {
+            extra.insert("keepOutOfAi".into(), json!(true));
+        }
         if !ws.declined_merges.is_empty() {
             extra.insert("declinedMerges".into(), json!(ws.declined_merges));
         }

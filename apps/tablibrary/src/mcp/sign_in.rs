@@ -99,6 +99,22 @@ impl AgentSignIn {
         self.wait(&request.id, wait)
     }
 
+    /// Refuses a request for a page that `doc` no longer shows to agents.
+    pub fn check_visible(
+        &self,
+        doc: &LibraryDocument,
+        request_id: &str,
+    ) -> Result<(), LibraryError> {
+        let request = self.store.load_agent_sign_in(request_id)?;
+        if doc.page(&request.page_id).is_none() {
+            let _ = self.store.remove_agent_sign_in(request_id);
+            return Err(LibraryError::NotFound(
+                "This sign-in request no longer exists.".into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Waits up to `limit` for the request to finish, removing it once it has.
     pub fn wait(&self, request_id: &str, limit: Duration) -> Result<Value, LibraryError> {
         let deadline = Instant::now() + limit;
@@ -361,5 +377,22 @@ mod tests {
 
         let missing = agent.start(&doc, "Claude", "nowhere", None, Duration::ZERO);
         assert!(missing.is_err());
+
+        // Keeping the library out of AI ends open requests and refuses new ones.
+        let open = agent
+            .start(&doc, "Claude", "portal", None, Duration::ZERO)
+            .unwrap();
+        let open_id = open["requestId"].as_str().unwrap();
+        agent.check_visible(&doc, open_id).unwrap();
+        let mut hidden = doc.clone();
+        hidden.workspaces[0].keep_out_of_ai = true;
+        let hidden = hidden.visible_to_ai();
+        assert!(agent.check_visible(&hidden, open_id).is_err());
+        assert!(reader.load_agent_sign_in(open_id).is_err());
+        assert!(
+            agent
+                .start(&hidden, "Claude", "portal", None, Duration::ZERO)
+                .is_err()
+        );
     }
 }

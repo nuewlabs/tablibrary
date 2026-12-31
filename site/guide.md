@@ -162,6 +162,10 @@ tablibrary run --env GITHUB_TOKEN="GitHub CI" -- gh repo list
 
 ## AI organization and MCP
 
+To hide a library from connected AI apps, edit it and turn on **Keep this
+library out of AI**. AI apps then cannot see it, add pages to it, or sign in to
+its pages.
+
 The copy-and-paste wizard works with any AI chat. It removes URL query strings
 and fragments from prompts by default, then asks for a structured plan. Review
 each proposed update and duplicate removal before applying it.

@@ -63,6 +63,9 @@ pages, Markdown notes, linked logins, and encrypted secure notes.
   `validate()` enforces the same limits. `src/categories.rs` decides which
   names mean the same and merges them with the same rules. Exports or archives of one library
   leave the list out.
+- **Kept out of AI:** MCP tools read the library only through
+  `LibraryDocument::visible_to_ai()`, so a library marked `keepOutOfAi` never
+  appears in a response and agents cannot add pages or sign in there.
 - **Versioned schema:** `PRAGMA user_version` records the SQLite schema;
   `storage/migrations.rs` applies each numbered migration once, and a database
   with a newer schema is refused rather than written.

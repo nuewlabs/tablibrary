@@ -8,7 +8,7 @@ use crate::organizer::{
     detect_exact_duplicates, sanitize_page_for_mcp, validate_mcp_plan,
 };
 use crate::pages::{NewPage, PageSearch, add_page, search_pages, workspace_names};
-use crate::storage::Library;
+use crate::storage::{Library, LibraryState};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
@@ -81,6 +81,14 @@ impl McpServer {
     pub fn with_agent_sign_in(mut self, agent_sign_in: AgentSignIn) -> Self {
         self.agent_sign_in = Some(agent_sign_in);
         self
+    }
+
+    /// The library without the workspaces kept out of AI. Every tool reads
+    /// through this, so none can mention or reach a hidden one.
+    fn read_visible(&mut self) -> Result<LibraryState, LibraryError> {
+        let mut state = self.library.read()?;
+        state.data = state.data.visible_to_ai();
+        Ok(state)
     }
 
     pub fn library(&self) -> &Library {
@@ -197,7 +205,7 @@ impl McpServer {
         let mut tools = vec![
             json!({
                 "name": "list_workspaces",
-                "description": "List all active and archived TabLibrary workspaces with page counts.",
+                "description": "List TabLibrary workspaces with page counts. Workspaces the user keeps out of AI are not listed.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {},
@@ -380,10 +388,10 @@ impl McpServer {
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty());
+        let state = self.read_visible()?;
         let agent_sign_in = self.agent_sign_in.as_ref().ok_or_else(|| {
             LibraryError::Validation("Agent sign-in is unavailable in this MCP server.".into())
         })?;
-        let state = self.library.read()?;
         let agent = if self.client_name.is_empty() {
             "An AI agent"
         } else {
@@ -405,14 +413,16 @@ impl McpServer {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .ok_or_else(|| LibraryError::Validation("requestId is required.".into()))?;
+        let state = self.read_visible()?;
         let agent_sign_in = self.agent_sign_in.as_ref().ok_or_else(|| {
             LibraryError::Validation("Agent sign-in is unavailable in this MCP server.".into())
         })?;
+        agent_sign_in.check_visible(&state.data, request_id)?;
         agent_sign_in.wait(request_id, sign_in::WAIT_PER_CALL)
     }
 
     fn tool_list_workspaces(&mut self) -> Result<Value, LibraryError> {
-        let state = self.library.read()?;
+        let state = self.read_visible()?;
         let doc = &state.data;
         let list: Vec<Value> = doc
             .workspaces
@@ -437,7 +447,7 @@ impl McpServer {
             .get("workspaceId")
             .and_then(Value::as_str)
             .ok_or_else(|| LibraryError::Validation("workspaceId is required.".into()))?;
-        let state = self.library.read()?;
+        let state = self.read_visible()?;
         let ws = state.data.workspace(handle)?;
         let ws_tabs: Vec<&Page> = state.data.workspace_pages(&ws.id).collect();
 
@@ -502,7 +512,7 @@ impl McpServer {
             .unwrap_or(150)
             .clamp(1, 250) as usize;
 
-        let state = self.library.read()?;
+        let state = self.read_visible()?;
         let ws = state.data.workspace(handle)?;
         let ws_tabs: Vec<&Page> = state.data.workspace_pages(&ws.id).collect();
 
@@ -566,7 +576,7 @@ impl McpServer {
             ..PageSearch::default()
         };
 
-        let state = self.library.read()?;
+        let state = self.read_visible()?;
         let ws_names = workspace_names(&state.data);
         let group_names = group_names_map(&state.data);
         let hits = search_pages(&state.data, &search);
@@ -600,7 +610,7 @@ impl McpServer {
             .and_then(Value::as_bool)
             .unwrap_or(true);
 
-        let state = self.library.read()?;
+        let state = self.read_visible()?;
         let ws = state.data.workspace(handle)?;
         let (ws_id, ws_name) = (ws.id.as_str(), ws.name.as_str());
         let ws_tabs: Vec<&Page> = state.data.workspace_pages(ws_id).collect();
@@ -654,14 +664,14 @@ impl McpServer {
             .and_then(Value::as_bool)
             .unwrap_or(true);
 
-        let state = self.library.read()?;
+        let state = self.read_visible()?;
         let ws = state.data.workspace(handle)?;
         let (ws_id, ws_name) = (ws.id.as_str(), ws.name.as_str());
         let ws_tabs: Vec<&Page> = state.data.workspace_pages(ws_id).collect();
 
         let validated = validate_mcp_plan(&ws_tabs, args, include_exact)?;
         let (next_doc, updated_count, removed_count) =
-            apply_validated_plan(&state.data, ws_id, &validated)?;
+            apply_validated_plan(&self.library.read()?.data, ws_id, &validated)?;
         if updated_count == 0 && removed_count == 0 {
             return Ok(json!({
                 "applied": false,
@@ -702,11 +712,14 @@ impl McpServer {
         }
         let request = NewPage::from_json(obj)?;
         ensure_web_url(&request.url)?;
+        let state = self.read_visible()?;
+        let ws_id = state.data.workspace(ws_id)?.id.as_str();
         let added = add_page(
             &mut self.library,
             ws_id,
             &request,
-            &[],
+            // Refuses the write if the library was kept out of AI meanwhile.
+            &[&state.version],
             "Before MCP add page",
         )?;
         Ok(json!({

@@ -818,7 +818,7 @@ function renderAgentSignInLibraries(status) {
   const list = $("vault-agent-libraries");
   list.replaceChildren();
   const libraries = state.workspaces.filter((ws) =>
-    !ws.archived || enabled.has(ws.id)
+    !ws.keepOutOfAi && (!ws.archived || enabled.has(ws.id))
   );
   if (!libraries.length) {
     list.append(el("span", "vault-form-hint", "No libraries yet"));

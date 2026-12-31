@@ -1337,6 +1337,106 @@ fn organizer_canonical_dedup_domain_clusters_and_validation() {
 }
 
 #[test]
+fn a_library_kept_out_of_ai_appears_in_no_mcp_response() {
+    let dir = TempDir::new().unwrap();
+    let page = |id: &str, ws: &str, category: &str, group: i64| {
+        json!({ "libraryId": id, "workspaceId": ws, "title": format!("{id} title"),
+            "url": format!("https://{id}.example/shared"), "category": category,
+            "tags": [format!("{id}-tag")], "groupId": group })
+    };
+    let seed = normalize_library(
+        json!({
+            "schemaVersion": 1,
+            "workspaces": [
+                { "id": "open", "name": "Open", "archived": false },
+                { "id": "secret", "name": "Canary Client", "archived": false, "keepOutOfAi": true }
+            ],
+            "groups": [{ "id": 5, "title": "Canary Group" }],
+            "tabs": [page("open-1", "open", "Email", -1), page("canary-1", "secret", "Canary Topic", 5)]
+        }),
+        None,
+    )
+    .unwrap();
+    let library =
+        Library::open_with_seed(&dir.path().join("mcp.db"), None, None, || Ok(Some(seed))).unwrap();
+    let before = {
+        let mut library = Library::connect(&library.handle()).unwrap();
+        library.read().unwrap().version
+    };
+    let mut mcp = McpServer::new(library, 8765, true);
+    let mut call = |name: &str, arguments: Value| {
+        mcp.handle_json_rpc(
+            &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": { "name": name, "arguments": arguments } })
+            .to_string(),
+        )
+        .unwrap()
+        .to_lowercase()
+    };
+    let update = json!([{ "libraryId": "canary-1", "category": "Email" }]);
+    for (name, arguments, refused) in [
+        ("list_workspaces", json!({}), false),
+        ("search_pages", json!({ "query": "" }), false),
+        ("search_pages", json!({ "query": "canary" }), false),
+        ("search_pages", json!({ "workspaceId": "secret" }), false),
+        (
+            "get_workspace_summary",
+            json!({ "workspaceId": "open" }),
+            false,
+        ),
+        (
+            "get_workspace_pages",
+            json!({ "workspaceId": "open" }),
+            false,
+        ),
+        (
+            "get_workspace_summary",
+            json!({ "workspaceId": "secret" }),
+            true,
+        ),
+        (
+            "get_workspace_pages",
+            json!({ "workspaceId": "secret" }),
+            true,
+        ),
+        (
+            "stage_organization_plan",
+            json!({ "workspaceId": "secret", "updates": update }),
+            true,
+        ),
+        (
+            "apply_organization_plan",
+            json!({ "workspaceId": "secret", "updates": update }),
+            true,
+        ),
+        (
+            "add_page",
+            json!({ "workspaceId": "secret", "url": "https://new.example/" }),
+            true,
+        ),
+    ] {
+        let reply = call(name, arguments);
+        // A refusal names only what the caller sent.
+        assert!(
+            !reply.replace("query", "").contains("canary client"),
+            "{name}: {reply}"
+        );
+        assert!(
+            !reply.contains("canary topic") && !reply.contains("canary group"),
+            "{name}: {reply}"
+        );
+        assert!(
+            !reply.contains("canary-1 title") && !reply.contains("canary-1-tag"),
+            "{name}: {reply}"
+        );
+        assert_eq!(reply.contains("not found"), refused, "{name}: {reply}");
+    }
+    let state = mcp.library_mut().read().unwrap();
+    assert_eq!(state.version, before);
+    assert!(state.data.workspaces[1].keep_out_of_ai);
+}
+
+#[test]
 fn mcp_stdio_protocol_staged_review_and_allow_writes() {
     let dir = TempDir::new().unwrap();
     let db_path = dir.path().join("mcp.db");

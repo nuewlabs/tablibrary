@@ -386,6 +386,7 @@ export function updateOrgApplyButton() {
 export function openOrganizeDialog({ pushHistory = true } = {}) {
   const ws = singleEffectiveWorkspace();
   if (!ws) return toast("Select a single library to organize.");
+  if (ws.keepOutOfAi) return toast(`“${ws.name}” is kept out of AI.`);
   if (!state.tabs.length) return toast("This library has no pages yet.");
 
   orgState.workspace = ws;
