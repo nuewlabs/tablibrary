@@ -3363,8 +3363,7 @@ Deno.test("E2E (Chromium): organize with copy and paste, review, and undo", asyn
   await browser.waitFor('document.getElementById("connect-ai-dialog").open');
   const { command, args } =
     JSON.parse(await text("connect-ai-setup")).mcpServers.tablibrary;
-  const mcp = new Deno.Command(command, {
-    args,
+  const mcp = programCommand(command, args, {
     stdin: "piped",
     stdout: "piped",
     stderr: "null",
