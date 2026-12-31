@@ -23,10 +23,14 @@ const APPS = [
       "In Claude, open Settings, then Developer, and choose Edit Config.",
       "Open claude_desktop_config.json in a text editor, paste the setup, and save.",
       HAS_SERVERS,
-      "Quit Claude completely and open it again.",
+      IS_WINDOWS
+        ? "Quit Claude and open it again. Closing its window is not enough: right-click the Claude icon in the system tray, near the clock, and choose Quit."
+        : "Quit Claude with ⌘Q and open it again. Closing its window is not enough.",
     ],
+    // On Windows the folder depends on how Claude was installed; Edit Config
+    // opens the right one.
     file: IS_WINDOWS
-      ? "%APPDATA%\\Claude\\claude_desktop_config.json"
+      ? null
       : "~/Library/Application Support/Claude/claude_desktop_config.json",
   },
   {
