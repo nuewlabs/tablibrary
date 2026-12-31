@@ -37,6 +37,7 @@ import {
 import { hasAnyActiveSearch, promoteQueryTokens } from "./ui/search.js";
 import { initSecureNotes } from "./ui/secure-notes.js";
 import { initSharedCategories } from "./ui/shared-categories.js";
+import { initSimilarNames } from "./ui/similar-names.js";
 import { initStagedPlans, openStagedPlanReview } from "./ui/staged-plans.js";
 import { $, initState, MOD_KEY, state } from "./ui/state.js";
 import { initPasswordHistory } from "./ui/password-history.js";
@@ -75,6 +76,7 @@ initEmergencyKit();
 initNotesUi();
 initCategoryDialogs();
 initSharedCategories();
+initSimilarNames();
 initOrdering();
 initImport();
 initBrowserProfiles();

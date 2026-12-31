@@ -3339,6 +3339,23 @@ dialog .diff-row {
 .diff-row:hover {
   background: var(--hover);
 }
+dialog .name-row {
+  display: flex;
+  cursor: default;
+}
+.name-row .body {
+  flex: 1;
+  min-width: 0;
+}
+.name-row .diff-row-title {
+  flex: 0 1 auto;
+}
+dialog .name-row .name-keep {
+  width: auto;
+  max-width: 55%;
+  height: 30px;
+  padding-block: 0;
+}
 .diff-row-top {
   display: flex;
   align-items: center;

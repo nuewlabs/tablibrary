@@ -17,16 +17,18 @@ import {
 } from "../shared-categories.js";
 import { truncateSnapshotLabel } from "./category-dialogs.js";
 import { handleForm, save, showDialog } from "./data.js";
-import { el, report } from "./dom.js";
+import { count, el, inLibraries, report } from "./dom.js";
 import { restoreSnapshot } from "./history.js";
 import { iconSvg } from "./icons.js";
 import { dot } from "./page-rows.js";
 import { render } from "./render.js";
 import { syncUrl } from "./routing.js";
+import {
+  fetchSimilarNames,
+  offerSimilarNames,
+  openSimilarNamesDialog,
+} from "./similar-names.js";
 import { $, state } from "./state.js";
-
-const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-const inLibraries = (n) => count(n, "library", "libraries");
 
 /** The shared category being edited, or null while adding one. */
 let editingName = null;
@@ -82,6 +84,7 @@ async function shareCategory(name) {
     snapshotLabel: truncateSnapshotLabel(`Before sharing “${name}”`),
     undoable: true,
   });
+  await offerSimilarNames(name);
 }
 
 async function useSharedName(from, to, workspaceIds) {
@@ -217,6 +220,15 @@ function renderSharedList() {
   $("shared-cats-list").replaceChildren(...items.map(buildRow));
   $("shared-cats-list").hidden = !items.length;
   $("shared-cats-empty").hidden = items.length > 0;
+  refreshSimilarCallout().catch((error) => console.error(error));
+}
+
+async function refreshSimilarCallout() {
+  const found = (await fetchSimilarNames()).length;
+  $("shared-cats-similar").hidden = !found;
+  $("shared-cats-similar-text").textContent = `${
+    count(found, "similar name")
+  } found in your libraries.`;
 }
 
 /**
@@ -285,6 +297,11 @@ export function initSharedCategories() {
     "click",
     () => openSharedCategoryDialog(),
   );
+  $("shared-cats-review").addEventListener("click", () => {
+    // A toast behind an open dialog cannot be clicked, so this one closes.
+    $("shared-cats-dialog").close();
+    openSimilarNamesDialog().catch(report);
+  });
   $("shared-cat-name").addEventListener("input", updateSharedCategoryNote);
 
   handleForm(

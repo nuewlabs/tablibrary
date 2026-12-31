@@ -239,6 +239,7 @@
         </div>
         <p class="dialog-sub">Use the same name for the same kind of page in every library. Any other category belongs to its own library.</p>
         <div class="vault-form-stack">
+          <p id="shared-cats-similar" class="field-note" hidden><span id="shared-cats-similar-text"></span> <button id="shared-cats-review" type="button" class="link-btn">Review</button></p>
           <ul id="shared-cats-list" class="vh-list" aria-label="Shared categories"></ul>
           <p id="shared-cats-empty" class="vh-empty" hidden>No shared categories yet. Add one here, or share a category from its menu.</p>
           <p id="shared-cats-error" class="form-error" role="alert"></p>
@@ -249,6 +250,24 @@
           <button type="button" class="button small primary" data-close="shared-cats-dialog">Done</button>
         </div>
       </div>
+    </dialog>
+
+    <dialog id="similar-names-dialog" class="wide">
+      <form id="similar-names-form">
+        <div class="dialog-heading">
+          <h2>Similar names</h2>
+          <button type="button" class="dialog-close" data-tip="Close" data-close="similar-names-dialog" aria-label="Close">×</button>
+        </div>
+        <p class="dialog-sub">Categories that seem to mean the same thing, found on this computer without AI.</p>
+        <div id="similar-names-list" class="diff-list" role="group" aria-label="Similar names"></div>
+        <p id="similar-names-empty" class="vh-empty" hidden>No similar names found.</p>
+        <p id="similar-names-note" class="field-note">Unchecked names stay as they are and are not suggested again.</p>
+        <p id="similar-names-error" class="form-error" role="alert"></p>
+        <div class="dialog-actions">
+          <button type="button" class="button" data-close="similar-names-dialog">Close</button>
+          <button id="similar-names-apply" type="submit" class="button primary" data-mutation>Apply</button>
+        </div>
+      </form>
     </dialog>
 
     <dialog id="shared-cat-dialog">

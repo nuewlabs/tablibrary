@@ -60,7 +60,8 @@ pages, Markdown notes, linked logins, and encrypted secure notes.
 - **Shared categories:** Pages store a plain category name; it is shared when
   the document's `sharedCategories` lists it and local to its library
   otherwise. The rules live in DOM-free `shared-categories.js` and
-  `validate()` enforces the same limits. Exports or archives of one library
+  `validate()` enforces the same limits. `src/categories.rs` decides which
+  names mean the same and merges them with the same rules. Exports or archives of one library
   leave the list out.
 - **Versioned schema:** `PRAGMA user_version` records the SQLite schema;
   `storage/migrations.rs` applies each numbered migration once, and a database

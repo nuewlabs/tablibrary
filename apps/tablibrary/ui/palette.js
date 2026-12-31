@@ -46,6 +46,7 @@ import {
   canShareCategories,
   openSharedCategoriesDialog,
 } from "./shared-categories.js";
+import { openSimilarNamesDialog } from "./similar-names.js";
 import { $, ALL_WORKSPACES, IS_MAC, MOD_KEY, state } from "./state.js";
 import { backUpVaultNow } from "./vault-backup.js";
 import { openVaultDeletedDialog } from "./vault-deleted.js";
@@ -711,6 +712,14 @@ function getCommandMatches(raw = state.query) {
     icon: () => iconSvg("plus"),
     mutation: true,
     action: () => openWorkspaceDialog(),
+  });
+  cmds.push({
+    group: "Libraries",
+    title: "Similar names…",
+    meta: "Merge categories",
+    icon: () => iconSvg("merge"),
+    mutation: true,
+    action: () => openSimilarNamesDialog().catch(report),
   });
   if (canShareCategories()) {
     cmds.push({

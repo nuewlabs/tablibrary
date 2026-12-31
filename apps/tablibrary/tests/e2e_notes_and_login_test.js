@@ -2757,6 +2757,101 @@ Deno.test("E2E (Chromium): shared categories across libraries", async () => {
   );
 });
 
+Deno.test("E2E (Chromium): similar names merge, share, and stay declined", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { homeDir, profileDir, appServer, chromePath } = await fixture(
+    stack,
+    true,
+  );
+  const libraryUrl = `${appServer.baseUrl}/api/library`;
+  const read = () => fetch(libraryUrl).then((res) => res.json());
+  const names = [
+    ["alpha", "Docs"],
+    ["beta", "Documentation"],
+    ["beta", "Documentation"],
+    ["alpha", "Email"],
+    ["beta", "Mail"],
+  ];
+  const { version, token } = await read();
+  const seeded = await fetch(libraryUrl, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", "X-Library-Token": token },
+    body: JSON.stringify({
+      version,
+      data: {
+        schemaVersion: 1,
+        workspaces: [
+          { id: "alpha", name: "Alpha", archived: false },
+          { id: "beta", name: "Beta", archived: false },
+        ],
+        groups: [],
+        tabs: names.map(([workspaceId, category], n) => ({
+          libraryId: String(n),
+          workspaceId,
+          category,
+          groupId: -1,
+          title: `Page ${n}`,
+          url: `https://example.com/${n}`,
+          tags: [],
+        })),
+      },
+    }),
+  });
+  assert.equal(seeded.status, 200, await seeded.text());
+  const browser = await launchHeadlessChrome(chromePath, profileDir, {
+    homeDir,
+  });
+  stack.defer(() => browser.close());
+  await browser.goto(`${appServer.baseUrl}/ws/all`);
+  await browser.waitFor('document.querySelector(".card-menu-btn") !== null');
+  const open = () =>
+    browser.evaluate(`(() => {
+      document.dispatchEvent(new KeyboardEvent("keydown", {
+        key: ">", ctrlKey: true, metaKey: true, bubbles: true, cancelable: true,
+      }));
+      [...document.querySelectorAll("#suggest .cmd-item")].find((c) =>
+        c.textContent.includes("Similar names")
+      ).click();
+    })()`);
+  await open();
+  await browser.waitFor(
+    'document.querySelectorAll("#similar-names-list .name-row").length === 2',
+  );
+  // Merge Docs into Documentation, and keep Email and Mail apart.
+  await browser.evaluate(`(() => {
+    for (const row of document.querySelectorAll("#similar-names-list .name-row")) {
+      if (row.textContent.includes("Mail")) row.querySelector("input").click();
+    }
+    document.getElementById("similar-names-apply").click();
+  })()`);
+  await browser.waitFor(
+    '!document.getElementById("similar-names-dialog").open',
+  );
+  const merged = (await read()).data;
+  assert.deepEqual(merged.tabs.map((tab) => tab.category), [
+    "Documentation",
+    "Documentation",
+    "Documentation",
+    "Email",
+    "Mail",
+  ]);
+  assert.deepEqual(merged.sharedCategories, [
+    { name: "Documentation", otherNames: ["Docs"] },
+  ]);
+  await open();
+  await browser.waitFor(
+    '!document.getElementById("similar-names-empty").hidden && document.getElementById("similar-names-dialog").open',
+  );
+  await browser.evaluate(
+    'document.getElementById("similar-names-dialog").close()',
+  );
+  await browser.evaluate('document.querySelector(".toast-action").click()');
+  await browser.waitFor(
+    '[...document.querySelectorAll(".card h2")].some((h) => h.textContent === "Docs")',
+  );
+  assert.equal((await read()).data.sharedCategories, undefined);
+});
+
 Deno.test("E2E (Chromium): HTTPS and HTTP login forms in a real DOM", async () => {
   await using stack = new AsyncDisposableStack();
   const { homeDir, profileDir, mockServers, chromePath } = await fixture(stack);

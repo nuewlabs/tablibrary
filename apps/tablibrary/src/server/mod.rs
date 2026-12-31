@@ -27,6 +27,7 @@ use tokio::sync::oneshot;
 mod credentials;
 mod library;
 mod open;
+mod organize;
 mod vault;
 mod workspaces;
 
@@ -391,6 +392,11 @@ const STATIC_ASSETS: &[(&str, &str, &[u8])] = &[
         include_bytes!("../../ui/shared-categories.js"),
     ),
     (
+        "ui/similar-names.js",
+        JS_MIME,
+        include_bytes!("../../ui/similar-names.js"),
+    ),
+    (
         "ui/staged-plans.js",
         JS_MIME,
         include_bytes!("../../ui/staged-plans.js"),
@@ -438,6 +444,7 @@ fn build_router(state: AppState) -> Router {
         .route("/api/health", get(get_health))
         .merge(library::routes())
         .merge(workspaces::routes())
+        .merge(organize::routes())
         .merge(open::routes())
         .merge(credentials::routes())
         .merge(vault::routes())

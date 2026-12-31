@@ -58,6 +58,15 @@ only the current library, where it becomes a local category. Typing one of its
 other names suggests the shared name and never forces it. Every change can be
 undone.
 
+### Similar names
+
+**Similar names…** in Commands finds categories that seem to mean the same
+thing, such as "Docs" and "Documentation", in one library or across several. It
+runs on your computer without AI. Check the ones to merge, choose the name to
+keep, and apply; names used in two or more libraries become shared. Unchecked
+names stay as they are and are not suggested again. The same list opens when
+you share a category that other libraries call something else.
+
 An archived library is not renamed. If you restore one, its categories keep
 their old names; when the old name is listed as another name, the category menu
 offers the shared name.

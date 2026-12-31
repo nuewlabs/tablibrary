@@ -20,6 +20,7 @@ pub const SCHEMA_VERSION: i64 = 1;
 pub const MAX_WORKSPACES: usize = 100;
 pub const MAX_SHARED_CATEGORIES: usize = 40;
 pub const MAX_OTHER_NAMES: usize = 10;
+pub const MAX_DECLINED_MERGES: usize = 500;
 const MAX_CATEGORY_CHARS: usize = 160;
 /// Group ID of a page that is in no Chrome tab group.
 pub const NO_GROUP: i64 = -1;
@@ -51,8 +52,18 @@ pub struct Workspace {
     pub archived: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pinned_categories: Option<Vec<String>>,
+    /// Similar names the person chose to keep apart in this workspace.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub declined_merges: Vec<DeclinedMerge>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+/// A merge of category `name` into `into` that is not suggested again.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeclinedMerge {
+    pub name: String,
+    pub into: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -144,6 +155,7 @@ impl Default for LibraryDocument {
                 color: None,
                 archived: false,
                 pinned_categories: None,
+                declined_merges: Vec::new(),
                 extra: Map::new(),
             }],
             groups: Vec::new(),
@@ -289,6 +301,16 @@ impl Workspace {
                 ));
             }
         }
+        if self.declined_merges.len() > MAX_DECLINED_MERGES
+            || self.declined_merges.iter().any(|item| {
+                item.name.chars().count() > MAX_CATEGORY_CHARS
+                    || item.into.chars().count() > MAX_CATEGORY_CHARS
+            })
+        {
+            return Err(invalid(
+                "A workspace has too many or too long declined merges.",
+            ));
+        }
         Ok(())
     }
 }
@@ -431,6 +453,20 @@ fn check_types(value: &Value) -> Result<(), LibraryError> {
             && !names.iter().all(Value::is_string)
         {
             return Err(invalid("Every pinned category must be a non-empty string."));
+        }
+        let declined_ok = ws.get("declinedMerges").is_none_or(|v| {
+            v.as_array().is_some_and(|items| {
+                items.iter().all(|item| {
+                    ["name", "into"]
+                        .iter()
+                        .all(|key| item.get(key).is_some_and(Value::is_string))
+                })
+            })
+        });
+        if !declined_ok {
+            return Err(invalid(
+                "Workspace declinedMerges must be a list of name pairs.",
+            ));
         }
         if ws.get("archived").is_some_and(|v| !v.is_boolean()) {
             return Err(invalid("Workspace archived flag must be a boolean."));
@@ -577,7 +613,8 @@ mod tests {
             "workspaces": [
                 { "id": "default", "name": "Default", "archived": false, "sortOrder": 2 },
                 { "id": "work", "name": "Work", "color": 210, "archived": true,
-                  "pinnedCategories": ["Docs"] }
+                  "pinnedCategories": ["Docs"],
+                  "declinedMerges": [{ "name": "Docs", "into": "Documentation" }] }
             ],
             "sharedCategories": [
                 { "name": "Documentation", "description": "Guides and references",
@@ -624,6 +661,11 @@ mod tests {
                 "/workspaces/1/name",
                 json!(" default "),
                 "names must be unique",
+            ),
+            (
+                "/workspaces/1/declinedMerges",
+                json!([{ "name": "Docs" }]),
+                "declinedMerges",
             ),
             (
                 "/sharedCategories",

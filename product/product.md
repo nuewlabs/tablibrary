@@ -167,6 +167,9 @@ A standalone Rust background service, CLI, and local web dashboard:
   becomes local), and renaming keeps each library's pins, order, and browser
   profile settings. Other names suggest the shared name and never force it.
   Single-library exports and archives leave the shared list out.
+- **Similar names:** Matches category names locally, without AI, by spelling
+  variants, other names, and a small list of synonyms, and offers to merge or
+  share them. A declined suggestion is remembered for that library.
 - **Local MCP Server (`tablibrary mcp`):** `stdio` Model Context Protocol
   server allowing Antigravity, Claude Desktop, Gemini CLI, and Cursor to list
   workspaces, search pages with stripped query params, and submit staged
