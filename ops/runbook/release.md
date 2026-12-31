@@ -285,6 +285,33 @@ moving or deleting `v*` tags. Release immutability locks assets when a release
 is published. If CI has not finished, wait for it to pass and rerun the release
 workflow. If the tag points to the wrong commit, fix it in the next version.
 
+If a build job fails or is cancelled, rerun only the failed jobs. A full rerun
+builds the finished archives again, which can change their checksums:
+
+```sh
+gh run rerun <run-id> --failed
+```
+
+### Publish the draft
+
+Published assets cannot be changed, so check the draft first. In an empty
+folder (on an older Mac without `sha256sum`, use `shasum -a 256 -c`):
+
+```sh
+gh release download v<version> --repo nuewlabs/tablibrary
+sha256sum --strict -c SHA256SUMS
+for file in *.dmg *.tar.gz *.zip; do
+  gh attestation verify "$file" --repo nuewlabs/tablibrary \
+    --source-ref refs/tags/v<version> || break
+done
+```
+
+Every file must pass both checks. Then review the notes and publish:
+
+```sh
+gh release edit v<version> --repo nuewlabs/tablibrary --draft=false --latest
+```
+
 Point public install instructions to the
 [latest GitHub release](https://github.com/nuewlabs/tablibrary/releases/latest).
 Use versioned URLs for release-specific files such as Homebrew formula assets,
@@ -317,27 +344,52 @@ bash ops/release/prepare-winget.sh /path/to/windows-artifacts /path/to/new-winge
 winget downloads the archive from the public release, so submit only after the
 release is published:
 
-1. Download `winget-manifest-proposal` from the release workflow run. Its
-   checksum must match the published `SHA256SUMS`.
+1. Download `winget-manifest-proposal` from the release workflow run. Download the
+   ZIP from the public release too; its `Get-FileHash` value must match
+   `InstallerSha256` in the installer manifest.
 2. On Windows, check the manifests:
 
    ```powershell
-   winget validate --manifest manifests\n\NuewLabs\TabLibrary\<version>
+   $manifest = "manifests\n\NuewLabs\TabLibrary\<version>"
+   winget validate --manifest $manifest
    ```
 
-3. Try the install. Local manifests need
-   `winget settings --enable LocalManifestFiles` once, from an administrator
-   terminal:
+3. Allow local manifests, from an administrator terminal that uses the same
+   Windows account as the test:
 
    ```powershell
-   winget install --manifest manifests\n\NuewLabs\TabLibrary\<version>
-   tablibrary --version
-   winget uninstall NuewLabs.TabLibrary
+   winget settings --enable LocalManifestFiles
    ```
 
-4. Fork [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs), copy
+   `winget settings export` must then show `"LocalManifestFiles":true`. Turn it
+   off after the test with `winget settings --disable LocalManifestFiles`.
+4. Try the install, on a clean PC or in Windows Sandbox if you can. Run the
+   program by its full path, because `tablibrary` can start another installed
+   copy:
+
+   ```powershell
+   winget install --manifest $manifest
+   & "$env:LOCALAPPDATA\Microsoft\WinGet\Packages\NuewLabs.TabLibrary__DefaultSource\tablibrary.exe" --version
+   winget uninstall --manifest $manifest
+   ```
+
+   On a clean PC, also run `service install` and `open` before you uninstall. Skip
+   them on a PC that already runs TabLibrary, because they would move its service
+   to the test copy. Until the package is listed, `winget uninstall
+   NuewLabs.TabLibrary` does not find a copy installed from a manifest. If winget
+   says it kept a `PATH` entry, remove that entry from your user `Path`.
+5. Fork [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs), copy
    the `manifests` folder into it, and open a pull request with one version of one
-   package. The first one asks for Microsoft's contributor agreement.
+   package. Fill in its template, and tick the install test only if you ran it.
+   Title the first one `New package: NuewLabs.TabLibrary version <version>` and
+   later ones `Update: NuewLabs.TabLibrary to <version>`. The first one asks for
+   Microsoft's contributor agreement.
+6. After it merges, run `winget install NuewLabs.TabLibrary` on a clean PC. The
+   first time, also remove "once the package is listed" from `README.md`,
+   `apps/tablibrary/USER_GUIDE.md`, and `site/getting-started.md`.
+
+The template names the manifest schema winget expects. When it changes, update
+`SCHEMA` in `ops/release/prepare-winget.sh`.
 
 Each release needs its own pull request. The submission and the agreement are
 owner gates. Until the first one merges, `winget install NuewLabs.TabLibrary` finds
