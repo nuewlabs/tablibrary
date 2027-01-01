@@ -16,7 +16,7 @@ import {
 import { canonicalUrlKey } from "../organizer.js";
 import { formatSavedAge } from "../page-signals.js";
 import { apiRequest } from "./data.js";
-import { el, toast } from "./dom.js";
+import { el, host, isPlainClick, toast } from "./dom.js";
 import { iconSvg } from "./icons.js";
 import { closeContextMenus } from "./menus.js";
 import {
@@ -27,6 +27,7 @@ import {
   updateNotesFooter,
 } from "./notes-ui.js";
 import {
+  openSingleTab,
   openUrlsViaServer,
   populateOpenSettingSelect,
   savedExtensionId,
@@ -303,6 +304,15 @@ export async function openLoginDestination(url) {
   }
 }
 
+/** Shows the page's address, as a link when the browser can open it. */
+export function renderPaneUrl(url = "") {
+  const link = $("notes-drawer-url");
+  link.textContent = url;
+  link.dataset.tip = url;
+  if (host(url).openable) link.href = url;
+  else link.removeAttribute("href");
+}
+
 let paneTransition = 0;
 
 async function flushPageDrafts() {
@@ -359,7 +369,7 @@ export async function openPageDetails(
   notesState.externalLinks = [];
 
   $("notes-drawer-title").textContent = tab.title || tab.url || "Page details";
-  $("notes-drawer-url").textContent = tab.url || "";
+  renderPaneUrl(tab.url);
   $("notes-error").textContent = "";
   $("logins-error").textContent = "";
   $("notes-conflict-banner").hidden = true;
@@ -455,6 +465,14 @@ export async function closeNotesDrawer() {
 /** Wires this feature's controls; called once at startup. */
 export function initPagePane() {
   $("notes-close-btn").addEventListener("click", () => closeNotesDrawer());
+
+  // Opens like the page's title in the list: in its profile, reusing a tab.
+  $("notes-drawer-url").addEventListener("click", (event) => {
+    const tab = activeNoteTab();
+    if (!tab || !event.currentTarget.href || !isPlainClick(event)) return;
+    event.preventDefault();
+    openSingleTab(tab);
+  });
 
   $("notes-expand-btn").addEventListener("click", () => {
     setNotesWide(!notesState.wide);

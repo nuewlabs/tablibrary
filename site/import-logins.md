@@ -89,13 +89,15 @@ website.
 1. In **Logins without a page**, click **Edit login**.
 2. Enter the sign-in address in **Approved HTTPS login URL**. It must start with
    `https://`.
-3. To keep the login with a page you saved, choose the page under **Page**.
-4. Click **Save**.
+3. Click **Save changes**.
+4. To keep the login with a page you saved, click its link icon (**Link to
+   page…**) in the list and choose the page. In 0.4.0, choose it under **Page**
+   while you edit the login instead.
 
-The two fields do different things:
+The two do different things:
 
 - **Approved HTTPS login URL** lets the extension fill the login on that site.
-- **Page** shows the login in that page's **Logins** tab, and moves it out of
+- **A linked page** shows the login in its **Logins** tab, and moves it out of
   this list. On its own it does not turn on filling.
 
 You do not have to fix every login. One that you only copy, such as a Wi-Fi or

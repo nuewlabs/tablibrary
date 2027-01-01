@@ -7,7 +7,7 @@ permalink: /guide/
 
 # User guide
 
-This guide covers macOS and Windows. Sections marked **New in 0.4.0** need
+This guide covers macOS and Windows. Sections marked **New in** a version need
 that version or later.
 
 Most tools open from the commands popup: press **Ctrl+>** (**⌘>** on macOS) and
@@ -125,6 +125,24 @@ copy it, add its website, or link it to a page.
 
 **Export logins to CSV…** writes an unencrypted file for another password
 manager. Delete it when you finish.
+
+### Link logins to pages
+
+**New in 0.5.0.** A linked login shows in the page's **Logins** tab. Link one
+from either side:
+
+- **From a page:** open its **Logins** tab. Saved logins for the same site appear
+  under **Saved for this site**; click **Link**. For any other login, click
+  **Link login** and search.
+- **From a login:** open **Logins without a page…**. Logins that match a saved
+  page come first. Click the link icon (**Link to page…**) and choose the page.
+
+**Undo** takes back a link. To remove one later, click **Unlink from page** on the
+login's card, then **Confirm unlink**. The login stays in your vault.
+
+**Edit login** lists every page a login is linked to under **Linked pages**.
+Unlinking there applies at once, without **Save changes**. Linking does not
+change which sites a login fills on.
 
 ### Password health
 
