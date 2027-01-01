@@ -38,3 +38,4 @@ Files follow `<prefix>.<YYMMDD>.<slug>.md`:
 | [and.261230.windows-distribution.md](./and.261230.windows-distribution.md) | Windows Distribution | Accepted | 2026-12-30 |
 | [and.261230.vault-recovery.md](./and.261230.vault-recovery.md) | Vault Recovery: Previous Passwords & Deleted Entries | Implemented | 2026-12-30 |
 | [and.261230.shared-categories.md](./and.261230.shared-categories.md) | Shared Categories & Multi-Library Organizing | Accepted | 2026-12-30 |
+| [and.270101.logins-view.md](./and.270101.logins-view.md) | Logins View on the Main Screen | Proposed | 2027-01-01 |
