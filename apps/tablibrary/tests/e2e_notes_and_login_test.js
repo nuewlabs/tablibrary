@@ -3844,8 +3844,9 @@ Deno.test("E2E (Chromium): organize with copy and paste, review, and undo", asyn
     browser.evaluate(`document.getElementById("${id}").textContent`);
 
   await browser.goto(`${appServer.baseUrl}/organize`);
+  // Continue is enabled in the page itself, so wait for the counts instead.
   await browser.waitFor(
-    'document.getElementById("org-continue")?.disabled === false',
+    'document.getElementById("org-found").textContent.includes("found")',
   );
   assert.match(await text("org-found"), /1 exact duplicate found without AI/);
   // The library kept out of AI has a new page, but none is counted.
