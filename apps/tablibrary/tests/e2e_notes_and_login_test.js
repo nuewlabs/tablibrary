@@ -757,6 +757,10 @@ async function launchHeadlessChrome(
       addInitScript(source) {
         return send("Page.addScriptToEvaluateOnNewDocument", { source });
       },
+      /** Makes focus and blur events fire as in a front window. */
+      emulateFocus() {
+        return send("Emulation.setFocusEmulationEnabled", { enabled: true });
+      },
     };
   };
   const close = async () => {
@@ -1977,10 +1981,9 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
     ),
     1,
   );
-  // Unlinking asks first, and moving away from the button cancels it. Focus
-  // only moves in the front tab, and the kit opened another.
-  await browser.activate(await browser.evaluate("location.href"));
-  await browser.waitFor("document.hasFocus()");
+  // Unlinking asks first, and moving away from the button cancels it. The
+  // kit's tab is in front, so focus has to be emulated here.
+  await browser.emulateFocus();
   assert.deepEqual(
     await browser.evaluate(`(() => {
       const unlink = document.querySelector("#ve-pages-list .unlink-btn");

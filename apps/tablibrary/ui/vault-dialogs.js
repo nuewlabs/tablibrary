@@ -550,7 +550,7 @@ export function initVaultDialogs() {
       await save(next, "Page updated");
       notesState.workspaceId = workspaceId;
       $("notes-drawer-title").textContent = title;
-      renderPaneUrl(url);
+      renderPaneUrl(activeNoteTab()?.url);
       const pills = [];
       const ws = workspaceById(workspaceId);
       if (ws && state.workspaces.length > 1) {
