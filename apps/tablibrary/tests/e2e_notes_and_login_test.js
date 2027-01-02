@@ -3079,19 +3079,22 @@ Deno.test("E2E (Chromium): shared categories across libraries", async () => {
     homeDir,
   });
   stack.defer(() => browser.close());
+  const openMenu = (name) =>
+    `document.body.click();
+      [...document.querySelectorAll(".card")].find((c) =>
+        c.querySelector("h2").textContent === ${JSON.stringify(name)}
+      ).querySelector(".card-menu-btn").click();`;
   const cardMenu = (name) =>
     browser.evaluate(`(() => {
-      const card = [...document.querySelectorAll(".card")].find((c) =>
-        c.querySelector("h2").textContent === ${JSON.stringify(name)}
-      );
-      card.querySelector(".card-menu-btn").click();
+      ${openMenu(name)}
       const share = document.querySelector('#ctx-menu [data-act="share"]');
       return share && share.dataset.tip;
     })()`);
-  const clickShare = () =>
-    browser.evaluate(
-      "document.querySelector('#ctx-menu [data-act=\"share\"]').click()",
-    );
+  // A page that just loaded still redraws, which closes an open menu, so the
+  // menu is opened and used in one step.
+  const clickShare = (name) =>
+    browser.evaluate(`${openMenu(name)}
+      document.querySelector('#ctx-menu [data-act="share"]').click();`);
   const categoriesOf = async () => {
     const { data } = await read();
     return data.tabs.map((tab) => tab.category);
@@ -3120,7 +3123,7 @@ Deno.test("E2E (Chromium): shared categories across libraries", async () => {
 
   // Share from the category menu, and undo it from the toast.
   assert.equal(await cardMenu("Docs"), "Share across libraries");
-  await clickShare();
+  await clickShare("Docs");
   await browser.waitFor(
     'document.querySelector("[aria-label=\\"Shared category\\"]") !== null',
   );
@@ -3130,15 +3133,14 @@ Deno.test("E2E (Chromium): shared categories across libraries", async () => {
     'document.querySelector("[aria-label=\\"Shared category\\"]") === null',
   );
   assert.equal((await read()).data.sharedCategories, undefined);
-  await cardMenu("Docs");
-  await clickShare();
+  await clickShare("Docs");
   await browser.waitFor(
     'document.querySelector("[aria-label=\\"Shared category\\"]") !== null',
   );
 
   // A second name for it, added in the list, offers the shared name.
   assert.equal(await cardMenu("Docs"), "Edit shared category");
-  await clickShare();
+  await clickShare("Docs");
   await browser.waitFor('document.getElementById("shared-cat-dialog").open');
   await browser.evaluate(`(() => {
     document.getElementById("shared-cat-others").value = "Handbook";
@@ -3146,7 +3148,7 @@ Deno.test("E2E (Chromium): shared categories across libraries", async () => {
   })()`);
   await browser.waitFor('!document.getElementById("shared-cat-dialog").open');
   assert.equal(await cardMenu("Handbook"), "Use shared name “Docs”");
-  await clickShare();
+  await clickShare("Handbook");
   await browser.waitFor(
     '![...document.querySelectorAll(".card h2")].some((h) => h.textContent === "Handbook")',
   );
