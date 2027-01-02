@@ -144,8 +144,8 @@ from either side:
   under **Saved for this site**; click **Link**. For any other login, click
   **Link login** and search.
 - **From a login:** open the **Logins** view and choose **Without a page**. Logins
-  that match a saved page come first. Click the link icon (**Link to page…**) and
-  choose the page.
+  that match a saved page come first and name it; click the name to link it. For
+  any other page, click the link icon (**Link to page…**).
 
 **Undo** takes back a link. To remove one later, click **Unlink from page** on the
 login's card, then **Confirm unlink**. The login stays in your vault. Linking

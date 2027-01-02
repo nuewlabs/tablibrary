@@ -89,7 +89,7 @@ website.
 
 ### Add the website so a login can fill
 
-1. In that list, click **Edit login**.
+1. In that list, click the login. In 0.4.0, click **Edit login**.
 2. Enter the sign-in address in **Approved HTTPS login URL**. It must start with
    `https://`.
 3. Click **Save changes**.

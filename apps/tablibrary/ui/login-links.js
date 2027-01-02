@@ -48,19 +48,25 @@ const matchesWords = (entry, words) => {
 export const LOGIN_FILTERS = ["all", "without-page", "secrets", "notes"];
 
 /** What the Logins view shows for a filter and lowercase search words: groups
- * of entries with their saved pages, and how many entries each filter holds.
+ * of entries with their saved pages, or with the pages on their site when they
+ * have none, and how many entries each filter holds.
  * A secure note is listed only when no saved page shows it. */
 export function loginList(entries, pages, filter, words = []) {
   // Library order, so undoing an unlink puts the page back where it was.
   const order = new Map(pages.map((page, index) => [page.libraryId, index]));
+  const pagesOnSite = sitePageFinder(pages);
   const items = entries
-    .map((entry) => ({
-      entry,
-      pages: (entry.linkedPageIds || [])
+    .map((entry) => {
+      const linked = (entry.linkedPageIds || [])
         .filter((id) => order.has(id))
         .sort((a, b) => order.get(a) - order.get(b))
-        .map((id) => pages[order.get(id)]),
-    }))
+        .map((id) => pages[order.get(id)]);
+      return {
+        entry,
+        pages: linked,
+        matches: linked.length || isNote(entry) ? [] : pagesOnSite(entry),
+      };
+    })
     .sort((a, b) => byLabel(a.entry, b.entry));
   const logins = items.filter(({ entry }) => !isNote(entry));
   const sets = {
@@ -73,10 +79,9 @@ export function loginList(entries, pages, filter, words = []) {
   let groups = [{ heading: "", items: found }];
   if (filter === "without-page") {
     // Logins with a saved page on their site are quick to link, so they lead.
-    const pagesOnSite = sitePageFinder(pages);
     const { matched = [], others = [] } = Object.groupBy(
       found,
-      ({ entry }) => pagesOnSite(entry).length ? "matched" : "others",
+      (item) => item.matches.length ? "matched" : "others",
     );
     if (matched.length) {
       groups = [

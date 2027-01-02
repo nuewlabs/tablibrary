@@ -603,7 +603,8 @@ export function buildAppVaultCard(entry, pageTab) {
 }
 
 /** Icon buttons for one vault entry. On a page's own list (`pageTab`) it can
- * be unlinked; elsewhere `onLink` picks a page for it. */
+ * be edited and unlinked. In the Logins view, where its row opens the editor,
+ * `onLink` picks a page for it. */
 export function entryActions(entry, { pageTab = null, onLink = null } = {}) {
   const isSecret = isDeveloperSecretKind(entry.kind);
   const isNote = entry.kind === "sensitive-note";
@@ -675,19 +676,21 @@ export function entryActions(entry, { pageTab = null, onLink = null } = {}) {
       ),
     );
   }
-  actions.append(
-    iconAct(
-      iconSvg("edit"),
-      isSecret || isNote ? `Edit ${KIND_NOUNS[entry.kind]}` : "Edit login",
-      () =>
-        openVaultEntryDialog({
-          kind: entry.kind,
-          entryId: entry.id,
-          defaultPageId: pageTab?.libraryId || "",
-        }),
-    ),
-  );
-  if (pageTab) actions.append(unlinkButton(entry, pageTab));
+  if (pageTab) {
+    actions.append(
+      iconAct(
+        iconSvg("edit"),
+        isSecret ? `Edit ${KIND_NOUNS[entry.kind]}` : "Edit login",
+        () =>
+          openVaultEntryDialog({
+            kind: entry.kind,
+            entryId: entry.id,
+            defaultPageId: pageTab.libraryId,
+          }),
+      ),
+      unlinkButton(entry, pageTab),
+    );
+  }
   if (onLink) {
     actions.append(iconAct(iconSvg("link"), "Link to page…", onLink));
   }

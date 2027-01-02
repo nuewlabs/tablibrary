@@ -1935,7 +1935,7 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
       const search = document.getElementById("q");
       search.value = "synthetic bank";
       search.dispatchEvent(new Event("input"));
-      document.querySelector('#logins-view [aria-label="Edit login"]').click();
+      document.querySelector("#logins-view .title").click();
     })()`);
   await browser.waitFor('document.getElementById("vault-entry-dialog").open');
   assert.deepEqual(
@@ -2813,7 +2813,7 @@ Deno.test("E2E (Chromium): Logins view finds, links, and hides logins", async ()
   assert.equal(await browser.evaluate("location.search"), "?q=board");
   await browser.evaluate('document.getElementById("screen-logins").click()');
   const acme = "Acme | ada · app.acme.example | 2 pages";
-  const spare = "Spare | grace · app.acme.example | No page";
+  const spare = "Spare | grace · app.acme.example | Acme board";
   const wifi = "Wi-Fi | guest · No website | No page";
   const ciToken = "CI token | No website | No page";
   const filters = [
@@ -2852,7 +2852,7 @@ Deno.test("E2E (Chromium): Logins view finds, links, and hides logins", async ()
     'document.getElementById("vault-entry-dialog").close()',
   );
 
-  // Logins that match a saved page lead, and link from their row.
+  // Logins that match a saved page lead, and link to it in one click.
   await typeSearch("");
   await filterBy("without-page");
   assert.deepEqual(await shown(), {
@@ -2863,15 +2863,9 @@ Deno.test("E2E (Chromium): Logins view finds, links, and hides logins", async ()
       ["Other logins", ciToken, wifi],
     ],
   });
-  await browser.evaluate(
-    `document.querySelector('#logins-view [aria-label="Link to page…"]').click()`,
-  );
-  await browser.waitFor('document.getElementById("vault-link-dialog").open');
-  await browser.evaluate(
-    'document.querySelector("#vl-list .vl-option").click()',
-  );
+  await browser.evaluate('document.querySelector(".login-match").click()');
   await browser.waitFor(
-    '!document.getElementById("vault-link-dialog").open && document.querySelector("#toast .toast-action") !== null',
+    'document.querySelector(".login-match") === null && document.querySelector("#toast .toast-action") !== null',
   );
   // With nothing matching, the list needs no headings.
   assert.deepEqual((await shown()).groups, [["", ciToken, wifi]]);

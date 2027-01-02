@@ -4777,6 +4777,21 @@ main[data-screen="logins"] :is(
   border-color: var(--line);
   background: var(--hover);
 }
+.row-ind.login-match {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 260px;
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
+  color: var(--accent);
+}
+.row-ind.login-match .act-svg {
+  flex: none;
+}
+.row-ind.login-match span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .login-no-page {
   flex: none;
   color: var(--faint);

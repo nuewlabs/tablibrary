@@ -58,6 +58,12 @@ Deno.test("the login list finds every word, and shows notes only without a page"
   ]);
   assert.deepEqual(list("without-page", ["deploy"]), [1, ["", "Deploy"]]);
   assert.deepEqual(list("notes"), [1, ["", "Left"]]);
+  // Only a login without a page is offered the pages on its site.
+  const { groups } = loginList(entries, [app, wiki], "all");
+  assert.deepEqual(
+    groups[0].items.map(({ entry, matches }) => [entry.label, ids(matches)]),
+    [["Deploy", []], ["Home", ["app"]], ["Work", []]],
+  );
   // Counts describe the filters, so a search leaves them alone.
   assert.deepEqual(loginList(entries, [app, wiki], "all", ["zzz"]).counts, {
     "all": 3,

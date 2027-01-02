@@ -66,9 +66,11 @@ login in Local Vault and is searched with the same search box. It replaces the
 [ Search 128 logins…                                       ]  [lock]
 ( Pages | Logins )   [All 128] [Without a page 12] [API tokens & keys 4]
                                                            [Add login]
-  Acme work                              [copy] [key] [edit] [link]
+  Acme work                                     [copy] [key] [link]
   ada@acme.example · app.acme.example   [2 pages]
-  Wi-Fi office                           [copy] [key] [edit] [link]
+  Spare                                         [copy] [key] [link]
+  grace · app.acme.example   [link: Acme board]
+  Wi-Fi office                                  [copy] [key] [link]
   guest · No website   No page
 ```
 
@@ -92,8 +94,12 @@ login in Local Vault and is searched with the same search box. It replaces the
   the username, since the page already names the site.
 - **2 pages** opens a menu of the linked pages. Choosing one opens its page pane
   on the **Logins** tab. Each has an unlink button that asks to confirm.
-- Actions are the ones on a page's login cards, plus **Link to page…**.
-- Clicking a row, or `Enter` on it, opens **Edit login**.
+- A login without a page names the saved page on its site in place of **No
+  page**, and one click links it, with **Undo**. Several matches read **3
+  matching pages** and open the picker. A match needs the exact HTTPS origin.
+- Actions are the copy buttons on a page's login cards, plus **Link to page…**.
+- Clicking a row, or `Enter` on it, opens **Edit login**, so there is no edit
+  icon.
 - **Linked pages** leaves the login editor, which then holds only the login's
   own fields.
 

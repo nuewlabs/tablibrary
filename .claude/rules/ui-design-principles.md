@@ -117,7 +117,8 @@ paths:
   switches the main screen; it shows only when Local Vault is set up. Logins use
   the page row layout: name, then username and site (or **No website**), then
   an **N pages** chip whose menu opens or unlinks each page, then icon actions.
-  Clicking a row edits the login. Filter chips replace the library controls, and
+  A login without a page offers the saved page on its site in that place, linked
+  in one click. Clicking a row edits the login, so rows have no edit icon. Filter chips replace the library controls, and
   the search box searches the view shown. Login searches never enter the address
   bar, and a locked vault shows only **Unlock**: no names, counts, or filters.
 - **Clean site tiles:** Site tiles show cached favicons or theme-adapted letter

@@ -6,7 +6,7 @@
 // here because it may be a username.
 
 import { syncWorkspaceSelection } from "./data.js";
-import { count, el } from "./dom.js";
+import { count, el, toast } from "./dom.js";
 import { hideIconTip, iconSvg } from "./icons.js";
 import { LOGIN_FILTERS, loginList } from "./login-links.js";
 import { closeContextMenus, openContextMenu } from "./menus.js";
@@ -23,7 +23,7 @@ import { render, select, updateSearchPlaceholder } from "./render.js";
 import { syncUrl } from "./routing.js";
 import { highlight, isCommandMode } from "./search.js";
 import { $, state } from "./state.js";
-import { openPagePicker, unlinkButton } from "./vault-link.js";
+import { linkLogin, openPagePicker, unlinkButton } from "./vault-link.js";
 import {
   credentialPill,
   entryActions,
@@ -190,7 +190,40 @@ function linkedPageItem(entry, page, opener) {
   return { node: row };
 }
 
-function pagesChip(entry, pages) {
+/** Offers the saved pages on the site of a login without a page: one click
+ * links a single match, and several open the picker. */
+function matchChip(entry, matches) {
+  const [page] = matches;
+  const single = matches.length === 1;
+  const name = page.title || page.url;
+  const chip = el("button", "row-ind login-match");
+  chip.type = "button";
+  chip.dataset.tip = single
+    ? `Link to ${name} · ${page.url}`
+    : "Choose a page on this site";
+  if (single) chip.setAttribute("aria-label", `Link to ${name}`);
+  chip.append(
+    iconSvg("link"),
+    el("span", "", single ? name : `${matches.length} matching pages`),
+  );
+  chip.addEventListener("click", async () => {
+    if (!single) {
+      openPagePicker(entry);
+      return;
+    }
+    chip.disabled = true;
+    try {
+      await linkLogin(entry, page);
+    } catch (error) {
+      chip.disabled = false;
+      toast(error.message);
+    }
+  });
+  return chip;
+}
+
+function pagesChip(entry, pages, matches) {
+  if (matches.length) return matchChip(entry, matches);
   if (!pages.length) return el("span", "login-no-page", "No page");
   const chip = el("button", "row-ind login-pages");
   chip.type = "button";
@@ -212,7 +245,7 @@ function editEntry(entry) {
   openVaultEntryDialog({ kind: entry.kind, entryId: entry.id });
 }
 
-function loginRow({ entry, pages }, index, terms) {
+function loginRow({ entry, pages, matches }, index, terms) {
   const isNote = entry.kind === "sensitive-note";
   const url = entry.loginUrl || entry.approvedOrigins?.[0] || "";
   const site = URL.canParse(url) ? new URL(url).host : "";
@@ -228,7 +261,7 @@ function loginRow({ entry, pages }, index, terms) {
 
   const title = el("button", "title");
   title.type = "button";
-  title.tabIndex = -1;
+  title.setAttribute("aria-label", `Edit ${name}`);
   title.append(highlight(name, terms));
   title.addEventListener("click", () => editEntry(entry));
   const titleLine = el("div", "title-line");
@@ -247,7 +280,7 @@ function loginRow({ entry, pages }, index, terms) {
   ].filter((part) => part && part !== name);
   detail.append(highlight(parts.join(" · "), terms));
   const chips = el("span", "row-chips");
-  chips.append(pagesChip(entry, pages));
+  chips.append(pagesChip(entry, pages, matches));
   const meta = el("div", "meta");
   meta.append(detail, chips);
 

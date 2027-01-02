@@ -224,6 +224,7 @@ Click **Logins** above your pages to see every login in Local Vault. Unlock the 
 
 - **Search** by name, username, or site in the main search box. What you type here stays out of your browser history.
 - **Filter** to logins **Without a page**, or to **API tokens & keys**.
+- **Edit a login** by clicking its row.
 - **Open a login's pages** from its **2 pages** button. You can unlink a page there too.
 - **Add login** saves one that does not belong to a page.
 
@@ -236,7 +237,7 @@ Removing a page does not delete its secure note. Find it under **Secure notes wi
 A linked login shows in the page's **Logins** tab. One login can be linked to several pages, and a page can have several logins.
 
 - **From a page:** open its **Logins** tab. Saved logins for the same site appear under **Saved for this site**; click **Link**. For any other login, click **Link login** and search.
-- **From a login:** open the **Logins** view and choose **Without a page**. Logins that match a saved page come first. Click the link icon (**Link to page…**) and choose the page.
+- **From a login:** open the **Logins** view and choose **Without a page**. Logins that match a saved page come first and name it; click the name to link it. For any other page, click the link icon (**Link to page…**).
 
 Click **Undo** to take back a link. To remove one later, click **Unlink from page** on the login's card, then **Confirm unlink**. Unlinking keeps the login in your vault.
 
