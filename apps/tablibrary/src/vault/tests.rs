@@ -1012,6 +1012,8 @@ fn rotated_backups_keep_distinct_versions_and_restore() {
 
     // A changed vault waits a day for its automatic backup, not for a manual one.
     let save = |session: &mut VaultSession, id: &str| {
+        // Backup names carry milliseconds, and a fast disk can make two in one.
+        std::thread::sleep(Duration::from_millis(2));
         store
             .upsert_entry(session, test_entry(id, EntryKind::Login))
             .unwrap();
