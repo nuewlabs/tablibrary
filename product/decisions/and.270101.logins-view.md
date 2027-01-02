@@ -124,9 +124,12 @@ login in Local Vault and is searched with the same search box. It replaces the
 | :--- | :--- |
 | `/logins` | The view, showing **All** |
 | `/logins/without-page` | The view, with **Without a page** on |
-| **Logins without a page** in Commands and Vault settings | The same filter |
 | **View … without a page** after an import | The same filter |
-| **All logins** in Commands | The view |
+| **All logins** in Commands | The view, showing **All** |
+
+**Logins without a page** is no longer a command or a row in Vault settings,
+because the filter is one click away in the view. Typing it in Commands finds
+**All logins**.
 
 Both addresses are added to the dashboard routes the server answers. Nothing
 else changes in the server, and nothing changes in storage.

@@ -33,8 +33,9 @@ connected to TabLibrary and run it again.
 
 ## An imported login does not fill
 
-The login has no website, or its website is not the page you are on. Open **Logins
-without a page** from the commands popup and add the address.
+The login has no website, or its website is not the page you are on. Click
+**Logins** above your pages, find the login, and add the address. In 0.4.0, open
+**Logins without a page…** from the commands popup instead.
 [Import logins]({{ '/import-logins/' | relative_url }}#logins-without-a-website)
 has the steps.
 

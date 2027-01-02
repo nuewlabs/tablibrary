@@ -1824,13 +1824,13 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
   assert.deepEqual(await vaultCommands(""), [
     "Lock Local Vault",
     "All logins",
-    "Logins without a page",
     "Password health…",
     "Import logins from CSV…",
     "Vault & Logins settings…",
   ]);
   assert.deepEqual(await vaultCommands("export"), ["Export logins to CSV…"]);
   assert.deepEqual(await vaultCommands("backup"), ["Back up Local Vault now"]);
+  assert.deepEqual(await vaultCommands("without a page"), ["All logins"]);
   assert.deepEqual(await vaultCommands("deleted"), [
     "Recently deleted vault items…",
   ]);

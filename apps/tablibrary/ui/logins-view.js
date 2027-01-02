@@ -398,10 +398,6 @@ export function initLoginsView() {
     "click",
     () => openVaultEntryDialog({ kind: "login" }),
   );
-  $("vault-unlinked-open").addEventListener("click", () => {
-    $("vault-settings-dialog").close();
-    showLogins({ filter: "without-page" });
-  });
   document.addEventListener("vault-entries-loaded", () => {
     if (state.screen === "logins") render();
   });

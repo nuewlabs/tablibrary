@@ -559,14 +559,9 @@ function vaultCommands() {
       action: () => toggleVaultLockInApp(),
     }, {
       title: "All logins",
-      meta: "Find, copy, and edit",
+      meta: "Search, or filter to those without a page",
       icon: () => iconSvg("key"),
       action: () => showLogins(),
-    }, {
-      title: "Logins without a page",
-      meta: "Link them to pages",
-      icon: () => iconSvg("link"),
-      action: () => showLogins({ filter: "without-page" }),
     }, {
       title: "Password health…",
       meta: "Weak, reused, one-time codes",
