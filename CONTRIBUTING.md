@@ -51,6 +51,9 @@ cargo run --locked --manifest-path apps/tablibrary/Cargo.toml -- serve --dev
 
 ## Check your change
 
+CI runs these checks on your pull request. Run the ones for the code you
+changed to find problems sooner.
+
 The Deno suites run the release binary, so build it first. Set
 `TABLIBRARY_CHROMIUM` to the Chrome for Testing executable for the staged
 extension test. The browser suites require Chromium and use temporary data
@@ -94,12 +97,11 @@ record.
 - **Branch from `main`** in your fork. `main` accepts changes only through
   pull requests.
 - **CI runs the checks above**, checks that every target compiles on Rust
-  1.89, and builds the locked release on stable. All required jobs must pass.
-  A change runs only the tests it can affect, and a skipped job counts as
-  passing: docs, the site, and `ops/` skip the app tests, and only macOS code,
-  dependencies, and the extension need macOS. `ops/github/changed-jobs.mjs`
-  decides. Merging does not run the tests again, so never merge past a failing
-  one.
+  1.89, and builds the locked release on stable. All required jobs must pass,
+  and maintainers cannot skip them. A change runs only the tests it can affect,
+  and a skipped job counts as passing: docs, the site, and `ops/` skip the app
+  tests, and only macOS code, dependencies, and the extension need macOS.
+  `ops/github/changed-jobs.mjs` decides. Merging does not run the tests again.
 - **The CLA check** asks each commit author who has not yet accepted the CLA
   to reply with the sentence it gives. It also asks the person who opened the
   pull request. Commits must use an email linked to your GitHub account.
