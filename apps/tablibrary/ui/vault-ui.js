@@ -12,6 +12,7 @@ import { apiRequest } from "./data.js";
 import { el, toast } from "./dom.js";
 import { iconSvg, showIconTip, tipAnchor } from "./icons.js";
 import { openTargetLabelText } from "./menus.js";
+import { loginChoices, suggestedLogins } from "./login-links.js";
 import { activeNoteTab } from "./notes-ui.js";
 import { notesState } from "./page-editor.js";
 import {
@@ -41,6 +42,13 @@ import {
   secureState,
 } from "./secure-notes.js";
 import { $, PRESENCE_METHODS, PRESENCE_NAME, state } from "./state.js";
+import {
+  linkLogin,
+  openLoginPicker,
+  savedPageIds,
+  showEditorPages,
+  unlinkButton,
+} from "./vault-link.js";
 
 // In-App Local Vault Session State (token held strictly in JS memory, never in storage/cookies)
 export const vaultUiState = {
@@ -53,6 +61,8 @@ export const vaultUiState = {
   confirmDeleteArmed: false,
   idleTimer: null,
 };
+
+const MAX_SUGGESTED_LOGINS = 3;
 
 function clearVaultUiSecrets() {
   vaultUiState.token = "";
@@ -68,6 +78,7 @@ function clearVaultUiSecrets() {
   $("vault-entry-dialog").close();
   $("vault-deleted-dialog").close();
   $("vault-unlinked-dialog").close();
+  $("vault-link-dialog").close();
   renderVaultLockButton();
 }
 
@@ -277,42 +288,9 @@ export function ensureVaultUnlockedThen(fn) {
   }
 }
 
-function allPagesFlatForVaultSelect() {
-  const wsNameById = new Map(
-    (state.workspaces || []).map((ws) => [ws.id, ws.name || ""]),
-  );
-  const source = Array.isArray(state.allTabs) && state.allTabs.length
-    ? state.allTabs
-    : (state.tabs || []);
-  const out = [];
-  for (const tab of source) {
-    if (tab?.libraryId) {
-      out.push({
-        libraryId: tab.libraryId,
-        title: tab.title || tab.url || "Untitled",
-        url: tab.url || "",
-        workspaceName: wsNameById.get(tab.workspaceId) || "",
-      });
-    }
-  }
-  return out;
-}
-
-function populateVaultEntryPageSelect(selectedPageId = "") {
-  const select = $("ve-page");
-  const pages = allPagesFlatForVaultSelect();
-  const opts = [el("option", "", "Don't link to a specific page")];
-  opts[0].value = "";
-  for (const p of pages) {
-    const label = p.workspaceName
-      ? `${p.title.slice(0, 52)} (${p.workspaceName})`
-      : p.title.slice(0, 60);
-    const o = el("option", "", label);
-    o.value = p.libraryId;
-    opts.push(o);
-  }
-  select.replaceChildren(...opts);
-  select.value = selectedPageId || "";
+function savedPageTitle(pageId) {
+  const page = (state.allTabs || []).find((tab) => tab.libraryId === pageId);
+  return page ? page.title || page.url || "Untitled" : "";
 }
 
 /** API tokens and SSH keys: handed to commands by `tablibrary run`, never
@@ -327,6 +305,16 @@ const KIND_NOUNS = {
   "api-token": "API token",
   "ssh-key": "SSH key",
 };
+
+/** A pill naming what an entry is, or null for an ordinary login. */
+export function credentialPill(kind) {
+  const text = kind === "sso"
+    ? "SSO"
+    : isDeveloperSecretKind(kind)
+    ? KIND_NOUNS[kind]
+    : "";
+  return text ? el("span", "notes-meta-pill", text) : null;
+}
 
 function kindNoun(kind) {
   return KIND_NOUNS[kind] || "login";
@@ -374,29 +362,13 @@ export function runCommandFor(entry) {
   return `tablibrary run ${flag} ${name}=${entry.id} -- `;
 }
 
-function updateVePageDisplay(pageId, { pageContextLocked = false } = {}) {
-  const page = pageId
-    ? allPagesFlatForVaultSelect().find((p) => p.libraryId === pageId)
-    : null;
-  if (pageContextLocked && page) {
-    $("ve-context-sub").textContent = `For ${page.title.slice(0, 56)}`;
-    $("ve-context-sub").hidden = false;
-    $("ve-page-wrap").hidden = true;
-  } else {
-    $("ve-context-sub").hidden = true;
-    $("ve-page-wrap").hidden = false;
-  }
-}
-
 export function defaultVeLabel(kind, rawUrl, pageId) {
-  const page = pageId
-    ? allPagesFlatForVaultSelect().find((p) => p.libraryId === pageId)
-    : null;
+  const pageTitle = savedPageTitle(pageId);
   if (kind === "sensitive-note" || isDeveloperSecretKind(kind)) {
     const noun = kind === "sensitive-note" ? "Secure note" : KIND_NOUNS[kind];
-    return page ? `${noun} — ${page.title.slice(0, 120)}` : noun;
+    return pageTitle ? `${noun} — ${pageTitle.slice(0, 120)}` : noun;
   }
-  if (page?.title) return page.title.slice(0, 160);
+  if (pageTitle) return pageTitle.slice(0, 160);
   if (rawUrl) {
     try {
       return new URL(rawUrl).hostname;
@@ -492,10 +464,9 @@ export async function openVaultEntryDialog({
       $("ve-form").dataset.hasNote = full.secureNote ? "1" : "";
       $("ve-url").value = full.loginUrl || full.approvedOrigins?.[0] || "";
       $("ve-path").value = full.matchPathPrefix || "";
-      populateVaultEntryPageSelect(resolvedPageId);
-      updateVePageDisplay(resolvedPageId, {
-        pageContextLocked: Boolean(defaultPageId),
-      });
+      $("ve-page").value = resolvedPageId;
+      $("ve-context-sub").hidden = true;
+      showEditorPages(full.id, defaultPageId);
       $("ve-title").textContent = `Edit ${full.label}`;
       $("ve-submit").textContent = "Save changes";
       $("ve-delete-btn").hidden = false;
@@ -524,10 +495,11 @@ export async function openVaultEntryDialog({
       : "";
     $("ve-url").value = httpsDefault;
     $("ve-path").value = "";
-    populateVaultEntryPageSelect(defaultPageId);
-    updateVePageDisplay(defaultPageId, {
-      pageContextLocked: Boolean(defaultPageId),
-    });
+    $("ve-page").value = defaultPageId;
+    const pageTitle = savedPageTitle(defaultPageId);
+    $("ve-context-sub").textContent = `For ${pageTitle.slice(0, 56)}`;
+    $("ve-context-sub").hidden = !pageTitle;
+    showEditorPages();
     $("ve-submit").textContent = "Save";
     $("ve-delete-btn").hidden = true;
     setVeAdvOpen(
@@ -589,9 +561,12 @@ function isRedundantPageLabel(label, pageTitle, pageHost, loginHost) {
   return false;
 }
 
+/** A card for one vault entry. On a page's own list (`pageTab`) it can be
+ * unlinked; elsewhere `onLink` adds a button that picks a page for it, and a
+ * login that can't fill says it has no website. */
 export function buildAppVaultCard(
   entry,
-  { pageTab = null, allowUnlink = false } = {},
+  { pageTab = null, onLink = null } = {},
 ) {
   const host = shortHostDisplay(
     entry.loginUrl || entry.approvedOrigins?.[0] || "",
@@ -614,7 +589,7 @@ export function buildAppVaultCard(
       (entry.kind === "sso" ? "SSO login" : "Saved login");
   const subParts = isSecret ? [username, diffHost].filter(Boolean) : [
     username ? customLabel : "",
-    diffHost,
+    diffHost || (onLink && !host ? "No website" : ""),
     entry.matchPathPrefix || "",
   ].filter(Boolean);
 
@@ -623,22 +598,16 @@ export function buildAppVaultCard(
   const meta = el("div", "login-card-meta");
   const title = el("span", "login-card-title");
   title.append(el("span", "login-card-title-text", primaryText));
-  if (entry.kind === "sso" || isSecret) {
-    title.append(
-      el("span", "notes-meta-pill", isSecret ? KIND_NOUNS[entry.kind] : "SSO"),
-    );
-  }
+  const pill = credentialPill(entry.kind);
+  if (pill) title.append(pill);
   meta.append(title);
   if (subParts.length) {
     meta.append(el("span", "login-card-sub", subParts.join(" · ")));
   }
 
   const actions = el("div", "login-card-actions");
-  const iconAct = (svg, label, onClick, { danger = false } = {}) => {
-    const btn = el(
-      "button",
-      danger ? "app-pw-icon is-danger" : "app-pw-icon",
-    );
+  const iconAct = (svg, label, onClick) => {
+    const btn = el("button", "app-pw-icon");
     btn.type = "button";
     btn.dataset.tip = label;
     btn.setAttribute("aria-label", label);
@@ -707,33 +676,51 @@ export function buildAppVaultCard(
         }),
     ),
   );
-  if (allowUnlink && pageTab) {
-    actions.append(
-      iconAct(
-        iconSvg("clear"),
-        "Unlink from page",
-        async () => {
-          try {
-            const res = await vaultApi("/api/vault/bindings/unbind", {
-              pageId: pageTab.libraryId,
-              entryId: entry.id,
-            });
-            if (res?.status) state.credStatus = res.status;
-            await refreshVaultEntriesInApp();
-            render();
-            renderPageCredentialPanels();
-            toast("Unlinked from this page");
-          } catch (error) {
-            toast(error.message);
-          }
-        },
-        { danger: true },
-      ),
-    );
+  if (pageTab) actions.append(unlinkButton(entry, pageTab));
+  if (onLink) {
+    actions.append(iconAct(iconSvg("link"), "Link to page…", onLink));
   }
   row.append(meta, actions);
   card.append(row);
   return card;
+}
+
+/** Same-site logins not linked to this page yet, each one click from it. */
+function loginSuggestions(page) {
+  const found = suggestedLogins(vaultUiState.entries, page, savedPageIds())
+    .slice(0, MAX_SUGGESTED_LOGINS);
+  if (!found.length) return [];
+  const rows = found.map((entry) => {
+    const row = el("div", "login-suggestion");
+    const meta = el("div", "login-card-meta");
+    const title = el("span", "login-card-title");
+    const name = entry.username || entry.label;
+    title.append(el("span", "login-card-title-text", name));
+    const pill = credentialPill(entry.kind);
+    if (pill) title.append(pill);
+    meta.append(title);
+    if (entry.label && entry.label !== name) {
+      meta.append(el("span", "login-card-sub", entry.label));
+    }
+    const link = el("button", "button small", "Link");
+    link.type = "button";
+    link.setAttribute("aria-label", `Link ${name} to this page`);
+    link.addEventListener("click", async () => {
+      link.disabled = true;
+      try {
+        await linkLogin(entry, page);
+      } catch (error) {
+        link.disabled = false;
+        toast(error.message);
+      }
+    });
+    row.append(meta, link);
+    return row;
+  });
+  return [
+    el("h3", "logins-sec-label login-suggest-head", "Saved for this site"),
+    ...rows,
+  ];
 }
 
 export function renderVaultSettingsDialog() {
@@ -953,7 +940,21 @@ export function renderPageCredentialPanels() {
         defaultPageId: tab.libraryId,
         defaultUrl: tab.url || "",
       }));
-    nodes.push(addCard);
+    const addRow = el("div", "login-add-row");
+    addRow.append(addCard);
+    const choices = loginChoices(vaultUiState.entries, tab, savedPageIds());
+    if (
+      status.vaultInitialized &&
+      (!vaultUiState.unlocked || Object.values(choices).some((c) => c.length))
+    ) {
+      const linkCard = el("button", "login-add-card");
+      linkCard.id = "logins-link-btn";
+      linkCard.type = "button";
+      linkCard.append(iconSvg("link"), el("span", "", "Link login"));
+      linkCard.addEventListener("click", () => openLoginPicker(tab));
+      addRow.append(linkCard);
+    }
+    nodes.push(addRow);
 
     const unlockedLogins = vaultUiState.unlocked
       ? vaultUiState.entries.filter((e) =>
@@ -970,11 +971,10 @@ export function renderPageCredentialPanels() {
         );
       } else {
         for (const entry of unlockedLogins) {
-          nodes.push(
-            buildAppVaultCard(entry, { pageTab: tab, allowUnlink: false }),
-          );
+          nodes.push(buildAppVaultCard(entry, { pageTab: tab }));
         }
       }
+      nodes.push(...loginSuggestions(tab));
     } else if (!linkedLogins.length) {
       const msg = savedCount > 0
         ? `${savedCountText(pageCount)} saved. Unlock to view or manage.`

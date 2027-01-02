@@ -218,6 +218,19 @@ Press **Ctrl+>** (**⌘>** on macOS), choose **Import logins from CSV…**, and 
 
 ---
 
+## Link Logins to Pages
+
+A linked login shows in the page's **Logins** tab. One login can be linked to several pages, and a page can have several logins.
+
+- **From a page:** open its **Logins** tab. Saved logins for the same site appear under **Saved for this site**; click **Link**. For any other login, click **Link login** and search.
+- **From a login:** open **Logins without a page…** in the commands popup. Logins that match a saved page come first. Click the link icon (**Link to page…**) and choose the page.
+
+Click **Undo** to take back a link. To remove one later, click **Unlink from page** on the login's card, then **Confirm unlink**. Unlinking keeps the login in your vault.
+
+**Edit login** lists every page a login is linked to under **Linked pages**. Unlinking there applies at once, without **Save changes**. Linking does not change which sites a login fills on; the login's **Approved HTTPS login URL** does.
+
+---
+
 ## How Smart Categorization Works
 
 Copy and paste and connected AI apps use the same rules. A page goes to its project or initiative first, then to its purpose:

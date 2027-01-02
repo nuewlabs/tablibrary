@@ -4,26 +4,16 @@
 // Logins that no saved page shows, such as imported ones without a website.
 // Page panels list only linked logins, so this is where the rest are found.
 
-import { toast } from "./dom.js";
+import { count, el, toast } from "./dom.js";
+import { entriesWithoutPage, sitePageFinder } from "./login-links.js";
 import { $, state } from "./state.js";
+import { openPagePicker, savedPageIds, statusNotifier } from "./vault-link.js";
 import {
   buildAppVaultCard,
   ensureVaultUnlockedThen,
   refreshVaultEntriesInApp,
   vaultUiState,
 } from "./vault-ui.js";
-
-/** Entries linked to none of the saved pages, by name. Secure notes have
- * their own place on a page and are left out. */
-export function entriesWithoutPage(entries, pageIds) {
-  const saved = new Set(pageIds);
-  return entries
-    .filter((entry) =>
-      entry.kind !== "sensitive-note" &&
-      !(entry.linkedPageIds || []).some((id) => saved.has(id))
-    )
-    .sort((a, b) => a.label.localeCompare(b.label));
-}
 
 function matches(entry, query) {
   return [
@@ -34,22 +24,43 @@ function matches(entry, query) {
   ].some((text) => String(text || "").toLowerCase().includes(query));
 }
 
-function renderUnlinked() {
-  const all = entriesWithoutPage(
-    vaultUiState.entries,
-    (state.allTabs || []).map((tab) => tab.libraryId),
-  );
-  const query = $("vn-filter").value.trim().toLowerCase();
-  const shown = query ? all.filter((entry) => matches(entry, query)) : all;
-  $("vn-list").replaceChildren(...shown.map((entry) => {
-    const card = buildAppVaultCard(entry);
+const notify = statusNotifier("vn-status");
+
+function cardGroup(entries, heading) {
+  const group = el("section");
+  if (heading) group.append(el("h3", "logins-sec-label", heading));
+  const list = el("div", "vn-cards");
+  list.setAttribute("role", "list");
+  list.setAttribute("aria-label", heading || "Logins without a page");
+  list.append(...entries.map((entry) => {
+    const card = buildAppVaultCard(entry, {
+      onLink: () => openPagePicker(entry, notify),
+    });
     card.setAttribute("role", "listitem");
     return card;
   }));
+  group.append(list);
+  return group;
+}
+
+function renderUnlinked() {
+  const all = entriesWithoutPage(vaultUiState.entries, savedPageIds());
+  const pagesOnSite = sitePageFinder(state.allTabs || []);
+  const query = $("vn-filter").value.trim().toLowerCase();
+  const shown = query ? all.filter((entry) => matches(entry, query)) : all;
+  // Logins with a saved page on their site are quick to link, so they lead.
+  const matched = shown.filter((entry) => pagesOnSite(entry).length);
+  const others = shown.filter((entry) => !pagesOnSite(entry).length);
+  $("vn-list").replaceChildren(
+    ...(matched.length ? [cardGroup(matched, "Matches a saved page")] : []),
+    ...(others.length
+      ? [cardGroup(others, matched.length ? "Other logins" : "")]
+      : []),
+  );
   $("vn-list").hidden = !shown.length;
   $("vn-count").textContent = query
     ? `${shown.length} of ${all.length}`
-    : String(all.length);
+    : count(all.length, "login");
   $("vn-empty").hidden = shown.length > 0;
   $("vn-empty").textContent = all.length
     ? "No logins match your search."
@@ -65,6 +76,7 @@ export function openVaultUnlinkedDialog() {
       return;
     }
     $("vn-filter").value = "";
+    $("vn-status").replaceChildren();
     renderUnlinked();
     const dlg = $("vault-unlinked-dialog");
     if (!dlg.open) dlg.showModal();
@@ -80,6 +92,8 @@ export function initVaultUnlinked() {
   });
   // The close event arrives late, so the dialog may be open again by then.
   $("vault-unlinked-dialog").addEventListener("close", (event) => {
-    if (!event.target.open) $("vn-list").replaceChildren();
+    if (event.target.open) return;
+    $("vn-list").replaceChildren();
+    $("vn-status").replaceChildren();
   });
 }

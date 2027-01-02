@@ -928,18 +928,36 @@
           <h2>Logins without a page</h2>
           <button type="button" class="dialog-close" data-tip="Close" data-close="vault-unlinked-dialog" aria-label="Close">×</button>
         </div>
-        <p class="dialog-sub">Edit a login to link it to a saved page, or to add its website so it can fill there.</p>
+        <p class="dialog-sub">Link each login to a saved page, or edit it to add its website so it can fill.</p>
         <div class="vault-form-stack">
           <div class="vh-toolbar">
             <input id="vn-filter" class="vn-filter" type="search" autocomplete="off" spellcheck="false" placeholder="Search by name, username, or site…" aria-label="Search logins without a page">
             <span id="vn-count" class="vault-form-hint" role="status"></span>
           </div>
-          <div id="vn-list" class="vn-list" role="list" aria-label="Logins without a page"></div>
+          <div id="vn-list" class="vn-list"></div>
           <p id="vn-empty" class="vh-empty" hidden></p>
+          <p id="vn-status" class="link-status" role="status"></p>
         </div>
         <div class="logins-drawer-foot vault-dlg-foot">
-          <span>Logins linked to a page are in that page's Logins tab.</span>
-          <button type="button" class="button small primary" data-close="vault-unlinked-dialog">Done</button>
+          <div class="logins-actions-row">
+            <button type="button" class="button small primary" data-close="vault-unlinked-dialog">Done</button>
+          </div>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="vault-link-dialog" aria-labelledby="vl-title">
+      <div class="dialog-panel">
+        <div class="dialog-heading">
+          <h2 id="vl-title">Link login</h2>
+          <button type="button" class="dialog-close" data-tip="Close" data-close="vault-link-dialog" aria-label="Close">×</button>
+        </div>
+        <p id="vl-sub" class="dialog-sub vl-sub"></p>
+        <div class="vault-form-stack">
+          <input id="vl-filter" type="search" autocomplete="off" spellcheck="false">
+          <div id="vl-list" class="vl-list"></div>
+          <p id="vl-note" class="vault-form-hint" role="status"></p>
+          <p id="vl-error" class="form-error" role="alert"></p>
         </div>
       </div>
     </dialog>
@@ -1143,6 +1161,7 @@
         <form id="ve-form" class="vault-form-stack">
           <input id="ve-id" type="hidden">
           <input id="ve-kind" type="hidden" value="login">
+          <input id="ve-page" type="hidden">
 
           <div id="ve-kind-row" class="notes-seg" role="group" aria-label="Credential kind">
             <button type="button" data-ve-kind="login" aria-pressed="true">Login</button>
@@ -1203,13 +1222,6 @@
             <textarea id="ve-note" rows="5" placeholder="Recovery codes, API keys, license keys…"></textarea>
           </label>
 
-          <label id="ve-page-wrap" class="vault-form-field" hidden>
-            <span>Page</span>
-            <select id="ve-page">
-              <option value="">Choose a saved page…</option>
-            </select>
-          </label>
-
           <button type="button" class="ve-adv-toggle" id="ve-adv-toggle">▸ Label, URL &amp; path scope (optional)</button>
           <div id="ve-adv-box" class="ve-adv-box" hidden>
             <label class="vault-form-field">
@@ -1225,6 +1237,12 @@
               <input id="ve-path" type="text" maxlength="256" placeholder="Leave blank for whole host, e.g. /portal/hr">
             </label>
           </div>
+
+          <section id="ve-pages" class="ve-pages" aria-labelledby="ve-pages-title" hidden>
+            <h3 id="ve-pages-title" class="logins-sec-label">Linked pages</h3>
+            <ul id="ve-pages-list" class="ve-pages-list" aria-labelledby="ve-pages-title"></ul>
+            <p id="ve-pages-status" class="link-status" role="status"></p>
+          </section>
 
           <p id="ve-error" class="form-error" role="alert"></p>
 
@@ -1245,7 +1263,7 @@
           <div class="notes-head-top">
             <div class="notes-title-wrap">
               <h2 id="notes-drawer-title" class="notes-drawer-title"></h2>
-              <p id="notes-drawer-url" class="notes-drawer-url"></p>
+              <p class="notes-drawer-url"><a id="notes-drawer-url" target="_blank" rel="noopener noreferrer"></a></p>
             </div>
             <div class="notes-head-actions">
               <button id="notes-expand-btn" type="button" class="app-pw-icon" data-tip="Expand" aria-label="Expand" aria-pressed="false">

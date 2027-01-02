@@ -189,6 +189,23 @@ Use an explicit association, not a password field attached to a URL.
   Do not infer that two related domains share credentials.
 - Website password changes require an explicit save/update confirmation.
   Generating or filling a value does not prove the website accepted it.
+- Linking starts from either side. A page's Logins tab has **Link
+  login**, and offers saved logins for the page's site: those without a page,
+  and any others while the page has none. **Logins without a page** lists logins
+  that match a saved page first. Each row has one link icon that opens
+  the picker, so every row works the same and the page is seen before linking.
+- An offer needs the exact HTTPS origin, as CSV import does, because related
+  domains may not share an account. Search finds everything else. When several
+  pages share the login's site, the person chooses one.
+- A link only shows the login on the page. It does not approve an origin or
+  change where the login fills, so it needs no confirmation and **Undo**
+  reverses it.
+- Unlinking keeps the login in the vault, but asks to confirm as Delete does,
+  then offers **Undo**.
+- The login editor has no link action, because the page and the list already do.
+  It shows the pages of a linked login, the one place that names them all, and
+  can unlink them. That applies at once, and **Cancel** does not reverse it.
+  Saving a login leaves its links and preferred pages as they are.
 
 ### 4.4 Opening is not filling
 

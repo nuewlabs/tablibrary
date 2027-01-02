@@ -27,6 +27,7 @@ import {
 import {
   loadCredentialStatus,
   loadPageExternalLinks,
+  renderPaneUrl,
   renderVaultLockButton,
   setDetailsPanel,
 } from "./page-pane.js";
@@ -237,8 +238,6 @@ export function initVaultDialogs() {
 
   $("ve-url").addEventListener("input", updateVeFormFields);
 
-  $("ve-page").addEventListener("change", updateVeFormFields);
-
   $("ve-toggle-pw").addEventListener("click", () => {
     const show = $("ve-pass").type === "password";
     setAppPwVisible($("ve-pass"), $("ve-toggle-pw"), show, "password");
@@ -268,12 +267,6 @@ export function initVaultDialogs() {
     const editId = $("ve-id").value || "";
     const rawUrl = $("ve-url").value.trim();
     const bindPageId = $("ve-page").value || "";
-    if (!editId && !isNote && !$("ve-page-wrap").hidden && !bindPageId) {
-      $("ve-error").textContent = isSecret
-        ? "Choose the saved page this secret belongs with."
-        : "Choose a saved page for this login.";
-      return;
-    }
     if (!isNote && rawUrl && !rawUrl.startsWith("https://")) {
       $("ve-error").textContent = isSecret
         ? "The URL must start with https://."
@@ -329,8 +322,8 @@ export function initVaultDialogs() {
           approvedOrigins: isNote ? [] : approvedOrigins,
           matchPathPrefix: (isNote || isSecret) ? null : (rawPath || null),
         },
-        bindPageId: bindPageId || null,
-        preferred: !editId && Boolean(bindPageId),
+        // An edit leaves links alone; the editor's page list changes those.
+        ...(!editId && bindPageId ? { bindPageId, preferred: true } : {}),
       });
       if (res?.status) state.credStatus = res.status;
       if (editId && editId === secureState.entryId) {
@@ -557,7 +550,7 @@ export function initVaultDialogs() {
       await save(next, "Page updated");
       notesState.workspaceId = workspaceId;
       $("notes-drawer-title").textContent = title;
-      $("notes-drawer-url").textContent = url;
+      renderPaneUrl(activeNoteTab()?.url);
       const pills = [];
       const ws = workspaceById(workspaceId);
       if (ws && state.workspaces.length > 1) {

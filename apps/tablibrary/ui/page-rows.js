@@ -13,7 +13,7 @@ import { canonicalUrlKey } from "../organizer.js";
 import { cleanTitle, PAGE_KINDS } from "../page-signals.js";
 import { noteMatchSnippet, REVIEW_CATEGORY as REVIEW } from "../query.js";
 import { alphabeticalCategories } from "./categories.js";
-import { el, host, hue, toast } from "./dom.js";
+import { el, host, hue, isPlainClick, toast } from "./dom.js";
 import {
   iconSvg,
   makeProfileBadge,
@@ -210,13 +210,7 @@ export function row(
     title.target = "_blank";
     title.rel = "noopener noreferrer";
     title.addEventListener("click", (event) => {
-      if (
-        !event.metaKey &&
-        !event.ctrlKey &&
-        !event.shiftKey &&
-        !event.altKey &&
-        event.button === 0
-      ) {
+      if (isPlainClick(event)) {
         event.preventDefault();
         openSingleTab(tab);
       }

@@ -757,6 +757,10 @@ async function launchHeadlessChrome(
       addInitScript(source) {
         return send("Page.addScriptToEvaluateOnNewDocument", { source });
       },
+      /** Makes focus and blur events fire as in a front window. */
+      emulateFocus() {
+        return send("Emulation.setFocusEmulationEnabled", { enabled: true });
+      },
     };
   };
   const close = async () => {
@@ -1475,7 +1479,12 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
       title: "synthetic.fixture",
       pills: [],
       sub: null,
-      actions: ["Copy username", "Copy password", "Edit login"],
+      actions: [
+        "Copy username",
+        "Copy password",
+        "Edit login",
+        "Unlink from page",
+      ],
     },
   );
   // A replaced password stays in the editor's history and can be used again.
@@ -1534,6 +1543,15 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
       'document.getElementById("ve-history-list").childElementCount',
     ),
     0,
+  );
+  // Editing a login keeps it the page's preferred one.
+  assert.equal(
+    await browser.evaluate(`(async () => {
+      const { vaultUiState } = await import("/ui/vault-ui.js");
+      return vaultUiState.entries.find((e) => e.username === "synthetic.fixture")
+        .preferredPageIds.length;
+    })()`),
+    1,
   );
   // A deleted login comes back with its page link, from the toast or the
   // recently deleted list.
@@ -1682,7 +1700,12 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
     {
       title: "CI token",
       pills: ["API token"],
-      actions: ["Copy API token", "Copy run command", "Edit API token"],
+      actions: [
+        "Copy API token",
+        "Copy run command",
+        "Edit API token",
+        "Unlink from page",
+      ],
       tabCount: "2",
     },
   );
@@ -1921,23 +1944,74 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
       note: document.getElementById("ve-note").value,
       noteHidden: document.getElementById("ve-note-wrap").hidden,
       urlHidden: document.getElementById("ve-adv-box").hidden,
-      pageHidden: document.getElementById("ve-page-wrap").hidden,
+      pagesHidden: document.getElementById("ve-pages").hidden,
     })`),
     {
       note: "Ask for Ada",
       noteHidden: false,
       urlHidden: false,
-      pageHidden: false,
+      pagesHidden: true,
     },
   );
   await browser.evaluate(`(() => {
-      const page = document.getElementById("ve-page");
-      page.value = page.options[1].value;
       document.getElementById("ve-url").value = "https://bank.example.test/";
       document.getElementById("ve-form").requestSubmit();
     })()`);
   await browser.waitFor(
-    '!document.getElementById("vault-entry-dialog").open && document.getElementById("vn-list").children.length === 0',
+    '!document.getElementById("vault-entry-dialog").open && document.getElementById("vn-list").textContent.includes("bank.example.test")',
+  );
+  await browser.evaluate(`(() => {
+      document.querySelector('#vn-list [aria-label="Link to page…"]').click();
+      document.querySelector("#vl-list .vl-option").click();
+    })()`);
+  await browser.waitFor(
+    '!document.getElementById("vault-link-dialog").open && document.getElementById("vn-list").children.length === 0',
+  );
+  // The editor of a linked login lists its pages. Unlinking there applies at
+  // once and leaves unsaved fields alone.
+  await browser.evaluate(`(async () => {
+      const ui = await import("/ui/vault-ui.js");
+      const entry = ui.vaultUiState.entries.find((e) => e.username === "kp.user");
+      await ui.openVaultEntryDialog({ entryId: entry.id });
+      document.getElementById("ve-user").value = "unsaved.user";
+    })()`);
+  assert.equal(
+    await browser.evaluate(
+      'document.getElementById("ve-pages").hidden ? 0 : document.querySelectorAll("#ve-pages-list li").length',
+    ),
+    1,
+  );
+  // Unlinking asks first, and moving away from the button cancels it. The
+  // kit's tab is in front, so focus has to be emulated here.
+  await browser.emulateFocus();
+  assert.deepEqual(
+    await browser.evaluate(`(() => {
+      const unlink = document.querySelector("#ve-pages-list .unlink-btn");
+      unlink.click();
+      const asked = unlink.textContent;
+      document.getElementById("ve-user").focus();
+      const cancelled = unlink.dataset.tip;
+      unlink.click();
+      unlink.click();
+      return { asked, cancelled };
+    })()`),
+    { asked: "Confirm unlink", cancelled: "Unlink from page" },
+  );
+  await browser.waitFor(
+    '!document.getElementById("ve-pages").hidden && document.querySelectorAll("#ve-pages-list li").length === 0 && document.querySelector("#ve-pages-status button") !== null',
+  );
+  await browser.evaluate(
+    'document.querySelector("#ve-pages-status button").click()',
+  );
+  await browser.waitFor(
+    'document.querySelectorAll("#ve-pages-list li").length === 1',
+  );
+  assert.equal(
+    await browser.evaluate('document.getElementById("ve-user").value'),
+    "unsaved.user",
+  );
+  await browser.evaluate(
+    'document.getElementById("vault-entry-dialog").close()',
   );
   assert.equal(
     await browser.evaluate(`(async () => {
@@ -1954,6 +2028,231 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
         entry.approvedOrigins[0]].join("|");
     })()`),
     "Ask for Ada|1|https://bank.example.test",
+  );
+  // A saved login for the page's site is offered on the page, and can be
+  // linked, unlinked, and undone from there.
+  const pageCards = "#logins-builtin-view .external-link-card";
+  const linkedPages = () =>
+    browser.evaluate(`(async () => {
+      const { vaultUiState } = await import("/ui/vault-ui.js");
+      return vaultUiState.entries.find((e) => e.id === "spare-login")
+        .linkedPageIds.length;
+    })()`);
+  const clickToastUndo = async () => {
+    // A real click lands on whatever is on top, so check nothing covers it.
+    assert.equal(
+      await browser.evaluate(`(() => {
+        const undo = document.querySelector("#toast .toast-action");
+        const box = undo.getBoundingClientRect();
+        const top = document.elementFromPoint(
+          box.left + box.width / 2, box.top + box.height / 2);
+        undo.click();
+        return undo.textContent === "Undo" && top === undo;
+      })()`),
+      true,
+    );
+  };
+  await browser.evaluate(`(async () => {
+      const ui = await import("/ui/vault-ui.js");
+      await ui.vaultApi("/api/vault/entries/upsert", {
+        entry: {
+          id: "spare-login", kind: "login", label: "Spare", username: "spare.user",
+          loginUrl: ${
+    JSON.stringify(`${mockServers.httpsOrigin}/other`)
+  }, password: "v9$Lq2!rX7@pZ4&kM1^w",
+        },
+      });
+      await ui.refreshVaultEntriesInApp();
+      ui.renderPageCredentialPanels();
+    })()`);
+  assert.deepEqual(
+    await browser.evaluate(`({
+      cards: document.querySelectorAll("${pageCards}").length,
+      offered: [...document.querySelectorAll(".login-suggestion button")]
+        .map((b) => b.getAttribute("aria-label")),
+    })`),
+    { cards: 2, offered: ["Link spare.user to this page"] },
+  );
+  await browser.evaluate(
+    'document.querySelector(".login-suggestion button").click()',
+  );
+  await browser.waitFor(
+    `document.querySelectorAll("${pageCards}").length === 3 && !document.querySelector(".login-suggestion") && document.getElementById("toast").textContent.startsWith("Linked spare.user to ")`,
+  );
+  await clickToastUndo();
+  await browser.waitFor(
+    `document.querySelectorAll("${pageCards}").length === 2 && document.getElementById("toast").textContent === "Link removed"`,
+  );
+  // The picker groups the page's own site first and works from the keyboard.
+  await browser.evaluate('document.getElementById("logins-link-btn").click()');
+  await browser.waitFor('document.getElementById("vault-link-dialog").open');
+  assert.deepEqual(
+    await browser.evaluate(`(() => {
+      const filter = document.getElementById("vl-filter");
+      const search = (text) => {
+        filter.value = text;
+        filter.dispatchEvent(new Event("input"));
+      };
+      const names = () => [...document.querySelectorAll("#vl-list .login-card-title-text")]
+        .map((name) => name.textContent);
+      const focused = document.activeElement === filter;
+      const group = document.querySelector("#vl-list h3").textContent;
+      search("no such login");
+      const none = [names().length, document.getElementById("vl-note").textContent];
+      search("spare");
+      filter.dispatchEvent(new KeyboardEvent("keydown", {
+        key: "ArrowDown", bubbles: true, cancelable: true,
+      }));
+      const option = document.activeElement.className;
+      const found = names();
+      document.activeElement.click();
+      return { focused, group, none, option, found };
+    })()`),
+    {
+      focused: true,
+      group: "For this site",
+      none: [0, "No other logins match."],
+      option: "vl-option",
+      found: ["spare.user"],
+    },
+  );
+  await browser.waitFor(
+    `!document.getElementById("vault-link-dialog").open && document.querySelectorAll("${pageCards}").length === 3`,
+  );
+  assert.equal(
+    await browser.evaluate('document.getElementById("notes-backdrop").hidden'),
+    false,
+  );
+  // Unlinking keeps the login in the vault.
+  const unlinkSpare = () =>
+    browser.evaluate(`(() => {
+      const unlink = [...document.querySelectorAll("${pageCards}")]
+        .find((card) => card.textContent.includes("spare.user"))
+        .querySelector(".unlink-btn");
+      unlink.click();
+      unlink.click();
+    })()`);
+  await unlinkSpare();
+  await browser.waitFor('document.querySelector(".login-suggestion") !== null');
+  await clickToastUndo();
+  await browser.waitFor(
+    `document.querySelectorAll("${pageCards}").length === 3`,
+  );
+  await unlinkSpare();
+  await browser.waitFor('document.querySelector(".login-suggestion") !== null');
+  assert.equal(await linkedPages(), 0);
+  // From the login's side: logins with a saved page on their site lead, and
+  // every one is linked the same way.
+  await browser.evaluate(`(async () => {
+      const { vaultApi } = await import("/ui/vault-ui.js");
+      await vaultApi("/api/vault/entries/upsert", {
+        entry: {
+          id: "loose-login", kind: "login", label: "A Wi-Fi", username: "guest",
+          password: "v9$Lq2!rX7@pZ4&kM1^w",
+        },
+      });
+      document.getElementById("vault-unlinked-open").click();
+    })()`);
+  await browser.waitFor(
+    'document.getElementById("vault-unlinked-dialog").open',
+  );
+  const unlinkedGroups = () =>
+    browser.evaluate(`({
+      count: document.getElementById("vn-count").textContent,
+      groups: [...document.querySelectorAll("#vn-list section")].map((group) => [
+        group.querySelector("h3")?.textContent ?? "",
+        ...[...group.querySelectorAll(".login-card-meta")].map((m) =>
+          [...m.children].map((line) => line.textContent).join(" | ")
+        ),
+      ]),
+    })`);
+  const mockHost = new URL(mockServers.httpsOrigin).hostname;
+  assert.deepEqual(await unlinkedGroups(), {
+    count: "2 logins",
+    groups: [
+      ["Matches a saved page", `spare.user | Spare · ${mockHost}`],
+      ["Other logins", "guest | A Wi-Fi · No website"],
+    ],
+  });
+  const linkFromList = async () => {
+    await browser.evaluate(`(() => {
+      document.querySelector('#vn-list [aria-label="Link to page…"]').click();
+    })()`);
+    await browser.waitFor('document.getElementById("vault-link-dialog").open');
+    assert.equal(
+      await browser.evaluate(`(() => {
+        const label = document.querySelector("#vl-list h3").textContent;
+        document.querySelector("#vl-list .vl-option").click();
+        return label;
+      })()`),
+      "On this login's site",
+    );
+    await browser.waitFor(
+      '!document.getElementById("vault-link-dialog").open && document.getElementById("vn-count").textContent === "1 login"',
+    );
+    assert.equal(await linkedPages(), 1);
+  };
+  await linkFromList();
+  // With nothing matching, the list needs no headings.
+  assert.deepEqual((await unlinkedGroups()).groups, [
+    ["", "guest | A Wi-Fi · No website"],
+  ]);
+  await browser.evaluate('document.querySelector("#vn-status button").click()');
+  await browser.waitFor(
+    'document.getElementById("vn-count").textContent === "2 logins" && document.getElementById("vn-status").textContent === "Link removed"',
+  );
+  await linkFromList();
+  await browser.evaluate(`(async () => {
+      document.getElementById("vault-unlinked-dialog").close();
+      const { vaultApi, refreshVaultEntriesInApp, renderPageCredentialPanels } =
+        await import("/ui/vault-ui.js");
+      await vaultApi("/api/vault/entries/loose-login/delete", {});
+      const gone = await vaultApi("/api/vault/entries/spare-login/delete", {});
+      (await import("/ui/state.js")).state.credStatus = gone.status;
+      await refreshVaultEntriesInApp();
+      renderPageCredentialPanels();
+    })()`);
+  // With every login linked, there is nothing to offer.
+  assert.equal(
+    await browser.evaluate('document.getElementById("logins-link-btn")'),
+    null,
+  );
+  // The pane's address opens the page as its title does; a modified click is
+  // left to the browser, and an address it can't open is plain text.
+  assert.deepEqual(
+    await browser.evaluate(`(async () => {
+      const { renderPaneUrl } = await import("/ui/page-pane.js");
+      const link = document.getElementById("notes-drawer-url");
+      const url = link.href;
+      const opened = [];
+      const open = globalThis.open;
+      globalThis.open = (target) => { opened.push(target); };
+      const click = (init) => {
+        const event = new MouseEvent("click", { bubbles: true, cancelable: true, ...init });
+        let handled;
+        document.addEventListener("click", (e) => {
+          handled = e.defaultPrevented;
+          e.preventDefault();
+        }, { once: true });
+        link.dispatchEvent(event);
+        return handled;
+      };
+      const plain = click({});
+      const modified = click({ ctrlKey: true });
+      globalThis.open = open;
+      renderPaneUrl("chrome://settings");
+      const blocked = [link.textContent, link.hasAttribute("href")];
+      renderPaneUrl(url);
+      return { url, opened, plain, modified, blocked, paneOpen: !document.getElementById("notes-backdrop").hidden };
+    })()`),
+    {
+      url: `${mockServers.httpsOrigin}/login`,
+      opened: [`${mockServers.httpsOrigin}/login`],
+      plain: true,
+      modified: false,
+      blocked: ["chrome://settings", false],
+      paneOpen: true,
+    },
   );
   // A weak password offers its site's change-password page, with the sign-in
   // page for sites without one. Saving a new password clears the row on return.

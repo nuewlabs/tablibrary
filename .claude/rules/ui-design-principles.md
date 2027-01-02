@@ -86,19 +86,37 @@ paths:
 - **Page Detail Pane owns secondary metadata and clean login cards:** Saved
   date/time, full URL, browser profile selection (`Browser profile` field on
   the Page tab), and editing controls live inside the Page Detail Pane. Its
+  header URL is a link that opens the page exactly as its row title does, and
+  plain text when a browser cannot open it from a web page. The
   header aligns the Expand/Compact and Close (`Close · Esc`) icon buttons side
-  by side. In the Logins tab, a subtle **Add login** template card leads the
-  list; page-scoped login cards omit avatars and redundant page title/host text,
+  by side. In the Logins tab, subtle **Add login** and **Link login**
+  template cards lead the list (the second only when the vault may hold a login
+  to link); page-scoped login cards omit avatars and redundant page title/host text,
   display the username as plain text (with a second line only for a custom
   label, different host, or path scope, and an `SSO` pill for SSO entries), and
   place Copy username (`copy`), Copy password (`key`), Copy one-time code
-  (`timer`, only when the login stores a setup key), and Edit (`edit`) as
+  (`timer`, only when the login stores a setup key), Edit (`edit`), and Unlink
+  from page (`unlink`) as
   right-aligned icon-only buttons with tooltips (without duplicating the page's
   browser profile strip or Vault lock control). API token and SSH key cards
   lead with their label and a kind pill, and offer Copy API token / Copy SSH
-  key (`key`), Copy run command (`terminal`), and Edit. A quiet passkey hint
+  key (`key`), Copy run command (`terminal`), Edit, and Unlink. A quiet passkey hint
   below the cards names a site on the bundled passkey list and links to its
   setup guide.
+- **Linking logins and pages works from either side:** An unlocked Logins tab
+  offers up to three saved logins for the page's exact HTTPS origin under
+  **Saved for this site**, each with a **Link** button. **Logins without a
+  page** lists logins that match a saved page first, and every row has the same
+  single **Link to page…** icon (`link`). Both sides open one search picker that lists
+  same-site matches first. Matching never spans related domains. Linking needs
+  no confirmation; unlinking asks with **Confirm unlink** on the same button, as
+  Delete does. Both offer **Undo**, in the toast or, when a dialog covers it,
+  in that dialog.
+- **Login editor only edits the login:** It has no link action. For a login that
+  has pages, **Linked pages** below the fields shows each one with its address
+  and an unlink button; otherwise the section is hidden. Unlinking applies at
+  once, apart from **Save changes** and **Cancel**, and saving a login never
+  changes its links.
 - **Clean site tiles:** Site tiles show cached favicons or theme-adapted letter
   tiles. Page-type icons (PR, document) appear on nested domain-group rows
   where the repeated site icon is omitted.

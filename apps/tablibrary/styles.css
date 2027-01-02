@@ -2336,7 +2336,8 @@ mark {
   border-radius: 10px;
   font-size: 13px;
   box-shadow: 0 10px 30px #0003;
-  z-index: 10;
+  /* Above the page pane, so Undo can be clicked while it is open. */
+  z-index: 80;
 }
 .toast[hidden] {
   display: none;
@@ -3725,6 +3726,19 @@ dialog .name-row .name-keep {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.notes-drawer-url a {
+  color: inherit;
+  text-decoration: none;
+}
+.notes-drawer-url a[href]:hover,
+.notes-drawer-url a[href]:focus-visible {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.notes-drawer-url a[href]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
 .notes-meta-pills {
   display: flex;
   flex-wrap: wrap;
@@ -4460,6 +4474,28 @@ dialog .cred-kv-row label.cred-kv-label {
   cursor: pointer;
   transition: border-color .12s, background .12s, color .12s;
 }
+.login-add-row {
+  display: flex;
+  gap: 8px;
+}
+.login-add-row .login-add-card {
+  flex: 1;
+  min-width: 0;
+}
+h3.login-suggest-head {
+  margin: 8px 2px 0;
+}
+.login-suggestion {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+}
+.login-suggestion .button {
+  flex: none;
+}
 .login-add-card:hover,
 .login-add-card:focus-visible {
   border-color: var(--accent);
@@ -4697,9 +4733,125 @@ h3.logins-sec-label {
 .vn-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 14px;
   max-height: 50vh;
   overflow-y: auto;
+}
+.vn-list[hidden] {
+  display: none;
+}
+.vn-list h3 {
+  margin: 0 0 6px;
+}
+.vn-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ve-pages {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.ve-pages[hidden],
+.ve-pages-list:empty {
+  display: none;
+}
+.ve-pages-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 176px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.ve-pages-list li {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.unlink-btn.button {
+  flex: none;
+}
+.unlink-btn.app-pw-icon:hover,
+.unlink-btn.app-pw-icon:focus-visible {
+  color: #c23636;
+  background: color-mix(in srgb, #c23636 12%, transparent);
+}
+.link-status {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.link-status:empty {
+  display: none;
+}
+.vl-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vl-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+.vl-list[hidden],
+#vl-note:empty,
+#vl-error:empty {
+  display: none;
+}
+#vl-note {
+  margin: 0;
+}
+.vl-group h3 {
+  margin: 0 0 4px;
+}
+.vl-options {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.vl-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.vl-option:hover,
+.vl-option:focus-visible {
+  background: var(--hover);
+}
+.vl-option:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.vl-option > .act-svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--muted);
 }
 .vi-summary {
   flex: 1;
