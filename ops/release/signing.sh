@@ -126,7 +126,6 @@ configure_github() {
 EOF
   POLICIES="$(gh api "repos/$REPO/environments/$ENVIRONMENT/deployment-branch-policies" \
     --jq '.branch_policies[] | "\(.type):\(.name)"')"
-  ensure_policy tag 'v*'
   ensure_policy branch main
 
   base64 <"$P12" | tr -d '\n' | set_secret MACOS_CERTIFICATE_P12_BASE64

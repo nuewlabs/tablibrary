@@ -1,10 +1,12 @@
 # SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors
 # SPDX-License-Identifier: AGPL-3.0-only
+# Started by hand on main, this builds and tests a release and leaves a draft.
+# Publishing the draft creates the v* tag, so a failed run uses up no version.
+# Packaging pull requests, and manual runs on other branches, only rehearse:
+# they sign nothing and create no draft.
 name: Release
 
 on:
-  push:
-    tags: ["v*"]
   pull_request:
     # ops/github/changed-jobs.mjs picks the platforms to rehearse; keep its
     # packaging paths in step with these.
@@ -12,13 +14,14 @@ on:
       - "ops/release/**"
       - "apps/tablibrary/build.rs"
       - "apps/tablibrary/build/**"
+      - ".github/actions/**"
       - ".github/workflows/release.yml"
   workflow_dispatch:
     inputs:
-      sign:
-        description: "Build signed and notarized artifacts (requires macos-release environment)"
-        type: boolean
-        default: false
+      major_version:
+        description: "Major release only: type its version, such as 1.0.0. Leave empty otherwise."
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -54,7 +57,7 @@ jobs:
     needs: changes
     if: >-
       ${{ !cancelled() && needs.changes.outputs.macos_rehearsal != 'false' &&
-      (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.sign)) }}
+      (github.event_name == 'pull_request' || github.ref != 'refs/heads/main') }}
     runs-on: macos-26
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -70,6 +73,8 @@ jobs:
           deno-version: v2.x
       - run: deno test --allow-read --allow-write --allow-run=/bin/bash,/usr/bin/unzip --allow-env ops/release/release_test.js
       - run: bash ops/release/dist-macos.sh
+      - uses: ./.github/actions/chrome
+      - run: bash ops/release/test-package.sh dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-unsigned-rehearsal
@@ -80,7 +85,7 @@ jobs:
     needs: changes
     if: >-
       ${{ !cancelled() && needs.changes.outputs.windows_rehearsal != 'false' &&
-      (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.sign)) }}
+      (github.event_name == 'pull_request' || github.ref != 'refs/heads/main') }}
     runs-on: windows-2025
     timeout-minutes: 30
     defaults:
@@ -97,7 +102,12 @@ jobs:
           toolchain: stable
           targets: x86_64-pc-windows-msvc
       - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: v2.x
       - run: bash ops/release/dist-windows.sh
+      - uses: ./.github/actions/chrome
+      - run: bash ops/release/test-package.sh dist
       - run: bash ops/release/prepare-winget.sh dist "$RUNNER_TEMP/tablibrary-winget"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -105,41 +115,47 @@ jobs:
           path: dist/
           if-no-files-found: error
 
-  preflight:
-    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.sign)
+  # The jobs below make a release. They need this one, so they run only when it
+  # does.
+  version:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
-      actions: read
-      contents: read
+      contents: write # GitHub shows drafts only to tokens that can write
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: github.event_name == 'push'
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Require the next computed or major version
-        if: github.event_name == 'push'
-        run: bash ops/release/version.sh check-release "$GITHUB_REF_NAME"
-      - name: Require a successful full CI run for the tagged commit
-        if: github.event_name == 'push'
+      - id: version
+        name: Choose the version, and stop if it has a tag or a draft
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash ops/release/check-release-ci.sh
+          MAJOR_VERSION: ${{ inputs.major_version }}
+        run: |
+          tag="$(bash ops/release/next-tag.sh "$MAJOR_VERSION")"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Releasing $GITHUB_SHA as $tag." >> "$GITHUB_STEP_SUMMARY"
 
   signed:
-    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.sign)
-    needs: preflight
+    needs: version
     environment: macos-release
     runs-on: macos-26
     permissions:
       contents: read
       id-token: write
       attestations: write
+    env:
+      RELEASE_TAG: ${{ needs.version.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # build.rs counts merges since the last release tag
+      - name: Tag this clone only, so the build carries the release version
+        run: git tag "$RELEASE_TAG"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: stable
@@ -184,8 +200,16 @@ jobs:
         env:
           SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
           NOTARY_PROFILE: tablibrary-release
-          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
         run: bash ops/release/dist-macos.sh --sign --notarize
+      - name: Remove signing credentials
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/tablibrary-cert.p12" "$RUNNER_TEMP/tablibrary-notary.p8"
+          if [[ -f "$RUNNER_TEMP/tablibrary-signing.keychain-db" ]]; then
+            security delete-keychain "$RUNNER_TEMP/tablibrary-signing.keychain-db"
+          fi
+      - uses: ./.github/actions/chrome
+      - run: bash ops/release/test-package.sh dist
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
@@ -203,25 +227,19 @@ jobs:
           name: homebrew-tap-proposal
           path: ${{ runner.temp }}/tablibrary-tap/
           if-no-files-found: error
-      - name: Remove signing credentials
-        if: always()
-        run: |
-          rm -f "$RUNNER_TEMP/tablibrary-cert.p12" "$RUNNER_TEMP/tablibrary-notary.p8"
-          if [[ -f "$RUNNER_TEMP/tablibrary-signing.keychain-db" ]]; then
-            security delete-keychain "$RUNNER_TEMP/tablibrary-signing.keychain-db"
-          fi
 
   # Not code-signed: there is no Windows signing certificate yet. The
   # provenance attestation and checksum show where the archive came from.
   windows:
-    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.sign)
-    needs: preflight
+    needs: version
     runs-on: windows-2025
     timeout-minutes: 30
     permissions:
       contents: read
       id-token: write
       attestations: write
+    env:
+      RELEASE_TAG: ${{ needs.version.outputs.tag }}
     defaults:
       run:
         shell: bash
@@ -236,11 +254,15 @@ jobs:
           toolchain: stable
           targets: x86_64-pc-windows-msvc
       - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: v2.x
+      - name: Tag this clone only, so the build carries the release version
+        run: git tag "$RELEASE_TAG"
       - run: cargo test --locked --manifest-path apps/tablibrary/Cargo.toml
-      - name: Build the Windows release
-        env:
-          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
-        run: bash ops/release/dist-windows.sh
+      - run: bash ops/release/dist-windows.sh
+      - uses: ./.github/actions/chrome
+      - run: bash ops/release/test-package.sh dist
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/*.zip
@@ -257,8 +279,7 @@ jobs:
           if-no-files-found: error
 
   draft-release:
-    if: github.event_name == 'push'
-    needs: [signed, windows]
+    needs: [version, signed, windows]
     runs-on: ubuntu-26.04
     permissions:
       contents: write
@@ -281,8 +302,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ needs.version.outputs.tag }}
         run: |
-          gh release create "$TAG" --verify-tag --draft --generate-notes \
+          gh release create "$TAG" --target "$GITHUB_SHA" --draft --generate-notes \
             dist/*.dmg dist/*.tar.gz dist/*.zip \
             dist/SHA256SUMS dist/LICENSE dist/THIRD-PARTY-NOTICES.md

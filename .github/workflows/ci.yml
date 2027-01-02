@@ -4,9 +4,9 @@
 # status check in ops/github/rulesets/main.json; rename them in both places.
 #
 # A change is tested once, in its pull request, and only on the platforms it
-# can affect. Merging does not test it again. Before a release, start this
-# workflow by hand on main: that runs every job, and
-# ops/release/check-release-ci.sh requires it for the released commit.
+# can affect. Merging does not test it again. The release workflow tests the
+# packages it builds. To run every job on a branch that looks risky, start this
+# workflow by hand.
 #
 # GitHub counts a skipped job as passing. Skip jobs, never the workflow: a
 # required check that never starts blocks the merge.
@@ -100,20 +100,7 @@ jobs:
       - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           deno-version: v2.x
-      - name: Install Chrome for Testing
-        env:
-          CHROME_VERSION: 156.0.8078.47
-        run: |
-          case "$(uname -m)" in
-            arm64) platform=mac-arm64 ;;
-            x86_64) platform=mac-x64 ;;
-            *) exit 1 ;;
-          esac
-          curl --fail --location --retry 3 \
-            "https://storage.googleapis.com/chrome-for-testing-public/$CHROME_VERSION/$platform/chrome-$platform.zip" \
-            -o "$RUNNER_TEMP/tablibrary-chrome.zip"
-          unzip -q "$RUNNER_TEMP/tablibrary-chrome.zip" -d "$RUNNER_TEMP"
-          echo "TABLIBRARY_CHROMIUM=$RUNNER_TEMP/chrome-$platform/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/chrome
       - run: cargo clippy --locked --manifest-path "$MANIFEST" --all-targets -- -D warnings
       - run: cargo build --locked --release --manifest-path "$MANIFEST"
       - run: cargo test --locked --manifest-path "$MANIFEST"
@@ -150,16 +137,7 @@ jobs:
       - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           deno-version: v2.x
-      - name: Install Chrome for Testing
-        shell: pwsh
-        env:
-          CHROME_VERSION: 156.0.8078.47
-        run: |
-          $zip = Join-Path $env:RUNNER_TEMP "tablibrary-chrome.zip"
-          Invoke-WebRequest -MaximumRetryCount 3 -OutFile $zip `
-            "https://storage.googleapis.com/chrome-for-testing-public/$env:CHROME_VERSION/win64/chrome-win64.zip"
-          Expand-Archive -Path $zip -DestinationPath $env:RUNNER_TEMP
-          "TABLIBRARY_CHROMIUM=$(Join-Path $env:RUNNER_TEMP 'chrome-win64\chrome.exe')" >> $env:GITHUB_ENV
+      - uses: ./.github/actions/chrome
       # The vault locks when the session is not the active desktop session;
       # this records the runner's session for diagnosing vault test failures.
       - name: Show session

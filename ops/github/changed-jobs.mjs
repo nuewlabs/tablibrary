@@ -7,7 +7,7 @@
 //     deno run --allow-read ops/github/changed-jobs.mjs
 
 // Defines the test jobs, so changing it runs them.
-const CI_WORKFLOW = ".github/workflows/ci.yml";
+const CI_WORKFLOW = /^\.github\/(workflows\/ci\.yml$|actions\/)/;
 
 // Files the app and extension neither embed nor test. Any path not listed
 // here runs the app tests.
@@ -25,10 +25,10 @@ const APP = /^apps\/(tablibrary|browser-extension)\//;
 
 // Keep in step with the pull_request paths in .github/workflows/release.yml.
 const PACKAGING =
-  /^(ops\/release\/|apps\/tablibrary\/build(\.rs$|\/)|\.github\/workflows\/release\.yml$)/;
+  /^(ops\/release\/|apps\/tablibrary\/build(\.rs$|\/)|\.github\/(workflows\/release\.yml$|actions\/))/;
 // Packaging never runs these; release_test.js covers them on Linux.
 const NOT_PACKAGING =
-  /^ops\/release\/(release_test\.js|update-passkey-sites\.js|(check-release-ci|extension-major|tag-release)\.sh)$/;
+  /^ops\/release\/(release_test\.js|update-passkey-sites\.js|(extension-major|next-tag)\.sh)$/;
 const WINDOWS_ONLY = /^ops\/release\/(dist-windows|prepare-winget)\.sh$/;
 const MACOS_ONLY =
   /^ops\/release\/(macos\/|(dist-macos|package-extension|prepare-homebrew|signing|verify-macos)\.sh$)/;
@@ -55,7 +55,7 @@ export function changedJobs(files, isMacosSource = hasMacosCode) {
     };
   }
   const app = files.filter((file) =>
-    file === CI_WORKFLOW || !OUTSIDE_APP.some((pattern) => pattern.test(file))
+    CI_WORKFLOW.test(file) || !OUTSIDE_APP.some((pattern) => pattern.test(file))
   );
   const packaging = files.filter((file) =>
     PACKAGING.test(file) && !NOT_PACKAGING.test(file)
