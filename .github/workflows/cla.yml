@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Sets the "CLA" commit status required by ops/github/rulesets/main.json.
 # pull_request_target grants write access, so the job checks out only the
-# default branch and never the pull request's code.
+# default branch and never the pull request's code. People accept once; the
+# check still runs on every push because GitHub requires a status per commit.
 name: CLA
 
 on:
@@ -24,7 +25,12 @@ concurrency:
 jobs:
   cla:
     name: CLA signatures
-    if: github.event_name == 'pull_request_target' || github.event.issue.pull_request
+    # Other comments need no runner. The script decides what counts.
+    if: >-
+      github.event_name == 'pull_request_target' ||
+      (github.event.issue.pull_request &&
+      (contains(github.event.comment.body, 'I have read the TabLibrary CLA') ||
+      contains(github.event.comment.body, 'recheck')))
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
