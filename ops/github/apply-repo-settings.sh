@@ -4,6 +4,10 @@
 # Applies the repository's merge and security settings and every ruleset in
 # ops/github/rulesets/. Safe to rerun.
 #
+# Admins can merge a pull request without the review in main-review.json, because
+# a sole maintainer cannot approve their own. Nobody can merge one without the
+# checks in main.json, so update the live ruleset when renaming a required job.
+#
 #   ops/github/apply-repo-settings.sh [OWNER/REPO]
 #
 # Needs gh signed in as a repository admin. Branch protection and the
