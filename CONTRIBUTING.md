@@ -98,9 +98,9 @@ record.
   The macOS and Windows tests are skipped, which counts as passing, when a
   pull request changes only docs, the site, or `ops/`;
   `ops/github/changed-jobs.mjs` decides. Pushes to `main` run everything.
-- **The CLA check** asks the person who opened the pull request, and each commit
-  author, to reply with the sentence it gives if they have not yet accepted the
-  CLA. Commits must use an email linked to your GitHub account.
+- **The CLA check** asks each commit author who has not yet accepted the CLA
+  to reply with the sentence it gives. It also asks the person who opened the
+  pull request. Commits must use an email linked to your GitHub account.
 - **A maintainer reviews** every pull request. A new push after approval
   needs a fresh approval, and every review thread must be resolved.
 - **Pull requests merge by squash.** The pull request title becomes the
