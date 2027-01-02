@@ -19,7 +19,7 @@ Organizing dozens or hundreds of saved browser tabs by hand gets tiring fast. Ta
 
 TabLibrary runs on 64-bit Windows 10 and 11 without administrator rights.
 
-With winget, once the package is listed:
+With winget:
 
 ```powershell
 winget install NuewLabs.TabLibrary

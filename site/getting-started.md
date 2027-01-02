@@ -69,7 +69,7 @@ directory on your `PATH`.
 
 TabLibrary runs on 64-bit Windows 10 and 11. It needs no administrator rights.
 
-**With winget**, once the package is listed:
+**With winget:**
 
 ```powershell
 winget install NuewLabs.TabLibrary
