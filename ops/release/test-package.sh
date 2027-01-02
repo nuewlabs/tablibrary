@@ -21,7 +21,11 @@ case "$(uname -s)" in
     PROGRAM="$WORK/tablibrary"
     ALLOW_RUN=--allow-run=/bin/bash ;;
   MINGW* | MSYS*)
-    unzip -q "$ARTIFACTS/tablibrary-$VERSION-windows-x64.zip" -d "$WORK"
+    # Git Bash on hosted runners has no unzip.
+    FROM="$(cygpath -w "$ARTIFACTS/tablibrary-$VERSION-windows-x64.zip")" TO="$(cygpath -w "$WORK")" \
+      pwsh -NoProfile -NonInteractive -Command '
+        $ErrorActionPreference = "Stop"
+        Expand-Archive -Path $env:FROM -DestinationPath $env:TO'
     PROGRAM="$(cygpath -w "$WORK/tablibrary.exe")"
     ALLOW_RUN=--allow-run ;;
   *) echo "Package tests require macOS or Git Bash on Windows." >&2; exit 1 ;;
