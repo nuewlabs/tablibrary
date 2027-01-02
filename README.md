@@ -39,9 +39,8 @@ Runs on macOS 13 or later and Windows 10/11, with a Chromium browser.
 - **macOS:** the signed app and CLI are on the
   [latest release](https://github.com/nuewlabs/tablibrary/releases/latest) and in
   the Homebrew tap: `brew install nuewlabs/tap/tablibrary`.
-- **Windows:** a prebuilt ZIP is on the
-  [latest release](https://github.com/nuewlabs/tablibrary/releases/latest), and
-  `winget install NuewLabs.TabLibrary` works once the package is listed.
+- **Windows:** `winget install NuewLabs.TabLibrary`, or use the prebuilt ZIP on the
+  [latest release](https://github.com/nuewlabs/tablibrary/releases/latest).
 - **Browser extension:** add it from the
   [Chrome Web Store](https://chromewebstore.google.com/detail/tablibrary/ppmheabhkegcboehdbhmcdcjbinklkfo).
 

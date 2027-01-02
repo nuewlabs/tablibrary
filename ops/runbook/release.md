@@ -375,25 +375,24 @@ release is published:
 
    On a clean PC, also run `service install` and `open` before you uninstall. Skip
    them on a PC that already runs TabLibrary, because they would move its service
-   to the test copy. Until the package is listed, `winget uninstall
-   NuewLabs.TabLibrary` does not find a copy installed from a manifest. If winget
-   says it kept a `PATH` entry, remove that entry from your user `Path`.
+   to the test copy. Uninstall with the manifest, because `winget uninstall
+   NuewLabs.TabLibrary` may not find a copy installed from one. If winget says it
+   kept a `PATH` entry, remove that entry from your user `Path`.
 5. Fork [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs), copy
    the `manifests` folder into it, and open a pull request with one version of one
    package. Fill in its template, and tick the install test only if you ran it.
-   Title the first one `New package: NuewLabs.TabLibrary version <version>` and
-   later ones `Update: NuewLabs.TabLibrary to <version>`. The first one asks for
-   Microsoft's contributor agreement.
-6. After it merges, run `winget install NuewLabs.TabLibrary` on a clean PC. The
-   first time, also remove "once the package is listed" from `README.md`,
-   `apps/tablibrary/USER_GUIDE.md`, and `site/getting-started.md`.
+   Title it `Update: NuewLabs.TabLibrary to <version>`. If the bot asks for
+   Microsoft's contributor agreement, sign by posting its reply as a comment;
+   ticking the template's box does not sign it.
+6. After it merges, wait for winget's catalog, which can take most of a day. Run
+   `winget source update --name winget`, then `winget show NuewLabs.TabLibrary`.
+   When it shows the new version, test the install and upgrade on a clean PC.
 
 The template names the manifest schema winget expects. When it changes, update
 `SCHEMA` in `ops/release/prepare-winget.sh`.
 
 Each release needs its own pull request. The submission and the agreement are
-owner gates. Until the first one merges, `winget install NuewLabs.TabLibrary` finds
-nothing.
+owner gates.
 
 ## Chrome Web Store submission
 
