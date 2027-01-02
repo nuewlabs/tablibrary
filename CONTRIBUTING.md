@@ -3,8 +3,8 @@
 ## Before you start
 
 - **Sign the CLA.** Every contribution is accepted under the
-  [Contributor License Agreement](CLA.md). The check on your first pull
-  request walks you through it. If you contribute on behalf of an employer,
+  [Contributor License Agreement](CLA.md). You accept it once, by commenting on
+  your first pull request. If you contribute on behalf of an employer,
   your employer signs the [entity agreement](CLA-ENTITY.md) first. See
   [LICENSING.md](LICENSING.md) for why.
 - **Mark AI-generated code.** Say in the pull request which parts an AI tool
@@ -99,8 +99,8 @@ record.
   pull request changes only docs, the site, or `ops/`;
   `ops/github/changed-jobs.mjs` decides. Pushes to `main` run everything.
 - **The CLA check** asks each commit author who has not yet accepted the CLA
-  to reply with the exact sentence it gives. Commits must use an email linked
-  to your GitHub account.
+  to reply with the sentence it gives. It also asks the person who opened the
+  pull request. Commits must use an email linked to your GitHub account.
 - **A maintainer reviews** every pull request. A new push after approval
   needs a fresh approval, and every review thread must be resolved.
 - **Pull requests merge by squash.** The pull request title becomes the

@@ -24,12 +24,16 @@ export function parseAllowlist(text) {
 }
 
 /**
- * Splits pull request commits into GitHub users who must accept the CLA and
- * commits whose author email is not linked to any GitHub account.
+ * Splits a pull request into GitHub users who must accept the CLA and commits
+ * whose author email is not linked to any GitHub account. The person who
+ * opened it is included because anyone can set a commit's author email.
  */
-export function commitAuthors(commits) {
+export function contributors(opener, commits) {
   const users = new Map();
   const unlinked = [];
+  if (opener.type !== "Bot") {
+    users.set(opener.id, { login: opener.login, id: opener.id });
+  }
   for (const commit of commits) {
     const author = commit.author;
     if (!author) {
@@ -52,8 +56,9 @@ export function findUnsigned(users, signatures, allowlist) {
   );
 }
 
+/** The phrase needs its own line; quoted lines start with `>` and never match. */
 export function isSignComment(body) {
-  return body.trim() === SIGN_PHRASE;
+  return body.split("\n").some((line) => line.trim() === SIGN_PHRASE);
 }
 
 export function isRecheckComment(body) {
@@ -75,22 +80,22 @@ export function claStatus(unsigned, unlinked) {
   }
   return {
     state: "success",
-    description: `All authors accepted CLA ${CLA_VERSION}`,
+    description: `All contributors accepted CLA ${CLA_VERSION}`,
   };
 }
 
 export function claComment({ unsigned, unlinked, docsUrl }) {
   if (!unsigned.length && !unlinked.length) {
-    return `${COMMENT_MARKER}\nAll commit authors have accepted the CLA ${CLA_VERSION}. Thank you.`;
+    return `${COMMENT_MARKER}\nEveryone on this pull request has accepted the CLA ${CLA_VERSION}. Thank you. You will not be asked again for this version. If another open pull request is still waiting for you, comment \`recheck\` on it.`;
   }
   const lines = [
     COMMENT_MARKER,
-    `Thank you for your pull request. Each commit author accepts the [Contributor License Agreement](${docsUrl}/CLA.md) once before a pull request can merge.`,
+    `Thank you for your pull request. Before it can merge, everyone who opened it or wrote its commits accepts the [Contributor License Agreement](${docsUrl}/CLA.md). You do this once, not on every pull request.`,
   ];
   if (unsigned.length) {
     lines.push(
       "",
-      "To accept, read the agreement, then reply to this pull request with this exact comment:",
+      "To accept, read the agreement, then reply to this pull request with this sentence on its own line:",
       "",
       "```text",
       SIGN_PHRASE,
@@ -225,7 +230,7 @@ export async function run({ github, context, allowlistText }) {
     pull_number: pullNumber,
     per_page: 100,
   });
-  const { users, unlinked } = commitAuthors(commits);
+  const { users, unlinked } = contributors(pr.user, commits);
 
   await ensureSignaturesBranch(github, owner, repo, defaultBranch);
   const store = await loadSignatures(github, owner, repo);

@@ -182,8 +182,9 @@ spec/
   - Each version is AGPL unless it states otherwise, which keeps later
     relicensing open.
   - Commercial licensing contact: `contact@nuewlabs.com`.
-- **CLA:** individual and entity agreements, accepted through CLA Assistant
-  on pull requests. The copyright license goes to NuewLabs only, so
+- **CLA:** individual and entity agreements. A person accepts the individual
+  agreement once, by commenting on their first pull request; the repository's
+  own check records it. The copyright license goes to NuewLabs only, so
   contributed code reaches everyone else under the AGPL. Texas law; exclusive
   venue in Collin County and the Eastern District of Texas.
 - **Trademark:** the names and icon are protected by trademark law, with an
