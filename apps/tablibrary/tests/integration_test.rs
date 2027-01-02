@@ -516,6 +516,8 @@ fn http_api_health_assets_and_security() {
         "/organize",
         "/organize/abc",
         "/history",
+        "/logins",
+        "/logins/without-page",
     ] {
         let (ws_status, _, ws_body) = http_request(port, "GET", ws_path, &[], None);
         assert_eq!(ws_status, 200, "failed {ws_path}");

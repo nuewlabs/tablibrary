@@ -6,9 +6,9 @@
 // chosen rows and the saved page each one links to.
 
 import { el, toast } from "./dom.js";
+import { showLogins } from "./logins-view.js";
 import { render } from "./render.js";
 import { $, state } from "./state.js";
-import { openVaultUnlinkedDialog } from "./vault-unlinked.js";
 import {
   ensureVaultUnlockedThen,
   refreshVaultEntriesInApp,
@@ -183,7 +183,7 @@ async function commitImport() {
       unlinked
         ? {
           label: `View ${unlinked} without a page`,
-          onClick: openVaultUnlinkedDialog,
+          onClick: () => showLogins({ filter: "without-page" }),
         }
         : null,
     );

@@ -7,6 +7,7 @@ import { REVIEW_CATEGORY as REVIEW } from "../query.js";
 import { resolveInitialLibraries, syncWorkspaceSelection } from "./data.js";
 import { report } from "./dom.js";
 import { openHistoryDialog } from "./history.js";
+import { loginsPath, useLoginsScreen, usePagesScreen } from "./logins-view.js";
 import { openOrganizeDialog, openOrganizeRun, orgState } from "./organize.js";
 import { render } from "./render.js";
 import { applyRouteFilters, promoteQueryTokens } from "./search.js";
@@ -36,6 +37,16 @@ export function parseRoute(
   }
   const clean = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
   const parts = clean.split("/").filter(Boolean);
+  if (parts[0] === "logins") {
+    return {
+      workspaceHandle: null,
+      libraries: [],
+      ...emptyFilters,
+      view: "logins",
+      loginFilter: parts[1] || "all",
+      runId: null,
+    };
+  }
   if (parts[0] === "organize" && parts.length <= 2) {
     return {
       workspaceHandle: null,
@@ -170,6 +181,7 @@ function currentUrlPath() {
       ? `/organize/${encodeURIComponent(orgState.runId)}`
       : `${wsBase}/organize`;
   }
+  if (state.screen === "logins") return loginsPath();
   if (!hasCombinedOrMultiUiFilters()) {
     if (state.pinnedOnly) return `${wsBase}/pinned`;
     if (state.dupesOnly) return `${wsBase}/duplicates`;
@@ -200,7 +212,8 @@ export function syncUrl({ pushHistory = false } = {}) {
   url.searchParams.delete("cat");
   url.searchParams.delete("pinned");
   url.searchParams.delete("dupes");
-  if (state.selectedLibraries.length >= 2) {
+  if (state.screen === "logins") url.searchParams.delete("q");
+  else if (state.selectedLibraries.length >= 2) {
     for (const lib of state.selectedLibraries) {
       url.searchParams.append("lib", lib);
     }
@@ -236,8 +249,14 @@ export function initRouting() {
       ) {
         $("organize-dialog").close();
       }
-      state.selectedLibraries = resolveInitialLibraries(route);
-      const nextQuery = new URLSearchParams(location.search).get("q") || "";
+      const logins = route.view === "logins";
+      // The chosen libraries wait behind the Logins view.
+      if (!logins) state.selectedLibraries = resolveInitialLibraries(route);
+      const nextQuery = logins
+        ? ""
+        : new URLSearchParams(location.search).get("q") || "";
+      if (logins) useLoginsScreen(route.loginFilter);
+      else usePagesScreen();
       applyRouteFilters(route);
       state.filterTokens = [];
       $("q").value = state.query = nextQuery;

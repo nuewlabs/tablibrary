@@ -120,11 +120,20 @@ whether the vault is locked. To change the keys, open
 password managers. [Import logins]({{ '/import-logins/' | relative_url }}) walks
 through it, and explains what happens to logins without a website.
 
-**Logins without a page…** lists every login that no saved page shows, so you can
-copy it, add its website, or link it to a page.
-
 **Export logins to CSV…** writes an unencrypted file for another password
 manager. Delete it when you finish.
+
+### Find any login
+
+**New in 0.5.0.** Click **Logins** above your pages to see every login in Local
+Vault, and search by name, username, or site in the main search box. Filter to
+logins **Without a page** to copy them, add a website, or link them. **Add
+login** saves one that does not belong to a page. While the vault is locked, the
+view shows nothing about your logins, and login searches stay out of your
+browser history.
+
+In 0.4.0, **Logins without a page…** in the commands popup lists the logins that
+no saved page shows.
 
 ### Link logins to pages
 
@@ -134,15 +143,13 @@ from either side:
 - **From a page:** open its **Logins** tab. Saved logins for the same site appear
   under **Saved for this site**; click **Link**. For any other login, click
   **Link login** and search.
-- **From a login:** open **Logins without a page…**. Logins that match a saved
-  page come first. Click the link icon (**Link to page…**) and choose the page.
+- **From a login:** open the **Logins** view and choose **Without a page**. Logins
+  that match a saved page come first. Click the link icon (**Link to page…**) and
+  choose the page.
 
 **Undo** takes back a link. To remove one later, click **Unlink from page** on the
-login's card, then **Confirm unlink**. The login stays in your vault.
-
-**Edit login** lists every page a login is linked to under **Linked pages**.
-Unlinking there applies at once, without **Save changes**. Linking does not
-change which sites a login fills on.
+login's card, then **Confirm unlink**. The login stays in your vault. Linking
+does not change which sites a login fills on.
 
 ### Password health
 

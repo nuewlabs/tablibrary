@@ -23,7 +23,7 @@ paths:
   Edit action in the results toolbar.
 - **Search popup owns search, library switching, and commands:** The search
   popup includes mode tabs with shortcut tooltips for **Search & Filters**
-  (`⌘/` / `Ctrl+/` — quick filters with counts for Open, Logins, Notes, Secure
+  (`⌘/` / `Ctrl+/` — quick filters with counts for Open, Has login, Notes, Secure
   notes, Pinned, Needs review, and Duplicates, plus categories and operators),
   **Libraries** (`⌘;` / `Ctrl+;` — single/multi-library selection and library
   management commands), and **Commands** (`⌘>` / `Ctrl+>` — global actions with
@@ -105,18 +105,21 @@ paths:
   setup guide.
 - **Linking logins and pages works from either side:** An unlocked Logins tab
   offers up to three saved logins for the page's exact HTTPS origin under
-  **Saved for this site**, each with a **Link** button. **Logins without a
-  page** lists logins that match a saved page first, and every row has the same
-  single **Link to page…** icon (`link`). Both sides open one search picker that lists
+  **Saved for this site**, each with a **Link** button. Every row in the Logins
+  view has a **Link to page…** icon (`link`), and its **Without a page** filter
+  lists logins that match a saved page first. Both sides open one search picker that lists
   same-site matches first. Matching never spans related domains. Linking needs
   no confirmation; unlinking asks with **Confirm unlink** on the same button, as
-  Delete does. Both offer **Undo**, in the toast or, when a dialog covers it,
-  in that dialog.
-- **Login editor only edits the login:** It has no link action. For a login that
-  has pages, **Linked pages** below the fields shows each one with its address
-  and an unlink button; otherwise the section is hidden. Unlinking applies at
-  once, apart from **Save changes** and **Cancel**, and saving a login never
-  changes its links.
+  Delete does. Both offer **Undo** in the toast.
+- **Login editor only edits the login:** It shows no pages and no link action,
+  and saving a login never changes its links.
+- **Logins view:** **Pages | Logins** at the start of the library selection bar
+  switches the main screen; it shows only when Local Vault is set up. Logins use
+  the page row layout: name, then username and site (or **No website**), then
+  an **N pages** chip whose menu opens or unlinks each page, then icon actions.
+  Clicking a row edits the login. Filter chips replace the library controls, and
+  the search box searches the view shown. Login searches never enter the address
+  bar, and a locked vault shows only **Unlock**: no names, counts, or filters.
 - **Clean site tiles:** Site tiles show cached favicons or theme-adapted letter
   tiles. Page-type icons (PR, document) appear on nested domain-group rows
   where the repeated site icon is omitted.

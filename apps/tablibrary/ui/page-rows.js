@@ -85,7 +85,7 @@ function letterTile(hostName) {
 }
 
 /** The site icon when one is stored, else the colored letter tile. */
-function siteTile(hostName) {
+export function siteTile(hostName) {
   const icon = state.siteIcons[hostName];
   if (!icon) return letterTile(hostName);
   const tile = el("span", "avatar site");

@@ -1,8 +1,7 @@
 // SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Linking saved logins to saved pages, started from either one, and the list
-// of linked pages in the login editor.
+// Linking saved logins to saved pages, started from either one.
 
 import { el, toast } from "./dom.js";
 import { hideIconTip, iconSvg } from "./icons.js";
@@ -23,9 +22,6 @@ const MAX_SHOWN = 50;
 
 const picker = { groups: [], onPick: null, noMatch: "", busy: false };
 
-// The login open in the editor, and the page it was opened from.
-const editing = { entryId: "", fromPageId: "" };
-
 const loginName = (entry) => entry.username || entry.label || "Saved login";
 
 const pageName = (page) => page.title || page.url || "Untitled";
@@ -44,69 +40,48 @@ async function setLink(entryId, pageId, linked, preferred = false) {
   renderPageCredentialPanels();
 }
 
-/** Returns a `toast` stand-in that reports in `#id`, for dialogs that would
- * cover the toast. */
-export function statusNotifier(id) {
-  return (message, action = null) => {
-    const nodes = [el("span", "", message)];
-    if (action) {
-      const button = el("button", "link-btn", action.label);
-      button.type = "button";
-      button.addEventListener("click", () => {
-        button.disabled = true;
-        action.onClick();
-      });
-      nodes.push(button);
-    }
-    $(id).replaceChildren(...nodes);
-  };
-}
-
-/** An Undo button for `notify` that runs `undo` and reports how it went. */
-function undoAction(undo, done, notify) {
+/** An Undo button for a toast that runs `undo` and reports how it went. */
+function undoAction(undo, done) {
   return {
     label: "Undo",
     onClick: () =>
       ensureVaultUnlockedThen(async () => {
         try {
           await undo();
-          notify(done);
+          toast(done);
         } catch (error) {
-          notify(error.message);
+          toast(error.message);
         }
       }),
   };
 }
 
-/** Links a login to a page and reports it through `notify`. */
-export async function linkLogin(entry, page, notify = toast) {
+export async function linkLogin(entry, page) {
   await setLink(entry.id, page.libraryId, true);
-  notify(
+  toast(
     `Linked ${loginName(entry)} to ${pageName(page).slice(0, 56)}`,
     undoAction(
       () => setLink(entry.id, page.libraryId, false),
       "Link removed",
-      notify,
     ),
   );
 }
 
-async function unlinkLogin(entry, page, notify) {
+async function unlinkLogin(entry, page) {
   const preferred = (entry.preferredPageIds || []).includes(page.libraryId);
   await setLink(entry.id, page.libraryId, false);
-  notify(
+  toast(
     `Unlinked from ${pageName(page).slice(0, 56)} · still in your vault`,
     undoAction(
       () => setLink(entry.id, page.libraryId, true, preferred),
       "Linked again",
-      notify,
     ),
   );
 }
 
 /** An icon button that unlinks on a second click, as Delete does. Moving away
  * from it cancels. */
-export function unlinkButton(entry, page, notify = toast) {
+export function unlinkButton(entry, page) {
   const button = el("button");
   button.type = "button";
   let armed;
@@ -137,11 +112,11 @@ export function unlinkButton(entry, page, notify = toast) {
     }
     button.disabled = true;
     try {
-      await unlinkLogin(entry, page, notify);
+      await unlinkLogin(entry, page);
     } catch (error) {
       button.disabled = false;
       arm(false);
-      notify(error.message);
+      toast(error.message);
     }
   });
   return button;
@@ -288,9 +263,15 @@ export function openLoginPicker(page) {
   });
 }
 
-/** Picks a saved page for `entry`. */
-export function openPagePicker(entry, notify = toast) {
-  const choices = pageChoices(entry, state.allTabs || [], state.workspaceId);
+/** Picks a saved page for `entry`. A page shows one secure note, so a note is
+ * offered only pages without one. */
+export function openPagePicker(entry) {
+  const counts = state.credStatus?.pageCounts || {};
+  const pages = (state.allTabs || []).filter((page) =>
+    entry.kind !== "sensitive-note" ||
+    !counts[page.libraryId]?.hasSensitiveNote
+  );
+  const choices = pageChoices(entry, pages, state.workspaceId);
   openPicker({
     title: "Link to page",
     sub: `For ${loginName(entry)}`,
@@ -306,50 +287,8 @@ export function openPagePicker(entry, notify = toast) {
       },
     ],
     noMatch: "No saved pages match.",
-    onPick: (page) => linkLogin(entry, page, notify),
+    onPick: (page) => linkLogin(entry, page),
   });
-}
-
-const notifyEditor = statusNotifier("ve-pages-status");
-
-function editorPageRow(entry, page) {
-  const { title, sub } = pageOption(page);
-  const row = el("li");
-  const meta = el("div", "login-card-meta");
-  const line = el("span", "login-card-title");
-  line.append(el("span", "login-card-title-text", title));
-  if (page.libraryId === editing.fromPageId) {
-    line.append(el("span", "notes-meta-pill", "This page"));
-  }
-  meta.append(line);
-  if (sub) meta.append(el("span", "login-card-sub", sub));
-  row.append(meta, unlinkButton(entry, page, notifyEditor));
-  return row;
-}
-
-function renderEditorPages() {
-  const entry = vaultUiState.entries.find((e) => e.id === editing.entryId);
-  const linked = new Set(
-    entry?.kind === "sensitive-note" ? [] : entry?.linkedPageIds,
-  );
-  const isOrigin = (page) => page.libraryId === editing.fromPageId;
-  const pages = (state.allTabs || [])
-    .filter((page) => linked.has(page.libraryId))
-    .sort((a, b) => isOrigin(b) - isOrigin(a));
-  $("ve-pages-list").replaceChildren(
-    ...pages.map((page) => editorPageRow(entry, page)),
-  );
-  // Unlinking the last page leaves the section open, so Undo stays in reach.
-  if (pages.length) $("ve-pages").hidden = false;
-}
-
-/** Shows the pages a saved login is linked to in its editor, or nothing when
- * there are none. Unlinking there applies at once, apart from the form. */
-export function showEditorPages(entryId = "", fromPageId = "") {
-  Object.assign(editing, { entryId, fromPageId });
-  $("ve-pages").hidden = true;
-  $("ve-pages-status").replaceChildren();
-  renderEditorPages();
 }
 
 function moveFocus(event) {
@@ -369,9 +308,6 @@ function moveFocus(event) {
 export function initVaultLink() {
   $("vl-filter").addEventListener("input", renderPicker);
   $("vault-link-dialog").addEventListener("keydown", moveFocus);
-  document.addEventListener("vault-entries-loaded", () => {
-    if ($("vault-entry-dialog").open) renderEditorPages();
-  });
   // The close event arrives late, so the dialog may be open again by then.
   $("vault-link-dialog").addEventListener("close", (event) => {
     if (event.target.open) return;

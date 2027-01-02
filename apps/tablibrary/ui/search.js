@@ -16,6 +16,7 @@ import {
 import { isPinnedTab } from "./categories.js";
 import { syncQueryParam, syncWorkspaceSelection } from "./data.js";
 import { el } from "./dom.js";
+import { usePagesScreen } from "./logins-view.js";
 import {
   loginPageIdsSet,
   openPageIdsSet,
@@ -96,7 +97,8 @@ function allCategoryCounts() {
 }
 
 export function operatorContext() {
-  return getOperatorContext(state.query);
+  // `site:` and the like filter pages; a login search is plain words.
+  return state.screen === "logins" ? null : getOperatorContext(state.query);
 }
 
 function sortSuggestions(entries, partial) {
@@ -409,6 +411,7 @@ export function clearSearchFilters({ pushHistory = true } = {}) {
 }
 
 export function setSelectedLibraries(ids, { pushHistory = true } = {}) {
+  usePagesScreen();
   state.selectedLibraries = ids;
   state.selected = 0;
   syncWorkspaceSelection({ pushHistory });
@@ -416,6 +419,10 @@ export function setSelectedLibraries(ids, { pushHistory = true } = {}) {
 }
 
 export function resetAllFilters({ pushHistory = true } = {}) {
+  if (state.screen === "logins") {
+    clearSearchFilters();
+    return;
+  }
   const hadLibs = state.selectedLibraries.length > 0;
   const hadUi = hasUiFilters();
   $("q").value = state.query = "";

@@ -77,7 +77,7 @@ title and user name, no website, and different passwords are both imported.
 ### Find and use them
 
 After the import, click **View … without a page** in the message, or open
-**Logins without a page…** from the commands popup (**Ctrl+>**, or **⌘>** on
+**Logins without a page** from the commands popup (**Ctrl+>**, or **⌘>** on
 macOS). It lists every login that no saved page shows. Search it by name, user
 name, or site, and copy the user name or password from there.
 

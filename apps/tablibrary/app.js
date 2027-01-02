@@ -50,7 +50,7 @@ import { initPasswordHistory } from "./ui/password-history.js";
 import { initVaultBackup } from "./ui/vault-backup.js";
 import { initAgentSignInLog } from "./ui/agent-sign-in-log.js";
 import { initVaultLink } from "./ui/vault-link.js";
-import { initVaultUnlinked } from "./ui/vault-unlinked.js";
+import { initLoginsView, useLoginsScreen } from "./ui/logins-view.js";
 import { initVaultDeleted } from "./ui/vault-deleted.js";
 import { initVaultDialogs } from "./ui/vault-dialogs.js";
 import { initVaultHealth } from "./ui/vault-health.js";
@@ -75,7 +75,7 @@ initPasswordHistory();
 initVaultBackup();
 initVaultDeleted();
 initVaultLink();
-initVaultUnlinked();
+initLoginsView();
 initAgentSignInLog();
 initVaultHealth();
 initVaultImport();
@@ -152,7 +152,9 @@ try {
       startupUrl.pathname + startupUrl.search + startupUrl.hash,
     );
   }
-  if (initialQuery) {
+  if (initialRoute.view === "logins") {
+    useLoginsScreen(initialRoute.loginFilter);
+  } else if (initialQuery) {
     $("q").value = state.query = initialQuery;
   }
   setStartupUrlSyncDeferred(Boolean(

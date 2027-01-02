@@ -89,6 +89,9 @@ pages, Markdown notes, linked logins, and encrypted secure notes.
   while the vault is locked. Logins and secure notes stay encrypted in
   `tablibrary.vault` and require explicit unlock (Touch ID, Windows Hello, or
   passphrase).
+- **Login searches stay private:** In the Logins view the search box holds login
+  names, so its text never goes into the URL or browser history, and locking
+  clears it with the list (`and.270101.logins-view`).
 - **Vault entry updates merge:** An upsert applies only the fields it sends
   over the stored entry; an omitted field keeps its value and `null` clears
   it. Editors send just the fields they show, never placeholders.

@@ -1,7 +1,7 @@
 # Logins View on the Main Screen
 
 - **ID:** `and.270101.logins-view`
-- **Status:** Proposed
+- **Status:** Implemented
 - **Date:** 2027-01-01
 - **Scope:** `apps/tablibrary`
 - **Builds on:**
@@ -56,7 +56,7 @@ login in Local Vault and is searched with the same search box. It replaces the
 | **A. Keep the dialog, list all logins in it** | Smallest change, but brings back the dialog removed in #12, with its own search box over the main one. | Rejected |
 | **B. Show logins in page search results** | One search for everything, but results change with the lock, and usernames appear while someone looks for a page, such as when sharing a screen. | Rejected |
 | **C. A Logins tab in the search popup** | Reuses the popup, but it is for choosing filters and commands, and is too small for a working list with row actions. | Rejected |
-| **D. A view on the main screen** | Room for the list, one search box, and it replaces a dialog. Adds a switch to the main screen. | **Proposed** |
+| **D. A view on the main screen** | Room for the list, one search box, and it replaces a dialog. Adds a switch to the main screen. | **Accepted** |
 
 ## 5. Design
 
@@ -65,11 +65,11 @@ login in Local Vault and is searched with the same search box. It replaces the
 ```text
 [ Search 128 logins…                                       ]  [lock]
 ( Pages | Logins )   [All 128] [Without a page 12] [API tokens & keys 4]
-
-  ada@acme.example        Acme work · app.acme.example     2 pages
-                                         [copy] [key] [edit] [link]
-  guest                   Wi-Fi office · No website        No page
-                                         [copy] [key] [edit] [link]
+                                                           [Add login]
+  Acme work                              [copy] [key] [edit] [link]
+  ada@acme.example · app.acme.example   [2 pages]
+  Wi-Fi office                           [copy] [key] [edit] [link]
+  guest · No website   No page
 ```
 
 - **Pages | Logins** sits at the start of the results bar. It appears only when
@@ -78,15 +78,21 @@ login in Local Vault and is searched with the same search box. It replaces the
 - Libraries hold pages, not logins, so the library chips, browser profile, and
   page actions are hidden in this view. They return unchanged with **Pages**.
 - Rows are sorted by name. With **Without a page** on, logins that match a saved
-  page come first, as in the dialog today.
+  page come first.
+- **Secure notes without a page** appears as a filter when there are any. A note
+  there can be read, edited, or linked to a page that has no secure note yet.
+- **Add login** saves a login without a page.
+- The list draws 200 rows at a time, with **Show more** below them.
 
 ### 5.2 Rows
 
-- Line 1 is the username, or the label when there is none, with a pill for SSO,
-  API tokens, and SSH keys. Line 2 is the label and site, or **No website**.
+- Line 1 is the login's name, with a pill for SSO, API tokens, and SSH keys.
+  Line 2 is the username and site, or **No website**. The name leads because one
+  email address is often the username on many sites. A page's own list leads with
+  the username, since the page already names the site.
 - **2 pages** opens a menu of the linked pages. Choosing one opens its page pane
   on the **Logins** tab. Each has an unlink button that asks to confirm.
-- Actions are the ones on today's cards, plus **Link to page…**.
+- Actions are the ones on a page's login cards, plus **Link to page…**.
 - Clicking a row, or `Enter` on it, opens **Edit login**.
 - **Linked pages** leaves the login editor, which then holds only the login's
   own fields.
@@ -118,9 +124,9 @@ login in Local Vault and is searched with the same search box. It replaces the
 | :--- | :--- |
 | `/logins` | The view, showing **All** |
 | `/logins/without-page` | The view, with **Without a page** on |
-| **Logins without a page…** in Commands and Vault settings | The same filter |
+| **Logins without a page** in Commands and Vault settings | The same filter |
 | **View … without a page** after an import | The same filter |
-| **All logins…** in Commands (new) | The view |
+| **All logins** in Commands | The view |
 
 Both addresses are added to the dashboard routes the server answers. Nothing
 else changes in the server, and nothing changes in storage.
@@ -137,27 +143,14 @@ means one thing. `is:login` keeps working.
 
 The link picker, **Undo**, and **Confirm unlink** are kept and reused.
 
-## 7. Delivery
-
-1. The view, its filters, search, locking, and addresses. Entry points move to
-   it and the dialog is removed.
-2. The linked pages menu on rows. **Linked pages** leaves the editor in the same
-   change, so links can always be seen somewhere.
-
-### Checks
+## 7. Checks
 
 - While locked, no login name, site, or count is in the page's HTML.
 - A login search appears in neither the address bar nor browser history.
 - The list and search stay responsive with 2,000 logins.
 - Dark, light, and narrow layouts, and keyboard-only use.
 
-## 8. Open Questions
+## 8. Left Out for Now
 
-1. **Secure notes without a page.** Should this view list them, so that removing
-   a page cannot hide one for good? *Recommended: yes, as a **Secure notes
-   without a page** filter shown only when there are any.* Notes that have a
-   page stay in its **Secure notes** tab.
-2. **Adding a login here.** A login can only be added from a page today.
-   *Recommended: yes, **Add login** in this view, saved without a page.*
-3. **Keyboard shortcut.** *Recommended: none at first. Add one if the view is
-   used often.*
+- **A keyboard shortcut.** Commands opens the view. Add a shortcut if it is used
+  often.

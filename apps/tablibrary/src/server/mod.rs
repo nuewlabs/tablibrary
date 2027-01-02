@@ -253,9 +253,9 @@ const STATIC_ASSETS: &[(&str, &str, &[u8])] = &[
         include_bytes!("../../ui/login-links.js"),
     ),
     (
-        "ui/vault-unlinked.js",
+        "ui/logins-view.js",
         JS_MIME,
-        include_bytes!("../../ui/vault-unlinked.js"),
+        include_bytes!("../../ui/logins-view.js"),
     ),
     (
         "ui/vault-backup.js",
@@ -450,6 +450,8 @@ const STATIC_ASSETS: &[(&str, &str, &[u8])] = &[
 /// a trailing slash.
 const DASHBOARD_PATHS: &[&str] = &[
     "/history",
+    "/logins",
+    "/logins/without-page",
     "/organize",
     "/organize/{run_id}",
     "/ws/{handle}",

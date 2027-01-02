@@ -134,6 +134,9 @@ A standalone Rust background service, CLI, and local web dashboard:
   clauses; category cards; **Pinned**, **Needs Review**, and **Duplicates**
   quick filters; and a cross-workspace search hint with an **All workspaces**
   view so saved pages are never lost across contexts.
+- **Logins view:** every login in Local Vault on the main screen, searched with
+  the same box and filtered to those without a page; nothing shows while the
+  vault is locked. See [Logins View](./decisions/and.270101.logins-view.md).
 - **Scannable page rows:** locally cached site icons, page-type badges, clean
   titles with identifier tokens, an open-in-browser dot, duplicate and stale
   badges, a subtle note badge when a page has notes, steady tag colors, saved
