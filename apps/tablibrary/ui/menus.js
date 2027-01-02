@@ -675,6 +675,22 @@ export function initMenus() {
   });
 
   document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !event.isComposing) {
+      const openDialogs = [...document.querySelectorAll("dialog[open]")];
+      if (openDialogs.length) {
+        const top = openDialogs[openDialogs.length - 1];
+        if (top.id === "editor" && editorCombo.open) {
+          event.preventDefault();
+          event.stopPropagation();
+          closeEditorCategoryPopover(true);
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        top.close();
+        return;
+      }
+    }
     if (loginPaneOpen()) {
       if (event.key === "Escape" && !event.isComposing) {
         event.preventDefault();
@@ -732,20 +748,6 @@ export function initMenus() {
       return;
     }
     if (event.key === "Escape" && !event.isComposing) {
-      const openDialogs = [...document.querySelectorAll("dialog[open]")];
-      if (openDialogs.length) {
-        const top = openDialogs[openDialogs.length - 1];
-        if (top.id === "editor" && editorCombo.open) {
-          event.preventDefault();
-          event.stopPropagation();
-          closeEditorCategoryPopover(true);
-          return;
-        }
-        event.preventDefault();
-        event.stopPropagation();
-        top.close();
-        return;
-      }
       if (!$("ctx-menu").hidden) {
         event.preventDefault();
         if (ctxBackAction) ctxBackAction();

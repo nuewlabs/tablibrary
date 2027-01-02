@@ -2882,6 +2882,16 @@ Deno.test("E2E (Chromium): Logins view finds, links, and hides logins", async ()
     'document.getElementById("lp-title").textContent === "Spare" && document.getElementById("toast").textContent.startsWith("Updated")',
   );
   assert.equal(await browser.evaluate(paneOpen), true);
+  await browser.evaluate(
+    'document.getElementById("connect-dialog").showModal()',
+  );
+  await pressEscape();
+  assert.deepEqual(
+    await browser.evaluate(
+      `[document.getElementById("connect-dialog").open, ${paneOpen}]`,
+    ),
+    [false, true],
+  );
   await pressEscape();
   assert.deepEqual(
     await browser.evaluate(`[${paneClosed},
@@ -2958,7 +2968,21 @@ Deno.test("E2E (Chromium): Logins view finds, links, and hides logins", async ()
     ),
     ["Acme board", "true", true],
   );
-  await browser.evaluate('document.getElementById("notes-close-btn").click()');
+  await browser.waitFor(
+    'document.querySelector("#logins-add-btn") !== null',
+  );
+  await browser.evaluate(
+    'document.querySelector("#logins-add-btn").click()',
+  );
+  await browser.waitFor('document.getElementById("vault-entry-dialog").open');
+  await pressEscape();
+  assert.deepEqual(
+    await browser.evaluate(
+      '[document.getElementById("vault-entry-dialog").open, document.getElementById("notes-backdrop").hidden]',
+    ),
+    [false, false],
+  );
+  await pressEscape();
   await browser.waitFor('document.getElementById("notes-backdrop").hidden');
 
   // A secure note left behind by a removed page can be put on another, but not
