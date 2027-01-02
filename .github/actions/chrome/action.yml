@@ -1,0 +1,38 @@
+# SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+name: Install Chrome for Testing
+description: Downloads Chrome for the browser tests and sets TABLIBRARY_CHROMIUM.
+
+inputs:
+  version:
+    description: The Chrome for Testing version.
+    default: 156.0.8078.47
+
+runs:
+  using: composite
+  steps:
+    - if: runner.os == 'macOS'
+      shell: bash
+      env:
+        CHROME_VERSION: ${{ inputs.version }}
+      run: |
+        case "$(uname -m)" in
+          arm64) platform=mac-arm64 ;;
+          x86_64) platform=mac-x64 ;;
+          *) exit 1 ;;
+        esac
+        curl --fail --location --retry 3 \
+          "https://storage.googleapis.com/chrome-for-testing-public/$CHROME_VERSION/$platform/chrome-$platform.zip" \
+          -o "$RUNNER_TEMP/tablibrary-chrome.zip"
+        unzip -q "$RUNNER_TEMP/tablibrary-chrome.zip" -d "$RUNNER_TEMP"
+        echo "TABLIBRARY_CHROMIUM=$RUNNER_TEMP/chrome-$platform/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing" >> "$GITHUB_ENV"
+    - if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        CHROME_VERSION: ${{ inputs.version }}
+      run: |
+        $zip = Join-Path $env:RUNNER_TEMP "tablibrary-chrome.zip"
+        Invoke-WebRequest -MaximumRetryCount 3 -OutFile $zip `
+          "https://storage.googleapis.com/chrome-for-testing-public/$env:CHROME_VERSION/win64/chrome-win64.zip"
+        Expand-Archive -Path $zip -DestinationPath $env:RUNNER_TEMP
+        "TABLIBRARY_CHROMIUM=$(Join-Path $env:RUNNER_TEMP 'chrome-win64\chrome.exe')" >> $env:GITHUB_ENV

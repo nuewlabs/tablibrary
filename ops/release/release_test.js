@@ -112,41 +112,6 @@ Deno.test("signed release requires an explicit identity before building", async 
   assert.match(decoder.decode(result.stderr), /Set SIGNING_IDENTITY/);
 });
 
-Deno.test("release gate requires a successful full CI run on main for the exact commit", async () => {
-  const temp = await Deno.makeTempDir({ prefix: "tablibrary-ci-check-test-" });
-  try {
-    const sha = "0123456789abcdef0123456789abcdef01234567";
-    await Deno.writeTextFile(
-      join(temp, "gh"),
-      `#!/bin/bash
-expected="api --method GET repos/example/tablibrary/actions/workflows/ci.yml/runs -f branch=main -f event=workflow_dispatch -f head_sha=${sha} -F per_page=1"
-if [[ "$*" != "$expected --jq "* ]]; then
-  printf 'Unexpected CI query: %s\\n' "$*" >&2
-  exit 2
-fi
-printf '%s\\n' "$CI_RESULT"
-`,
-      { mode: 0o755 },
-    );
-    for (const state of ["success", "failure", "in_progress", "not found"]) {
-      const result = await run("check-release-ci.sh", [], {
-        GITHUB_REPOSITORY: "example/tablibrary",
-        GITHUB_SHA: sha,
-        CI_RESULT: state,
-        PATH: `${temp}:/usr/bin:/bin`,
-      });
-      if (state === "success") {
-        assert(result.success, decoder.decode(result.stderr));
-      } else {
-        assert(!result.success, state);
-        assert(decoder.decode(result.stderr).includes(`latest: ${state}`));
-      }
-    }
-  } finally {
-    await Deno.remove(temp, { recursive: true });
-  }
-});
-
 Deno.test("major releases need their version typed; other releases use the next version", async () => {
   const temp = await Deno.makeTempDir({ prefix: "tablibrary-tag-test-" });
   try {
@@ -154,17 +119,24 @@ Deno.test("major releases need their version typed; other releases use the next 
     await Deno.writeTextFile(
       join(temp, "bin/gh"),
       `#!/bin/bash
-if [[ "$1" == repo ]]; then echo example/tablibrary; else echo "$CI_RESULT"; fi
+if [[ "$*" != "api --paginate repos/example/tablibrary/releases --jq "* ]]; then
+  printf 'Unexpected query: %s\\n' "$*" >&2
+  exit 2
+fi
+if [[ -n "$DRAFT_TAG" && "$*" == *"\\"$DRAFT_TAG\\""* ]]; then
+  echo "https://github.com/example/tablibrary/releases/draft"
+fi
 `,
       { mode: 0o755 },
     );
-    const bash = async (script, input = "", ci = "success") => {
+    const bash = async (script, input = "", draftTag = "") => {
       const child = new Deno.Command("/bin/bash", {
         args: ["-c", `set -euo pipefail\n${script}`],
         cwd: temp,
         env: {
           PATH: `${join(temp, "bin")}:${Deno.env.get("PATH")}`,
-          CI_RESULT: ci,
+          GITHUB_REPOSITORY: "example/tablibrary",
+          DRAFT_TAG: draftTag,
           SOURCE: root,
           GIT_AUTHOR_NAME: "Test",
           GIT_AUTHOR_EMAIL: "test@example.com",
@@ -186,13 +158,12 @@ if [[ "$1" == repo ]]; then echo example/tablibrary; else echo "$CI_RESULT"; fi
       };
     };
     const setup = await bash(`
-      git init --quiet --bare origin.git
       git init --quiet -b main repo
       cd repo
       git config commit.gpgsign false
       git config tag.gpgsign false
       mkdir -p ops/release apps/tablibrary apps/browser-extension/extension
-      cp "$SOURCE"/ops/release/{version,check-release-ci,tag-release,extension-major}.sh ops/release/
+      cp "$SOURCE"/ops/release/{version,next-tag,extension-major}.sh ops/release/
       cp -R "$SOURCE/apps/tablibrary/build" apps/tablibrary/build
       cp "$SOURCE/apps/browser-extension/extension/manifest.json" apps/browser-extension/extension/
       git add .
@@ -200,41 +171,37 @@ if [[ "$1" == repo ]]; then echo example/tablibrary; else echo "$CI_RESULT"; fi
       git tag v0.3.1
       git commit --quiet --allow-empty -m "feat: add search"
       git commit --quiet --allow-empty -m "feat: add filters"
-      git remote add origin ../origin.git
-      git push --quiet origin main v0.3.1
     `);
     assert(setup.success, setup.stderr);
-    const release = (args, input, ci) =>
-      bash(`cd repo && bash ops/release/tag-release.sh ${args}`, input, ci);
-    const tags = async () =>
-      (await bash("git -C origin.git tag --list")).stdout.trim().split("\n");
+    const nextTag = (major = "", draftTag = "") =>
+      bash(
+        `cd repo && bash ops/release/next-tag.sh "${major}"`,
+        "",
+        draftTag,
+      );
 
-    for (const answer of ["", "yes\n", "0.4.0\n"]) {
-      const refused = await release("--major", answer);
-      assert(!refused.success, answer);
-      assert.match(refused.stderr, /Major release cancelled/);
+    const minor = await nextTag();
+    assert.equal(minor.stdout, "v0.4.0\n", minor.stderr);
+    const major = await nextTag("1.0.0");
+    assert.equal(major.stdout, "v1.0.0\n", major.stderr);
+    for (const typed of ["2.0.0", "0.5.0", "yes", "v1.0.0"]) {
+      const refused = await nextTag(typed);
+      assert(!refused.success, typed);
+      assert.equal(refused.stdout, "", typed);
     }
-    const untested = await release("", "", "not found");
-    assert(!untested.success);
-    assert.match(untested.stderr, /needs a successful full CI run/);
-    assert.deepEqual(await tags(), ["v0.3.1"]);
 
-    const minor = await release("");
-    assert(minor.success, minor.stderr);
-    assert.deepEqual(await tags(), ["v0.3.1", "v0.4.0"]);
-    const repeated = await release("");
-    assert(!repeated.success);
-    assert.match(repeated.stderr, /already tagged/);
+    const drafted = await nextTag("", "v0.4.0");
+    assert(!drafted.success);
+    assert.match(drafted.stderr, /already has a draft/);
+    assert((await nextTag("1.0.0", "v0.4.0")).success);
 
-    const major = await release("--major", "1.0.0\n");
-    assert(major.success, major.stderr);
-    assert.deepEqual(await tags(), ["v0.3.1", "v0.4.0", "v1.0.0"]);
-
-    const unpushed = await bash(
-      'cd repo && git commit --quiet --allow-empty -m "fix: sort" && bash ops/release/tag-release.sh',
+    const local = await bash(
+      "cd repo && git tag v0.4.0 && bash ops/release/version.sh app",
     );
-    assert(!unpushed.success);
-    assert.match(unpushed.stderr, /current origin\/main/);
+    assert.equal(local.stdout, "0.4.0\n", local.stderr);
+    const released = await nextTag();
+    assert(!released.success);
+    assert.match(released.stderr, /already released/);
 
     const manifest = join(
       temp,
@@ -390,7 +357,7 @@ if [[ "$1 $2" == "secret set" || "$*" == *"--input -"* ]]; then input="$(cat)"; 
 printf '%s|%s\\n' "$*" "$input" >> "${log}"
 case "$*" in
   "api user --jq .id") echo 42 ;;
-  *deployment-branch-policies\\ --jq*) echo "branch:main" ;;
+  *deployment-branch-policies\\ --jq*) echo "tag:v*" ;;
 esac
 `,
       { mode: 0o755 },
@@ -435,7 +402,7 @@ esac
       call.includes("deployment-branch-policies")
     );
     assert.deepEqual(policies.length, 1);
-    assert.match(policies[0], /name=v\* -f type=tag/);
+    assert.match(policies[0], /name=main -f type=branch/);
   } finally {
     await Deno.remove(temp, { recursive: true });
   }

@@ -23,7 +23,8 @@ const TESTS_DIR = dirname(fileURLToPath(import.meta.url));
 const APP_DIR = dirname(TESTS_DIR);
 const DEVTOOLS_TIMEOUT_MS = 30_000;
 const DEVTOOLS_SLOW_MS = 3_000;
-const RELEASE_BIN = join(
+// ops/release/test-package.sh points this at the program inside a package.
+const RELEASE_BIN = Deno.env.get("TABLIBRARY_TEST_PROGRAM") ?? join(
   APP_DIR,
   "target",
   "release",

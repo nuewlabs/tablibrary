@@ -83,8 +83,12 @@ pages, Markdown notes, linked logins, and encrypted secure notes.
   itself raises the minor once if any `feat` merged (`0.4.0`), so every pull
   request title starts with a change type (`CONTRIBUTING.md`). Leave `Cargo.toml` at
   `0.0.0` and the `manifest.json` version alone; code reads
-  `tablibrary::VERSION`. Only a person starts a major release, by typing its
-  version into `tag-release.sh --major` or `extension-major.sh`.
+  `tablibrary::VERSION`. Only a person starts a major release: the app's by
+  typing its version into the Release workflow, the extension's with
+  `extension-major.sh`.
+- **Releases are tested before they are tagged:** the Release workflow, started
+  by hand on `main`, tests the packaged programs and leaves a draft. Publishing
+  the draft creates the `v*` tag; nothing else pushes one.
 - **Vault boundaries:** Regular Markdown notes are unencrypted and editable
   while the vault is locked. Logins and secure notes stay encrypted in
   `tablibrary.vault` and require explicit unlock (Touch ID, Windows Hello, or

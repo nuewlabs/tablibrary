@@ -22,9 +22,9 @@ bash ops/release/version.sh extension
 
 A major release is always a person's choice:
 
-- **App:** `bash ops/release/tag-release.sh --major` asks you to type the next
-  major version, then tags it. See [Release tags](#release-tags).
-- **Extension:** `bash ops/release/extension-major.sh` asks the same, then
+- **App:** type the next major version when you start the Release workflow. See
+  [Make a release](#make-a-release).
+- **Extension:** `bash ops/release/extension-major.sh` asks you to type it, then
   writes the version to `manifest.json`. Merge that change in its own pull
   request. The extension has that exact version at that merge and counts up
   from it.
@@ -218,8 +218,8 @@ fails the build and leaves no finished artifacts in the output directory.
 Configure the `macos-release` environment before supplying credentials:
 
 1. Confirm the GitHub plan supports protected environments for a private
-   repository. Require owner approval and restrict deployment to release tags
-   and reviewed branches. If the plan does not support this gate, use the local
+   repository. Require owner approval and restrict deployment to `main`. If the
+   plan does not support this gate, use the local
    signing path or enable it after the approved public flip.
 2. Configure the environment, its deployment rules, and its secrets from the
    signing folder:
@@ -229,7 +229,7 @@ Configure the `macos-release` environment before supplying credentials:
    ```
 
    The script makes the signed-in `gh` user the required reviewer, limits
-   deployments to `v*` tags and `main`, and sets these environment secrets:
+   deployments to `main`, and sets these environment secrets:
    - `MACOS_CERTIFICATE_P12_BASE64` and `MACOS_NOTARY_KEY_P8_BASE64`, piped from
      the folder's files
    - `MACOS_SIGNING_IDENTITY`, `MACOS_NOTARY_KEY_ID`, and
@@ -250,69 +250,76 @@ the `macos-release` environment secrets carry the same values. The `signed` job:
    the `tablibrary-release` notarytool profile in that keychain.
 4. Runs `dist-macos.sh --sign --notarize`, the same build `signing.sh build`
    runs locally.
-5. Deletes the decoded files and the keychain, even when an earlier step fails.
+5. Deletes the decoded files and the keychain, even when an earlier step fails,
+   and before the browser tests start.
 
 Secrets are never written to the repository, workflow logs, or uploaded
 artifacts. Rotating a credential means replacing the file in the signing folder
 and running `signing.sh github` again.
 
 - Pull requests affecting packaging run an unsigned rehearsal on the platforms
-  they affect: macOS, Windows, or both.
-- Manual dispatch defaults to unsigned; selecting `sign` requests an
-  environment-approved signed/notarized rehearsal without creating a release.
-- A `v*` tag must be the next release version or the next major
-  version. The release workflow checks that, and that the most recent full CI
-  run for the tagged commit passed, before requesting signing approval.
-  It builds the signed macOS artifacts and the unsigned Windows archive, adds
-  GitHub build-provenance attestations, and creates a **draft** GitHub Release
-  with both and one `SHA256SUMS`. If either platform fails, there is no draft.
+  they affect: macOS, Windows, or both. So does starting the workflow by hand on
+  any branch except `main`. A rehearsal also runs the browser tests against the
+  packages.
 - Attestations depend on the repository's GitHub plan while it is private. A
   missing entitlement must not be worked around by publishing unattested
   artifacts.
 
-### Release tags
+### Make a release
 
-Merging does not run the app tests. Start a full CI run on `main`, which tests
-macOS, Windows, and Linux:
-
-```sh
-gh workflow run ci.yml --ref main
-```
-
-Hold other merges until the tag is pushed, because the run counts only for the
-commit it tested. If the macOS job is cancelled while it waits for a runner,
-rerun it with `gh run rerun <run-id> --failed`. When the run passes, check out
-that commit and run:
+Start the Release workflow on `main`. It releases the newest commit there:
 
 ```sh
-bash ops/release/tag-release.sh          # the next release version
-bash ops/release/tag-release.sh --major  # the next major version, once typed
+gh workflow run release.yml --ref main                            # the next release version
+gh workflow run release.yml --ref main -f major_version=<version>  # the next major version
 ```
 
-The script refuses a commit without a passing full run. Otherwise it tags the
-current `origin/main` commit and pushes the tag, which
-starts the release workflow. Once tagged, the commit builds as that version. The [release tag ruleset](../github/rulesets/release-tags.json) blocks
-moving or deleting `v*` tags. Release immutability locks assets when a release
-is published. If the tag points to the wrong commit, fix it in the next version.
+The workflow:
 
-If a build job fails or is cancelled, rerun only the failed jobs. A full rerun
-builds the finished archives again, which can change their checksums:
+1. Chooses the version. It stops if that version already has a tag or a draft,
+   or if a typed version is not the next one.
+2. Waits for your approval of the `macos-release` environment, then builds and
+   signs the macOS packages. The unsigned Windows archive builds at the same
+   time.
+3. Runs the Rust tests, then the browser tests against the packaged programs.
+4. Adds GitHub build-provenance attestations, and creates a **draft** GitHub
+   Release with both platforms and one `SHA256SUMS`. If either platform fails,
+   there is no draft.
+
+Other pull requests can merge meanwhile; the draft keeps the commit it tested.
+
+If a job fails, or is cancelled while it waits for a macOS runner, rerun only the
+failed jobs. A full rerun builds the finished archives again, which can change
+their checksums:
 
 ```sh
 gh run rerun <run-id> --failed
 ```
 
+If the code needs a fix, merge it and start a new run. No tag exists yet, so the
+failed run used up no version.
+
+To rehearse a signed release, make one and delete its draft:
+
+```sh
+gh release delete v<version> --repo nuewlabs/tablibrary
+```
+
 ### Publish the draft
 
-Published assets cannot be changed, so check the draft first. In an empty
-folder (on an older Mac without `sha256sum`, use `shasum -a 256 -c`):
+Publishing creates the `v*` tag on the tested commit. After that, the
+[release tag ruleset](../github/rulesets/release-tags.json) blocks moving or
+deleting it, and release immutability locks the assets, so check the draft first.
+In an empty folder (on an older Mac without `sha256sum`, use
+`shasum -a 256 -c`):
 
 ```sh
 gh release download v<version> --repo nuewlabs/tablibrary
 sha256sum --strict -c SHA256SUMS
+commit="$(gh release view v<version> --repo nuewlabs/tablibrary --json targetCommitish --jq .targetCommitish)"
 for file in *.dmg *.tar.gz *.zip; do
   gh attestation verify "$file" --repo nuewlabs/tablibrary \
-    --source-ref refs/tags/v<version> || break
+    --source-ref refs/heads/main --source-digest "$commit" || break
 done
 ```
 
@@ -433,10 +440,10 @@ listing.
 ## Public-release checklist
 
 - [ ] Counsel approves founder IP assignment and the contributor agreements.
-- [ ] The exact release commit passes a full CI run and dependency gates. Review
+- [ ] The release workflow passes for the exact release commit. Review
       advisory warnings, including yanked versions, rather than treating exit
       code zero as proof that no warnings exist.
-- [ ] Signed rehearsal passes Gatekeeper and notarization verification.
+- [ ] The signed build passes Gatekeeper and notarization verification.
 - [ ] A disposable vault passes Touch ID approval, cancellation, unavailable
       device fallback, Keychain access, screen lock, and sleep/wake checks.
 - [ ] A clean Mac installs the DMG without developer tools or Gatekeeper bypass.

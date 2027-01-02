@@ -50,7 +50,7 @@ Deno.test("macOS code is found by reading the changed Rust file", () => {
 Deno.test("packaging changes rehearse only the platforms they affect", () => {
   assertJobs(["ops/release/prepare-winget.sh"], ["windows_rehearsal"]);
   assertJobs(["ops/release/macos/Info.plist"], ["macos_rehearsal"]);
-  assertJobs(["ops/release/tag-release.sh", "ops/release/release_test.js"], []);
+  assertJobs(["ops/release/next-tag.sh", "ops/release/release_test.js"], []);
   const both = ["macos_rehearsal", "windows_rehearsal"];
   assertJobs(["ops/release/version.sh"], both);
   assertJobs([".github/workflows/release.yml"], both);
@@ -58,6 +58,7 @@ Deno.test("packaging changes rehearse only the platforms they affect", () => {
     ["ops/release/dist-macos.sh", "ops/release/dist-windows.sh"],
     both,
   );
+  assertJobs([".github/actions/chrome/action.yml"], ["app", "macos", ...both]);
   assertJobs(["apps/tablibrary/build.rs"], ["app", ...both]);
   assertJobs(["apps/tablibrary/build/version.rs"], ["app", ...both]);
 });
