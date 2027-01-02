@@ -67,7 +67,7 @@ cargo build --locked --release --manifest-path apps/tablibrary/Cargo.toml
 cargo test --locked --manifest-path apps/tablibrary/Cargo.toml
 deno test --allow-read --allow-write --allow-net=127.0.0.1 --allow-run=/bin/bash --allow-env apps/tablibrary/tests
 deno test --allow-read --allow-write --allow-run=/bin/bash --allow-env apps/browser-extension/tests
-deno test ops/github/tests
+deno test --allow-read ops/github/tests
 deno lint ops/release
 deno test --allow-read --allow-write --allow-run=/bin/bash,/usr/bin/unzip --allow-env ops/release/release_test.js
 (cd apps/tablibrary && cargo deny --locked check advisories licenses bans sources)
@@ -95,9 +95,11 @@ record.
   pull requests.
 - **CI runs the checks above**, checks that every target compiles on Rust
   1.89, and builds the locked release on stable. All required jobs must pass.
-  The macOS and Windows tests are skipped, which counts as passing, when a
-  pull request changes only docs, the site, or `ops/`;
-  `ops/github/changed-jobs.mjs` decides. Pushes to `main` run everything.
+  A change runs only the tests it can affect, and a skipped job counts as
+  passing: docs, the site, and `ops/` skip the app tests, and only macOS code,
+  dependencies, and the extension need macOS. `ops/github/changed-jobs.mjs`
+  decides. Merging does not run the tests again, so never merge past a failing
+  one.
 - **The CLA check** asks each commit author who has not yet accepted the CLA
   to reply with the sentence it gives. It also asks the person who opened the
   pull request. Commits must use an email linked to your GitHub account.

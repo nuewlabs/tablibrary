@@ -1,20 +1,21 @@
 # SPDX-FileCopyrightText: 2026 NuewLabs, Inc. and contributors
 # SPDX-License-Identifier: AGPL-3.0-only
-# Runs the checks in CONTRIBUTING.md. The Test and Repository checks job
-# names are required status checks in ops/github/rulesets/main.json; rename
-# them in both places. Test (Windows) is not required yet.
+# Runs the checks in CONTRIBUTING.md. Every job except Changes is a required
+# status check in ops/github/rulesets/main.json; rename them in both places.
 #
-# Pull requests that cannot affect the app skip both Test jobs, which GitHub
-# counts as passing. Skip jobs, never the workflow: a required check that never
-# starts blocks the merge. Pushes to main always run everything because
-# ops/release/check-release-ci.sh relies on that run.
+# A change is tested once, in its pull request, and only on the platforms it
+# can affect. Merging does not test it again. Before a release, start this
+# workflow by hand on main: that runs every job, and
+# ops/release/check-release-ci.sh requires it for the released commit.
+#
+# GitHub counts a skipped job as passing. Skip jobs, never the workflow: a
+# required check that never starts blocks the merge.
 name: CI
 
 on:
   pull_request:
     branches: [main]
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -35,6 +36,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       app: ${{ steps.jobs.outputs.app }}
+      macos: ${{ steps.jobs.outputs.macos }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -46,15 +48,39 @@ jobs:
         shell: bash
         run: |
           git diff --no-renames --name-only -z HEAD^1 HEAD |
-            deno run ops/github/changed-jobs.mjs | tee -a "$GITHUB_OUTPUT"
+            deno run --allow-read ops/github/changed-jobs.mjs | tee -a "$GITHUB_OUTPUT"
+
+  # Each test job runs unless Changes says no, so it also runs when Changes
+  # fails or is skipped.
+  test-linux:
+    name: Test (Linux)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.app != 'false' }}
+    # TabLibrary does not ship for Linux. This covers the shared and Unix code
+    # without waiting for a macOS runner.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # build.rs counts merges since the last release tag
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps/tablibrary
+      - run: cargo fmt --manifest-path "$MANIFEST" --check
+      - run: cargo clippy --locked --manifest-path "$MANIFEST" --all-targets -- -D warnings
+      - run: cargo test --locked --manifest-path "$MANIFEST"
 
   test:
     name: Test
     needs: changes
-    # Runs unless Changes says no, so it also runs when Changes fails.
-    if: ${{ !cancelled() && needs.changes.outputs.app != 'false' }}
-    # Rust formatting and the staged-extension E2E run here; Windows runs
-    # its own platform-specific build and tests below. Not an
+    if: ${{ !cancelled() && needs.changes.outputs.macos != 'false' }}
+    # macOS runners can take half an hour to start, so this runs only for
+    # changes that need one. The staged-extension E2E runs only here. Not an
     # Intel runner: Chrome hangs in the dashboard E2E on macos-26-intel.
     runs-on: macos-26
     timeout-minutes: 20
@@ -65,7 +91,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: stable
-          components: rustfmt, clippy
+          components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/tablibrary
@@ -88,7 +114,6 @@ jobs:
             -o "$RUNNER_TEMP/tablibrary-chrome.zip"
           unzip -q "$RUNNER_TEMP/tablibrary-chrome.zip" -d "$RUNNER_TEMP"
           echo "TABLIBRARY_CHROMIUM=$RUNNER_TEMP/chrome-$platform/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing" >> "$GITHUB_ENV"
-      - run: cargo fmt --manifest-path "$MANIFEST" --check
       - run: cargo clippy --locked --manifest-path "$MANIFEST" --all-targets -- -D warnings
       - run: cargo build --locked --release --manifest-path "$MANIFEST"
       - run: cargo test --locked --manifest-path "$MANIFEST"
@@ -101,8 +126,9 @@ jobs:
     name: Test (Windows)
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.app != 'false' }}
-    # Builds, lints, and tests the cfg(windows) code paths. Formatting stays
-    # in the other jobs: Windows checkouts use CRLF line endings.
+    # The main full test: a platform that ships, with runners that start right
+    # away. Formatting stays in the Linux jobs because Windows checkouts use
+    # CRLF line endings.
     runs-on: windows-2025
     timeout-minutes: 20
     defaults:
@@ -170,7 +196,7 @@ jobs:
           deno-version: v2.x
       - run: deno lint apps/tablibrary apps/browser-extension ops/github ops/store ops/site ops/release
       - run: git ls-files -z '*.js' '*.mjs' | xargs -0 deno fmt --check
-      - run: deno test ops/github/tests
+      - run: deno test --allow-read ops/github/tests
       - run: deno test --allow-read ops/store/demo_library_test.js
       - run: deno run --allow-read --allow-write ops/site/prepare-pages.mjs
       - run: deno test --allow-read ops/site/site_test.js

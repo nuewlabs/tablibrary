@@ -24,6 +24,9 @@ if [[ "$(git rev-parse HEAD)" != "$(git rev-parse refs/remotes/origin/main)" ]];
   echo "Check out the current origin/main commit before tagging a release." >&2
   exit 1
 fi
+# A pushed tag cannot be moved or deleted, so check before tagging.
+GITHUB_REPOSITORY="$(gh repo view --json nameWithOwner --jq .nameWithOwner)" \
+  GITHUB_SHA="$(git rev-parse HEAD)" bash ops/release/check-release-ci.sh
 
 VERSION="$(bash ops/release/version.sh release)"
 if $MAJOR; then

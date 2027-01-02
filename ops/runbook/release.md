@@ -261,8 +261,8 @@ and running `signing.sh github` again.
 - Manual dispatch defaults to unsigned; selecting `sign` requests an
   environment-approved signed/notarized rehearsal without creating a release.
 - A `v*` tag must be the next release version or the next major
-  version. The release workflow checks that, and that the most recent `main`
-  push CI run for the tagged commit passed, before requesting signing approval.
+  version. The release workflow checks that, and that the most recent full CI
+  run for the tagged commit passed, before requesting signing approval.
   It builds the signed macOS artifacts and the unsigned Windows archive, adds
   GitHub build-provenance attestations, and creates a **draft** GitHub Release
   with both and one `SHA256SUMS`. If either platform fails, there is no draft.
@@ -272,18 +272,28 @@ and running `signing.sh github` again.
 
 ### Release tags
 
-After the reviewed commit passes hosted CI on `main`, check it out and run:
+Merging does not run the app tests. Start a full CI run on `main`, which tests
+macOS, Windows, and Linux:
+
+```sh
+gh workflow run ci.yml --ref main
+```
+
+Hold other merges until the tag is pushed, because the run counts only for the
+commit it tested. If the macOS job is cancelled while it waits for a runner,
+rerun it with `gh run rerun <run-id> --failed`. When the run passes, check out
+that commit and run:
 
 ```sh
 bash ops/release/tag-release.sh          # the next release version
 bash ops/release/tag-release.sh --major  # the next major version, once typed
 ```
 
-The script tags the current `origin/main` commit and pushes the tag, which
+The script refuses a commit without a passing full run. Otherwise it tags the
+current `origin/main` commit and pushes the tag, which
 starts the release workflow. Once tagged, the commit builds as that version. The [release tag ruleset](../github/rulesets/release-tags.json) blocks
 moving or deleting `v*` tags. Release immutability locks assets when a release
-is published. If CI has not finished, wait for it to pass and rerun the release
-workflow. If the tag points to the wrong commit, fix it in the next version.
+is published. If the tag points to the wrong commit, fix it in the next version.
 
 If a build job fails or is cancelled, rerun only the failed jobs. A full rerun
 builds the finished archives again, which can change their checksums:
@@ -423,7 +433,7 @@ listing.
 ## Public-release checklist
 
 - [ ] Counsel approves founder IP assignment and the contributor agreements.
-- [ ] The exact release commit passes hosted CI and dependency gates. Review
+- [ ] The exact release commit passes a full CI run and dependency gates. Review
       advisory warnings, including yanked versions, rather than treating exit
       code zero as proof that no warnings exist.
 - [ ] Signed rehearsal passes Gatekeeper and notarization verification.

@@ -112,14 +112,14 @@ Deno.test("signed release requires an explicit identity before building", async 
   assert.match(decoder.decode(result.stderr), /Set SIGNING_IDENTITY/);
 });
 
-Deno.test("release gate requires successful main push CI for the exact tagged commit", async () => {
+Deno.test("release gate requires a successful full CI run on main for the exact commit", async () => {
   const temp = await Deno.makeTempDir({ prefix: "tablibrary-ci-check-test-" });
   try {
     const sha = "0123456789abcdef0123456789abcdef01234567";
     await Deno.writeTextFile(
       join(temp, "gh"),
       `#!/bin/bash
-expected="api --method GET repos/example/tablibrary/actions/workflows/ci.yml/runs -f branch=main -f event=push -f head_sha=${sha} -F per_page=1"
+expected="api --method GET repos/example/tablibrary/actions/workflows/ci.yml/runs -f branch=main -f event=workflow_dispatch -f head_sha=${sha} -F per_page=1"
 if [[ "$*" != "$expected --jq "* ]]; then
   printf 'Unexpected CI query: %s\\n' "$*" >&2
   exit 2
@@ -150,11 +150,21 @@ printf '%s\\n' "$CI_RESULT"
 Deno.test("major releases need their version typed; other releases use the next version", async () => {
   const temp = await Deno.makeTempDir({ prefix: "tablibrary-tag-test-" });
   try {
-    const bash = async (script, input = "") => {
+    await Deno.mkdir(join(temp, "bin"));
+    await Deno.writeTextFile(
+      join(temp, "bin/gh"),
+      `#!/bin/bash
+if [[ "$1" == repo ]]; then echo example/tablibrary; else echo "$CI_RESULT"; fi
+`,
+      { mode: 0o755 },
+    );
+    const bash = async (script, input = "", ci = "success") => {
       const child = new Deno.Command("/bin/bash", {
         args: ["-c", `set -euo pipefail\n${script}`],
         cwd: temp,
         env: {
+          PATH: `${join(temp, "bin")}:${Deno.env.get("PATH")}`,
+          CI_RESULT: ci,
           SOURCE: root,
           GIT_AUTHOR_NAME: "Test",
           GIT_AUTHOR_EMAIL: "test@example.com",
@@ -182,7 +192,7 @@ Deno.test("major releases need their version typed; other releases use the next 
       git config commit.gpgsign false
       git config tag.gpgsign false
       mkdir -p ops/release apps/tablibrary apps/browser-extension/extension
-      cp "$SOURCE"/ops/release/{version,tag-release,extension-major}.sh ops/release/
+      cp "$SOURCE"/ops/release/{version,check-release-ci,tag-release,extension-major}.sh ops/release/
       cp -R "$SOURCE/apps/tablibrary/build" apps/tablibrary/build
       cp "$SOURCE/apps/browser-extension/extension/manifest.json" apps/browser-extension/extension/
       git add .
@@ -194,8 +204,8 @@ Deno.test("major releases need their version typed; other releases use the next 
       git push --quiet origin main v0.3.1
     `);
     assert(setup.success, setup.stderr);
-    const release = (args, input) =>
-      bash(`cd repo && bash ops/release/tag-release.sh ${args}`, input);
+    const release = (args, input, ci) =>
+      bash(`cd repo && bash ops/release/tag-release.sh ${args}`, input, ci);
     const tags = async () =>
       (await bash("git -C origin.git tag --list")).stdout.trim().split("\n");
 
@@ -204,6 +214,9 @@ Deno.test("major releases need their version typed; other releases use the next 
       assert(!refused.success, answer);
       assert.match(refused.stderr, /Major release cancelled/);
     }
+    const untested = await release("", "", "not found");
+    assert(!untested.success);
+    assert.match(untested.stderr, /needs a successful full CI run/);
     assert.deepEqual(await tags(), ["v0.3.1"]);
 
     const minor = await release("");
