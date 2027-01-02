@@ -224,8 +224,8 @@ Click **Logins** above your pages to see every login in Local Vault. Unlock the 
 
 - **Search** by name, username, or site in the main search box. What you type here stays out of your browser history.
 - **Filter** to logins **Without a page**, or to **API tokens & keys**.
-- **Edit a login** by clicking its row.
-- **Open a login's pages** from its **2 pages** button. You can unlink a page there too.
+- **Open a login** by clicking its row. It opens in a pane on the right: edit it under **Details**, and see, unlink, or add its pages under **Pages**.
+- **Go straight to its pages** with the **2 pages** button.
 - **Add login** saves one that does not belong to a page.
 
 Removing a page does not delete its secure note. Find it under **Secure notes without a page**, which appears when you have any, and link it to another page or delete it.

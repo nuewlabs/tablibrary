@@ -20,8 +20,6 @@ import { workspaceById } from "./workspaces.js";
 
 const MAX_SHOWN = 50;
 
-const picker = { groups: [], onPick: null, noMatch: "", busy: false };
-
 const loginName = (entry) => entry.username || entry.label || "Saved login";
 
 const pageName = (page) => page.title || page.url || "Untitled";
@@ -122,7 +120,7 @@ export function unlinkButton(entry, page) {
   return button;
 }
 
-function optionButton({ title, sub, pill, value }) {
+function optionButton({ title, sub, pill, value }, pick) {
   const item = el("li");
   const button = el("button", "vl-option");
   button.type = "button";
@@ -138,64 +136,92 @@ function optionButton({ title, sub, pill, value }) {
   return item;
 }
 
-async function pick(value) {
-  if (picker.busy) return;
-  picker.busy = true;
-  $("vl-error").textContent = "";
-  try {
-    await picker.onPick(value);
-    $("vault-link-dialog").close();
-  } catch (error) {
-    $("vl-error").textContent = error.message;
-  } finally {
-    picker.busy = false;
+/** A search box over grouped options, drawn in the elements whose IDs start
+ * with `prefix`: -filter, -list, -note, and -error. */
+export function createPicker(prefix) {
+  const part = (name) => $(`${prefix}-${name}`);
+  let picker = { groups: [], onPick: null, noMatch: "", noOptions: "" };
+  let busy = false;
+
+  async function pick(value) {
+    if (busy) return;
+    busy = true;
+    part("error").textContent = "";
+    try {
+      await picker.onPick(value);
+    } catch (error) {
+      part("error").textContent = error.message;
+    } finally {
+      busy = false;
+    }
   }
+
+  function draw() {
+    const words = part("filter").value.trim().toLowerCase().split(/\s+/)
+      .filter(Boolean);
+    const nodes = [];
+    let found = 0;
+    let shown = 0;
+    for (const { label, options } of picker.groups) {
+      const hits = options.filter((option) =>
+        words.every((word) => option.search.includes(word))
+      );
+      found += hits.length;
+      const visible = hits.slice(0, MAX_SHOWN - shown);
+      if (!visible.length) continue;
+      shown += visible.length;
+      const group = el("section", "vl-group");
+      const list = el("ul", "vl-options");
+      list.setAttribute("aria-label", label);
+      list.append(...visible.map((option) => optionButton(option, pick)));
+      group.append(el("h3", "logins-sec-label", label), list);
+      nodes.push(group);
+    }
+    part("list").replaceChildren(...nodes);
+    part("list").hidden = !shown;
+    part("note").textContent = !found
+      ? words.length ? picker.noMatch : picker.noOptions
+      : found > shown
+      ? `Showing ${shown} of ${found.toLocaleString()}. Search to narrow the list.`
+      : "";
+  }
+
+  function moveFocus(event) {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    if (!step) return;
+    const stops = [
+      part("filter"),
+      ...part("list").querySelectorAll(".vl-option"),
+    ];
+    const at = stops.indexOf(document.activeElement);
+    if (at < 0) return;
+    event.preventDefault();
+    stops[Math.max(0, Math.min(stops.length - 1, at + step))].focus();
+  }
+
+  return {
+    /** Shows `groups`, keeping what is typed in the search box. */
+    show({ placeholder, groups, noMatch, noOptions, onPick }) {
+      picker = { groups, noMatch, noOptions, onPick };
+      part("filter").placeholder = placeholder;
+      part("filter").setAttribute("aria-label", placeholder);
+      part("error").textContent = "";
+      draw();
+    },
+    clear() {
+      picker = { groups: [], onPick: null, noMatch: "", noOptions: "" };
+      part("filter").value = "";
+      part("list").replaceChildren();
+      part("note").textContent = "";
+    },
+    wire(container) {
+      part("filter").addEventListener("input", draw);
+      container.addEventListener("keydown", moveFocus);
+    },
+  };
 }
 
-function renderPicker() {
-  const words = $("vl-filter").value.trim().toLowerCase().split(/\s+/)
-    .filter(Boolean);
-  const nodes = [];
-  let found = 0;
-  let shown = 0;
-  for (const { label, options } of picker.groups) {
-    const hits = options.filter((option) =>
-      words.every((word) => option.search.includes(word))
-    );
-    found += hits.length;
-    const visible = hits.slice(0, MAX_SHOWN - shown);
-    if (!visible.length) continue;
-    shown += visible.length;
-    const group = el("section", "vl-group");
-    const list = el("ul", "vl-options");
-    list.setAttribute("aria-label", label);
-    list.append(...visible.map(optionButton));
-    group.append(el("h3", "logins-sec-label", label), list);
-    nodes.push(group);
-  }
-  $("vl-list").replaceChildren(...nodes);
-  $("vl-list").hidden = !shown;
-  $("vl-note").textContent = !found
-    ? picker.noMatch
-    : found > shown
-    ? `Showing ${shown} of ${found.toLocaleString()}. Search to narrow the list.`
-    : "";
-}
-
-function openPicker({ title, sub, placeholder, groups, noMatch, onPick }) {
-  Object.assign(picker, { groups, noMatch, onPick, busy: false });
-  $("vl-title").textContent = title;
-  $("vl-sub").textContent = sub;
-  $("vl-filter").value = "";
-  $("vl-filter").placeholder = placeholder;
-  $("vl-filter").setAttribute("aria-label", placeholder);
-  $("vl-error").textContent = "";
-  renderPicker();
-  const dlg = $("vault-link-dialog");
-  if (!dlg.open) dlg.showModal();
-  $("vl-list").scrollTop = 0;
-  $("vl-filter").focus();
-}
+const dialogPicker = createPicker("vl");
 
 const searchText = (parts) => parts.filter(Boolean).join(" ").toLowerCase();
 
@@ -219,7 +245,7 @@ function loginOption(entry) {
   };
 }
 
-function pageOption(page) {
+export function pageOption(page) {
   const library = state.workspaces.length > 1
     ? workspaceById(page.workspaceId)?.name
     : "";
@@ -242,9 +268,9 @@ export function openLoginPicker(page) {
       return;
     }
     const choices = loginChoices(vaultUiState.entries, page, savedPageIds());
-    openPicker({
-      title: "Link login",
-      sub: `To ${pageName(page)}`,
+    $("vl-sub").textContent = `To ${pageName(page)}`;
+    $("vl-filter").value = "";
+    dialogPicker.show({
       placeholder: "Search by name, username, or site…",
       groups: [
         { label: "For this site", options: choices.sameSite.map(loginOption) },
@@ -258,23 +284,29 @@ export function openLoginPicker(page) {
         },
       ],
       noMatch: "No other logins match.",
-      onPick: (entry) => linkLogin(entry, page),
+      noOptions: "No other logins to link.",
+      onPick: async (entry) => {
+        await linkLogin(entry, page);
+        $("vault-link-dialog").close();
+      },
     });
+    const dlg = $("vault-link-dialog");
+    if (!dlg.open) dlg.showModal();
+    $("vl-list").scrollTop = 0;
+    $("vl-filter").focus();
   });
 }
 
-/** Picks a saved page for `entry`. A page shows one secure note, so a note is
- * offered only pages without one. */
-export function openPagePicker(entry) {
+/** The saved pages `entry` could be linked to, for a picker. A page shows one
+ * secure note, so a note is offered only pages without one. */
+export function pagePickerOptions(entry) {
   const counts = state.credStatus?.pageCounts || {};
   const pages = (state.allTabs || []).filter((page) =>
     entry.kind !== "sensitive-note" ||
     !counts[page.libraryId]?.hasSensitiveNote
   );
   const choices = pageChoices(entry, pages, state.workspaceId);
-  openPicker({
-    title: "Link to page",
-    sub: `For ${loginName(entry)}`,
+  return {
     placeholder: "Search by title, address, or category…",
     groups: [
       {
@@ -287,31 +319,15 @@ export function openPagePicker(entry) {
       },
     ],
     noMatch: "No saved pages match.",
-    onPick: (page) => linkLogin(entry, page),
-  });
-}
-
-function moveFocus(event) {
-  const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
-  if (!step) return;
-  const stops = [
-    $("vl-filter"),
-    ...$("vl-list").querySelectorAll(".vl-option"),
-  ];
-  const at = stops.indexOf(document.activeElement);
-  if (at < 0) return;
-  event.preventDefault();
-  stops[Math.max(0, Math.min(stops.length - 1, at + step))].focus();
+    noOptions: "No other pages to link.",
+  };
 }
 
 /** Wires this feature's controls; called once at startup. */
 export function initVaultLink() {
-  $("vl-filter").addEventListener("input", renderPicker);
-  $("vault-link-dialog").addEventListener("keydown", moveFocus);
+  dialogPicker.wire($("vault-link-dialog"));
   // The close event arrives late, so the dialog may be open again by then.
   $("vault-link-dialog").addEventListener("close", (event) => {
-    if (event.target.open) return;
-    Object.assign(picker, { groups: [], onPick: null });
-    $("vl-list").replaceChildren();
+    if (!event.target.open) dialogPicker.clear();
   });
 }

@@ -4796,31 +4796,82 @@ main[data-screen="logins"] :is(
   flex: none;
   color: var(--faint);
 }
-.ctx-linked-page {
+.lp-linked {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.lp-linked:empty,
+#lp-none[hidden],
+#lp-note:empty,
+#lp-error:empty {
+  display: none;
+}
+.lp-page {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
+  padding-right: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
 }
-.ctx-linked-page .ctx-item {
+.lp-page-open {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 0 9px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-align: left;
 }
-.ctx-menu .ctx-linked-page .unlink-btn {
+.lp-page-open .login-card-sub {
+  font-weight: 400;
+}
+.lp-page-open:hover .login-card-title-text {
+  color: var(--accent);
+}
+.lp-page-open:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.lp-link-title {
+  margin: 8px 0 0;
+  font-size: 13.5px;
+  font-weight: 650;
+}
+#lp-list {
   flex: none;
-  justify-content: center;
-  height: 28px;
-  padding: 0 8px;
-  border-radius: 7px;
+  max-height: none;
+  overflow: visible;
 }
-.ctx-menu .ctx-linked-page .unlink-btn.app-pw-icon {
-  display: grid;
-  width: 28px;
-  padding: 0;
+#lp-note {
+  margin: 0;
 }
-.ctx-linked-page .ctx-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+#lp-filter {
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 13.5px;
+}
+#lp-filter:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--soft);
+  outline: 0;
+}
+#lp-unsaved {
+  align-items: center;
 }
 @media (max-width: 560px) {
   .login-filters {

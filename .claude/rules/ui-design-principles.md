@@ -111,14 +111,19 @@ paths:
   same-site matches first. Matching never spans related domains. Linking needs
   no confirmation; unlinking asks with **Confirm unlink** on the same button, as
   Delete does. Both offer **Undo** in the toast.
-- **Login editor only edits the login:** It shows no pages and no link action,
-  and saving a login never changes its links.
+- **Login pane:** A login opens from the Logins view in a right-hand pane like a
+  page's, with **Details** (its fields) and **Pages** (linked pages with unlink,
+  then a search to link another). It loads secrets only for **Details**, asks
+  before dropping unsaved changes, and empties its form on close and on lock.
+  Where another pane or dialog is already open, the same form shows in a popup.
+  Saving a login never changes its links.
 - **Logins view:** **Pages | Logins** at the start of the library selection bar
   switches the main screen; it shows only when Local Vault is set up. Logins use
   the page row layout: name, then username and site (or **No website**), then
-  an **N pages** chip whose menu opens or unlinks each page, then icon actions.
+  an **N pages** chip that opens the login's **Pages** tab, then icon actions.
   A login without a page offers the saved page on its site in that place, linked
-  in one click. Clicking a row edits the login, so rows have no edit icon. Filter chips replace the library controls, and
+  in one click. Clicking a row opens the login pane, so rows have no edit icon.
+  Filter chips replace the library controls, and
   the search box searches the view shown. Login searches never enter the address
   bar, and a locked vault shows only **Unlock**: no names, counts, or filters.
 - **Clean site tiles:** Site tiles show cached favicons or theme-adapted letter

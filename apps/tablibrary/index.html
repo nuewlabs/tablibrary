@@ -1222,7 +1222,7 @@
           <div class="dialog-actions dialog-actions-split">
             <button id="ve-delete-btn" type="button" class="button danger-subtle" hidden>Delete</button>
             <div class="dialog-actions-right">
-              <button type="button" class="button" data-close="vault-entry-dialog">Cancel</button>
+              <button id="ve-cancel" type="button" class="button" data-close="vault-entry-dialog">Cancel</button>
               <button id="ve-submit" type="submit" class="button primary">Save</button>
             </div>
           </div>
@@ -1497,6 +1497,53 @@
             <span id="logins-passkey-text"></span>
             <a id="logins-passkey-docs" target="_blank" rel="noopener noreferrer" hidden>How to set one up</a>
           </p>
+        </div>
+      </aside>
+    </div>
+
+    <div id="login-backdrop" class="notes-backdrop" hidden>
+      <aside id="login-pane" class="notes-drawer" role="dialog" aria-modal="true" aria-labelledby="lp-title">
+        <div class="notes-head">
+          <div class="notes-head-top">
+            <div class="notes-title-wrap">
+              <h2 id="lp-title" class="notes-drawer-title"></h2>
+              <p class="notes-drawer-url"><a id="lp-url" target="_blank" rel="noopener noreferrer"></a></p>
+            </div>
+            <div class="notes-head-actions">
+              <button id="lp-close" type="button" class="dialog-close" aria-label="Close login" data-tip="Close · Esc">
+                <svg class="act-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 4.2 11.8 11.8"/><path d="M11.8 4.2 4.2 11.8"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+        <div class="details-tabs" role="tablist" aria-label="Login panels">
+          <button id="lp-tab-details" class="details-tab" type="button" role="tab" aria-controls="lp-details" aria-selected="true">
+            <svg class="details-tab-icon ico-login" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.4 5.4a2.6 2.6 0 1 0 0 5.2 2.6 2.6 0 1 0 0-5.2Z"/><path d="M8 8h6"/><path d="M11.6 8v2"/><path d="M13.6 8v1.5"/></svg>
+            <span>Details</span>
+          </button>
+          <button id="lp-tab-pages" class="details-tab" type="button" role="tab" aria-controls="lp-pages" aria-selected="false">
+            <svg class="details-tab-icon ico-page" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 1.5h5l3 3v10H4Z"/><path d="M9 1.5v3h3"/><path d="M6 8h4"/><path d="M6 10.5h4"/></svg>
+            <span>Pages</span>
+            <span id="lp-tab-pages-count" class="details-tab-pill" hidden></span>
+          </button>
+        </div>
+        <div id="lp-details" class="notes-body" role="tabpanel" aria-labelledby="lp-tab-details">
+          <div id="lp-unsaved" class="notes-banner warn" role="alert" hidden>
+            <div class="notes-banner-text"><strong>You have unsaved changes.</strong></div>
+            <div class="notes-banner-actions">
+              <button id="lp-save" type="button" class="button small primary">Save</button>
+              <button id="lp-discard" type="button" class="button small">Discard</button>
+            </div>
+          </div>
+        </div>
+        <div id="lp-pages" class="notes-body" role="tabpanel" aria-labelledby="lp-tab-pages" hidden>
+          <ul id="lp-linked" class="lp-linked" aria-label="Linked pages"></ul>
+          <p id="lp-none" class="logins-empty-inline">Not linked to a page.</p>
+          <h3 id="lp-link-title" class="lp-link-title"></h3>
+          <input id="lp-filter" type="search" autocomplete="off" spellcheck="false">
+          <div id="lp-list" class="vl-list"></div>
+          <p id="lp-note" class="vault-form-hint" role="status"></p>
+          <p id="lp-error" class="form-error" role="alert"></p>
         </div>
       </aside>
     </div>
