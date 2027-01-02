@@ -11,6 +11,7 @@ import {
   SYSTEM_TARGET_VALUE,
 } from "../open-targets.js";
 import { apiRequest, save } from "./data.js";
+import { loginPaneSaved } from "./login-pane.js";
 import { el, toast } from "./dom.js";
 import {
   activeNoteTab,
@@ -322,7 +323,7 @@ export function initVaultDialogs() {
           approvedOrigins: isNote ? [] : approvedOrigins,
           matchPathPrefix: (isNote || isSecret) ? null : (rawPath || null),
         },
-        // An edit leaves links alone; the editor's page list changes those.
+        // An edit leaves links alone.
         ...(!editId && bindPageId ? { bindPageId, preferred: true } : {}),
       });
       if (res?.status) state.credStatus = res.status;
@@ -335,6 +336,7 @@ export function initVaultDialogs() {
       $("vault-entry-dialog").close();
       render();
       renderPageCredentialPanels();
+      await loginPaneSaved();
       toast(editId ? "Updated entry in Local Vault" : "Saved to Local Vault");
     } catch (error) {
       $("ve-error").textContent = error.message;

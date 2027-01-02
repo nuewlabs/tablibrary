@@ -127,7 +127,8 @@ manager. Delete it when you finish.
 
 **New in 0.5.0.** Click **Logins** above your pages to see every login in Local
 Vault, and search by name, username, or site in the main search box. Filter to
-logins **Without a page** to copy them, add a website, or link them. **Add
+logins **Without a page** to copy them, add a website, or link them. Click a
+login to edit it under **Details** or manage its links under **Pages**. **Add
 login** saves one that does not belong to a page. While the vault is locked, the
 view shows nothing about your logins, and login searches stay out of your
 browser history.

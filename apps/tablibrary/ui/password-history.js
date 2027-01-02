@@ -9,6 +9,7 @@ import { iconSvg } from "./icons.js";
 import { $ } from "./state.js";
 import {
   copyVaultSecret,
+  entryFormOpen,
   setAppPwVisible,
   setEyeToggleState,
   vaultApi,
@@ -92,9 +93,7 @@ async function toggleList() {
       `/api/vault/entries/${encodeURIComponent(entryId)}/password-history`,
       {},
     );
-    if (entryId !== historyState.entryId || !$("vault-entry-dialog").open) {
-      return;
-    }
+    if (entryId !== historyState.entryId || !entryFormOpen()) return;
     $("ve-history-list").replaceChildren(
       ...res.previousPasswords.map(buildRow),
     );

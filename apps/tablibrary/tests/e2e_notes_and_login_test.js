@@ -1937,7 +1937,7 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
       search.dispatchEvent(new Event("input"));
       document.querySelector("#logins-view .title").click();
     })()`);
-  await browser.waitFor('document.getElementById("vault-entry-dialog").open');
+  await browser.waitFor('!document.getElementById("login-backdrop").hidden');
   assert.deepEqual(
     await browser.evaluate(`({
       note: document.getElementById("ve-note").value,
@@ -1955,7 +1955,7 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
       document.getElementById("ve-form").requestSubmit();
     })()`);
   await browser.waitFor(
-    '!document.getElementById("vault-entry-dialog").open && document.getElementById("logins-view").textContent.includes("bank.example.test")',
+    'document.getElementById("logins-view").textContent.includes("bank.example.test") && document.getElementById("toast").textContent.startsWith("Updated")',
   );
   assert.equal(
     await browser.evaluate(`(async () => {
@@ -2841,15 +2841,53 @@ Deno.test("E2E (Chromium): Logins view finds, links, and hides logins", async ()
       document.getElementById("q").dispatchEvent(new KeyboardEvent("keydown",
         { key: "Enter", bubbles: true, cancelable: true }));
     })()`);
-  await browser.waitFor('document.getElementById("vault-entry-dialog").open');
+  const paneOpen = '!document.getElementById("login-backdrop").hidden';
+  const paneClosed = 'document.getElementById("login-backdrop").hidden';
+  await browser.waitFor(paneOpen);
   assert.deepEqual(
     await browser.evaluate(
-      '[document.getElementById("q").value, document.getElementById("ve-user").value, location.search]',
+      '[document.getElementById("q").value, document.getElementById("ve-user").value, document.getElementById("lp-url").href, location.search]',
     ),
-    ["grace acme", "grace", ""],
+    ["grace acme", "grace", "https://app.acme.example/in", ""],
   );
+
+  // Closing with unsaved changes asks. Esc keeps editing, and Save then closes.
+  const pressEscape = () =>
+    browser.evaluate(`document.dispatchEvent(new KeyboardEvent("keydown",
+      { key: "Escape", bubbles: true, cancelable: true }))`);
+  const unsavedHidden = () =>
+    browser.evaluate('document.getElementById("lp-unsaved").hidden');
+  await browser.evaluate('document.getElementById("ve-label").value = "Extra"');
+  await pressEscape();
+  assert.equal(await browser.evaluate(paneOpen), true);
+  assert.equal(await unsavedHidden(), false);
+  await pressEscape();
+  assert.equal(await unsavedHidden(), true);
+  await pressEscape();
+  await browser.evaluate('document.getElementById("lp-save").click()');
+  await browser.waitFor(paneClosed);
+  assert.deepEqual((await shown()).groups, [
+    ["", "Extra | grace · app.acme.example | Acme board"],
+  ]);
+  // Saving from the form keeps the pane open, and Esc then closes it freely.
   await browser.evaluate(
-    'document.getElementById("vault-entry-dialog").close()',
+    'document.querySelector("#logins-view .title").click()',
+  );
+  await browser.waitFor(paneOpen);
+  await browser.evaluate(`(() => {
+      document.getElementById("ve-label").value = "Spare";
+      document.getElementById("ve-form").requestSubmit();
+    })()`);
+  await browser.waitFor(
+    'document.getElementById("lp-title").textContent === "Spare" && document.getElementById("toast").textContent.startsWith("Updated")',
+  );
+  assert.equal(await browser.evaluate(paneOpen), true);
+  await pressEscape();
+  assert.deepEqual(
+    await browser.evaluate(`[${paneClosed},
+      document.getElementById("ve-pass").value,
+      document.activeElement.closest(".row")?.dataset.entry]`),
+    [true, "", "Spare"],
   );
 
   // Logins that match a saved page lead, and link to it in one click.
@@ -2876,16 +2914,22 @@ Deno.test("E2E (Chromium): Logins view finds, links, and hides logins", async ()
     'document.querySelectorAll("#logins-view .row").length === 3',
   );
 
-  // The pages menu unlinks after asking, and moving away cancels.
+  // The Pages tab unlinks after asking, and moving away cancels. It never
+  // loads the login's password.
   await browser.evaluate("history.back()");
   await browser.waitFor('location.pathname === "/logins"');
   await browser.emulateFocus();
-  const openPagesMenu = () =>
-    browser.evaluate('document.querySelector(".login-pages").click()');
-  await openPagesMenu();
+  await browser.evaluate('document.querySelector(".login-pages").click()');
+  await browser.waitFor(paneOpen);
+  assert.deepEqual(
+    await browser.evaluate(
+      '[document.getElementById("lp-pages").hidden, document.getElementById("lp-tab-pages-count").textContent, document.getElementById("ve-pass").value]',
+    ),
+    [false, "2", ""],
+  );
   assert.deepEqual(
     await browser.evaluate(`(() => {
-      const [first, second] = document.querySelectorAll("#ctx-menu .unlink-btn");
+      const [first, second] = document.querySelectorAll("#lp-linked .unlink-btn");
       first.click();
       const asked = first.textContent;
       second.focus();
@@ -2897,24 +2941,22 @@ Deno.test("E2E (Chromium): Logins view finds, links, and hides logins", async ()
     { asked: "Confirm unlink", cancelled: "Unlink from page" },
   );
   await browser.waitFor(
-    'document.querySelector(".login-pages").textContent === "1 page" && document.getElementById("ctx-menu").hidden',
+    'document.querySelector(".login-pages").textContent === "1 page" && document.querySelectorAll("#lp-linked li").length === 1',
   );
   await browser.evaluate(
     'document.querySelector("#toast .toast-action").click()',
   );
   await browser.waitFor(
-    'document.querySelector(".login-pages").textContent === "2 pages"',
+    'document.querySelectorAll("#lp-linked li").length === 2',
   );
-  await openPagesMenu();
-  await browser.evaluate(
-    'document.querySelector("#ctx-menu .ctx-item").click()',
-  );
+  // A linked page opens in its own pane, in place of this one.
+  await browser.evaluate('document.querySelector(".lp-page-open").click()');
   await browser.waitFor('!document.getElementById("notes-backdrop").hidden');
   assert.deepEqual(
     await browser.evaluate(
-      '[document.getElementById("notes-drawer-title").textContent, document.getElementById("page-tab-logins").getAttribute("aria-selected")]',
+      `[document.getElementById("notes-drawer-title").textContent, document.getElementById("page-tab-logins").getAttribute("aria-selected"), ${paneClosed}]`,
     ),
-    ["Acme board", "true"],
+    ["Acme board", "true", true],
   );
   await browser.evaluate('document.getElementById("notes-close-btn").click()');
   await browser.waitFor('document.getElementById("notes-backdrop").hidden');
@@ -2928,16 +2970,26 @@ Deno.test("E2E (Chromium): Logins view finds, links, and hides logins", async ()
   await browser.evaluate(
     `document.querySelector('#logins-view [aria-label="Link to page…"]').click()`,
   );
-  await browser.waitFor('document.getElementById("vault-link-dialog").open');
+  await browser.waitFor(paneOpen);
   assert.deepEqual(
     await browser.evaluate(
-      '[...document.querySelectorAll("#vl-list .login-card-title-text")].map((name) => name.textContent)',
+      '[document.activeElement.id, ...[...document.querySelectorAll("#lp-list .login-card-title-text")].map((name) => name.textContent)]',
     ),
-    ["Team wiki"],
+    ["lp-filter", "Team wiki"],
   );
   await browser.evaluate(
-    'document.getElementById("vault-link-dialog").close()',
+    'document.querySelector("#lp-list .vl-option").click()',
   );
+  await browser.waitFor(
+    'document.querySelectorAll("#lp-linked li").length === 1 && document.querySelector("#toast .toast-action") !== null',
+  );
+  await browser.evaluate(
+    'document.querySelector("#toast .toast-action").click()',
+  );
+  await browser.waitFor(
+    'document.querySelectorAll("#lp-linked li").length === 0',
+  );
+  await pressEscape();
 
   // A login can be added without a page.
   await filterBy("all");
@@ -2953,16 +3005,25 @@ Deno.test("E2E (Chromium): Logins view finds, links, and hides logins", async ()
   );
 
   // Locking leaves nothing about logins on the screen, here or after a reload.
-  await typeSearch("new.user");
+  await typeSearch("ci token");
+  await browser.evaluate(
+    'document.querySelector("#logins-view .title").click()',
+  );
+  await browser.waitFor(
+    `${paneOpen} && document.getElementById("ve-token").value !== ""`,
+  );
   const nothingShown = `(() => {
       const text = document.getElementById("main").innerHTML +
-        document.getElementById("q").value + document.title + location.href;
-      return ["Acme |", "ada", "grace", "new.user", "Spare", "Wi-Fi", "Codes"]
-        .filter((name) => text.includes(name));
+        document.getElementById("login-pane").innerHTML +
+        document.getElementById("q").value + document.title + location.href +
+        [...document.getElementById("ve-form").elements]
+          .map((field) => field.value).join(" ");
+      return ["Acme |", "ada", "grace", "CI token", "ci token", "synthetic",
+        "Spare", "Wi-Fi", "Codes"].filter((name) => text.includes(name));
     })()`;
   await browser.evaluate('document.getElementById("vault-lock-btn").click()');
   await browser.waitFor(
-    'document.querySelector("#logins-view .secure-cover") !== null',
+    `document.querySelector("#logins-view .secure-cover") !== null && ${paneClosed}`,
   );
   assert.deepEqual(await browser.evaluate(nothingShown), []);
   assert.deepEqual(await shown(), { path: "/logins", filters: [], groups: [] });
@@ -3018,19 +3079,22 @@ Deno.test("E2E (Chromium): shared categories across libraries", async () => {
     homeDir,
   });
   stack.defer(() => browser.close());
+  const openMenu = (name) =>
+    `document.body.click();
+      [...document.querySelectorAll(".card")].find((c) =>
+        c.querySelector("h2").textContent === ${JSON.stringify(name)}
+      ).querySelector(".card-menu-btn").click();`;
   const cardMenu = (name) =>
     browser.evaluate(`(() => {
-      const card = [...document.querySelectorAll(".card")].find((c) =>
-        c.querySelector("h2").textContent === ${JSON.stringify(name)}
-      );
-      card.querySelector(".card-menu-btn").click();
+      ${openMenu(name)}
       const share = document.querySelector('#ctx-menu [data-act="share"]');
       return share && share.dataset.tip;
     })()`);
-  const clickShare = () =>
-    browser.evaluate(
-      "document.querySelector('#ctx-menu [data-act=\"share\"]').click()",
-    );
+  // A page that just loaded still redraws, which closes an open menu, so the
+  // menu is opened and used in one step.
+  const clickShare = (name) =>
+    browser.evaluate(`${openMenu(name)}
+      document.querySelector('#ctx-menu [data-act="share"]').click();`);
   const categoriesOf = async () => {
     const { data } = await read();
     return data.tabs.map((tab) => tab.category);
@@ -3059,7 +3123,7 @@ Deno.test("E2E (Chromium): shared categories across libraries", async () => {
 
   // Share from the category menu, and undo it from the toast.
   assert.equal(await cardMenu("Docs"), "Share across libraries");
-  await clickShare();
+  await clickShare("Docs");
   await browser.waitFor(
     'document.querySelector("[aria-label=\\"Shared category\\"]") !== null',
   );
@@ -3069,15 +3133,14 @@ Deno.test("E2E (Chromium): shared categories across libraries", async () => {
     'document.querySelector("[aria-label=\\"Shared category\\"]") === null',
   );
   assert.equal((await read()).data.sharedCategories, undefined);
-  await cardMenu("Docs");
-  await clickShare();
+  await clickShare("Docs");
   await browser.waitFor(
     'document.querySelector("[aria-label=\\"Shared category\\"]") !== null',
   );
 
   // A second name for it, added in the list, offers the shared name.
   assert.equal(await cardMenu("Docs"), "Edit shared category");
-  await clickShare();
+  await clickShare("Docs");
   await browser.waitFor('document.getElementById("shared-cat-dialog").open');
   await browser.evaluate(`(() => {
     document.getElementById("shared-cat-others").value = "Handbook";
@@ -3085,7 +3148,7 @@ Deno.test("E2E (Chromium): shared categories across libraries", async () => {
   })()`);
   await browser.waitFor('!document.getElementById("shared-cat-dialog").open');
   assert.equal(await cardMenu("Handbook"), "Use shared name “Docs”");
-  await clickShare();
+  await clickShare("Handbook");
   await browser.waitFor(
     '![...document.querySelectorAll(".card h2")].some((h) => h.textContent === "Handbook")',
   );
@@ -3781,8 +3844,9 @@ Deno.test("E2E (Chromium): organize with copy and paste, review, and undo", asyn
     browser.evaluate(`document.getElementById("${id}").textContent`);
 
   await browser.goto(`${appServer.baseUrl}/organize`);
+  // Continue is enabled in the page itself, so wait for the counts instead.
   await browser.waitFor(
-    'document.getElementById("org-continue")?.disabled === false',
+    'document.getElementById("org-found").textContent.includes("found")',
   );
   assert.match(await text("org-found"), /1 exact duplicate found without AI/);
   // The library kept out of AI has a new page, but none is counted.

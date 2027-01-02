@@ -22,6 +22,7 @@ import {
   showIconTip,
   tipAnchor,
 } from "./icons.js";
+import { dismissLoginPane, loginPaneOpen } from "./login-pane.js";
 import { saveActiveNote, setNotesMode } from "./notes-ui.js";
 import {
   buildOpenInMenuItems,
@@ -273,10 +274,6 @@ export function openContextMenu(
       const warn = el("div", "ctx-sub-warn");
       warn.append(iconSvg("warn"), el("span", "", item.subWarn));
       scroll.append(warn);
-      continue;
-    }
-    if (item.node) {
-      scroll.append(item.node);
       continue;
     }
     if (item.actions) {
@@ -678,6 +675,14 @@ export function initMenus() {
   });
 
   document.addEventListener("keydown", (event) => {
+    if (loginPaneOpen()) {
+      if (event.key === "Escape" && !event.isComposing) {
+        event.preventDefault();
+        event.stopPropagation();
+        dismissLoginPane();
+      }
+      return;
+    }
     if (!$("notes-backdrop").hidden) {
       if (event.key === "Escape" && !event.isComposing) {
         event.preventDefault();

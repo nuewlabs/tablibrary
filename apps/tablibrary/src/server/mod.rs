@@ -253,6 +253,11 @@ const STATIC_ASSETS: &[(&str, &str, &[u8])] = &[
         include_bytes!("../../ui/login-links.js"),
     ),
     (
+        "ui/login-pane.js",
+        JS_MIME,
+        include_bytes!("../../ui/login-pane.js"),
+    ),
+    (
         "ui/logins-view.js",
         JS_MIME,
         include_bytes!("../../ui/logins-view.js"),

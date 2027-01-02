@@ -17,6 +17,7 @@ import {
   loginChoices,
   suggestedLogins,
 } from "./login-links.js";
+import { closeLoginPane, loginPaneOpen } from "./login-pane.js";
 import { forgetLoginSearch } from "./logins-view.js";
 import { activeNoteTab } from "./notes-ui.js";
 import { notesState } from "./page-editor.js";
@@ -76,9 +77,8 @@ function clearVaultUiSecrets() {
   const securePageId = secureState.pageId;
   clearSecureNote();
   secureState.pageId = securePageId;
-  $("ve-pass").value = "";
-  $("ve-totp").value = "";
-  $("ve-note").value = "";
+  closeLoginPane({ discard: true });
+  blankEntryForm();
   $("vault-entry-dialog").close();
   $("vault-deleted-dialog").close();
   $("vault-link-dialog").close();
@@ -421,6 +421,58 @@ export function updateVeFormFields() {
   $("ve-note-label").placeholder = `Optional — defaults to "${fallback}"`;
 }
 
+/** Whether the entry form is on screen, in its dialog or the login pane. */
+export const entryFormOpen = () =>
+  $("vault-entry-dialog").open || loginPaneOpen();
+
+/** Empties the entry form, so no secret stays in the page. */
+export function blankEntryForm() {
+  for (const field of $("ve-form").elements) {
+    if (field.tagName !== "BUTTON") field.value = "";
+  }
+  $("ve-kind").value = "login";
+  $("ve-form").dataset.hasNote = "";
+  delete $("ve-form").dataset.draftId;
+  setPasswordHistory();
+  $("ve-error").textContent = "";
+  $("ve-entropy").hidden = true;
+  vaultUiState.confirmDeleteArmed = false;
+  $("ve-delete-btn").textContent = "Delete";
+  setAppPwVisible($("ve-pass"), $("ve-toggle-pw"), false, "password");
+}
+
+/** Fills the entry form with a saved entry, secrets included. */
+export async function fillEntryForm(entryId, defaultPageId = "") {
+  const { entry: full } = await vaultApi(
+    `/api/vault/entries/${encodeURIComponent(entryId)}/reveal`,
+    {},
+  );
+  blankEntryForm();
+  const summary = vaultUiState.entries.find((e) => e.id === entryId);
+  $("ve-id").value = full.id;
+  $("ve-kind").value = full.kind || "login";
+  $("ve-label").value = full.label || "";
+  $("ve-note-label").value = full.label || "";
+  $("ve-user").value = full.username || "";
+  $("ve-pass").value = full.password || "";
+  setPasswordHistory(full.id, full.previousPasswordCount || 0);
+  $("ve-totp").value = full.totp || "";
+  $("ve-token").value = full.kind === "api-token" ? full.secret || "" : "";
+  $("ve-key").value = full.kind === "ssh-key" ? full.secret || "" : "";
+  $("ve-note").value = full.secureNote || "";
+  $("ve-form").dataset.hasNote = full.secureNote ? "1" : "";
+  $("ve-url").value = full.loginUrl || full.approvedOrigins?.[0] || "";
+  $("ve-path").value = full.matchPathPrefix || "";
+  $("ve-page").value = defaultPageId || summary?.linkedPageIds?.[0] || "";
+  $("ve-context-sub").hidden = true;
+  $("ve-title").textContent = `Edit ${full.label}`;
+  $("ve-submit").textContent = "Save changes";
+  $("ve-delete-btn").hidden = false;
+  // A login without a site can't fill, so its editor shows where to add one.
+  setVeAdvOpen(full.kind === "login" && !$("ve-url").value);
+  updateVeFormFields();
+}
+
 export async function openVaultEntryDialog({
   kind = "login",
   entryId = null,
@@ -434,66 +486,20 @@ export async function openVaultEntryDialog({
     });
     return;
   }
-  delete $("ve-form").dataset.draftId;
-  $("ve-error").textContent = "";
-  $("ve-entropy").hidden = true;
-  vaultUiState.confirmDeleteArmed = false;
-  $("ve-delete-btn").textContent = "Delete";
-  setAppPwVisible($("ve-pass"), $("ve-toggle-pw"), false, "password");
-
   if (entryId) {
     try {
-      const res = await vaultApi(
-        `/api/vault/entries/${encodeURIComponent(entryId)}/reveal`,
-        {},
-      );
-      const full = res.entry;
-      const summary = vaultUiState.entries.find((e) => e.id === entryId);
-      const resolvedPageId = defaultPageId || summary?.linkedPageIds?.[0] || "";
-      $("ve-id").value = full.id;
-      $("ve-kind").value = full.kind || "login";
-      $("ve-label").value = full.label || "";
-      $("ve-note-label").value = full.label || "";
-      $("ve-user").value = full.username || "";
-      $("ve-pass").value = full.password || "";
-      setPasswordHistory(full.id, full.previousPasswordCount || 0);
-      $("ve-totp").value = full.totp || "";
-      $("ve-token").value = full.kind === "api-token" ? full.secret || "" : "";
-      $("ve-key").value = full.kind === "ssh-key" ? full.secret || "" : "";
-      $("ve-note").value = full.secureNote || "";
-      $("ve-form").dataset.hasNote = full.secureNote ? "1" : "";
-      $("ve-url").value = full.loginUrl || full.approvedOrigins?.[0] || "";
-      $("ve-path").value = full.matchPathPrefix || "";
-      $("ve-page").value = resolvedPageId;
-      $("ve-context-sub").hidden = true;
-      $("ve-title").textContent = `Edit ${full.label}`;
-      $("ve-submit").textContent = "Save changes";
-      $("ve-delete-btn").hidden = false;
-      // A login without a site can't fill, so its editor shows where to add one.
-      setVeAdvOpen(full.kind === "login" && !$("ve-url").value);
-      updateVeFormFields();
+      await fillEntryForm(entryId, defaultPageId);
     } catch (error) {
       toast(error.message);
       return;
     }
   } else {
-    $("ve-id").value = "";
-    setPasswordHistory();
+    blankEntryForm();
     $("ve-kind").value = kind;
-    $("ve-label").value = "";
-    $("ve-note-label").value = "";
-    $("ve-user").value = "";
-    $("ve-pass").value = "";
-    $("ve-totp").value = "";
-    $("ve-token").value = "";
-    $("ve-key").value = "";
-    $("ve-note").value = "";
-    $("ve-form").dataset.hasNote = "";
     const httpsDefault = defaultUrl && defaultUrl.startsWith("https://")
       ? defaultUrl
       : "";
     $("ve-url").value = httpsDefault;
-    $("ve-path").value = "";
     $("ve-page").value = defaultPageId;
     const pageTitle = savedPageTitle(defaultPageId);
     $("ve-context-sub").textContent = `For ${pageTitle.slice(0, 56)}`;
@@ -603,8 +609,8 @@ export function buildAppVaultCard(entry, pageTab) {
 }
 
 /** Icon buttons for one vault entry. On a page's own list (`pageTab`) it can
- * be edited and unlinked. In the Logins view, where its row opens the editor,
- * `onLink` picks a page for it. */
+ * be edited and unlinked. In the Logins view, where its row opens the login
+ * pane, `onLink` picks a page for it. */
 export function entryActions(entry, { pageTab = null, onLink = null } = {}) {
   const isSecret = isDeveloperSecretKind(entry.kind);
   const isNote = entry.kind === "sensitive-note";

@@ -92,18 +92,36 @@ login in Local Vault and is searched with the same search box. It replaces the
   Line 2 is the username and site, or **No website**. The name leads because one
   email address is often the username on many sites. A page's own list leads with
   the username, since the page already names the site.
-- **2 pages** opens a menu of the linked pages. Choosing one opens its page pane
-  on the **Logins** tab. Each has an unlink button that asks to confirm.
+- **2 pages** opens the login pane (5.3) on its **Pages** tab.
 - A login without a page names the saved page on its site in place of **No
   page**, and one click links it, with **Undo**. Several matches read **3
-  matching pages** and open the picker. A match needs the exact HTTPS origin.
+  matching pages** and open the **Pages** tab. A match needs the exact HTTPS origin.
 - Actions are the copy buttons on a page's login cards, plus **Link to page…**.
-- Clicking a row, or `Enter` on it, opens **Edit login**, so there is no edit
+- Clicking a row, or `Enter` on it, opens the login pane, so there is no edit
   icon.
-- **Linked pages** leaves the login editor, which then holds only the login's
-  own fields.
 
-### 5.3 Search
+### 5.3 Login pane
+
+A login opens in a pane on the right, as a page does, with two tabs:
+
+- **Details** holds the login's fields, with **Save changes**, **Cancel**, and
+  **Delete**.
+- **Pages** lists the linked pages, each with an unlink button that asks to
+  confirm, above a search box that links another. Choosing a linked page opens
+  its page pane in place of this one. The link icon on a row opens this tab with
+  the search box focused.
+
+The header's address opens the site in the browser profile of a page the login
+is linked to. Closing with unsaved changes asks to **Save** or **Discard**;
+**Cancel** discards. Links apply at once and offer **Undo**.
+
+The pane loads the login's secrets only when **Details** is shown, and empties
+the form when it closes or the vault locks.
+
+**Add login**, **Password health**, and editing from a page's pane keep the
+popup, because a second pane would cover the first. Both use one form.
+
+### 5.4 Search
 
 - The search box searches the current view, and its placeholder names it.
 - Every word must match the username, label, or a site address.
@@ -112,19 +130,19 @@ login in Local Vault and is searched with the same search box. It replaces the
   stay.
 - Switching views clears the search.
 
-### 5.4 Privacy and locking
+### 5.5 Privacy and locking
 
 - While locked, the view shows only **Unlock**. Names, sites, counts, and
   filters stay hidden, including the logins that page cards may show while
   locked.
-- Locking, including the idle timeout, clears the list and the search text at
-  once.
+- Locking, including the idle timeout, clears the list, the search text, and an
+  open login at once.
 - **A login search never enters the address bar.** Page searches are written to
   `?q=`, where browser history keeps them. A username must not be.
 - The list comes from the existing entries endpoint, which never returns
   passwords or secret text.
 
-### 5.5 Address and entry points
+### 5.6 Address and entry points
 
 | From | Opens |
 | :--- | :--- |
@@ -140,7 +158,7 @@ because the filter is one click away in the view. Typing it in Commands finds
 Both addresses are added to the dashboard routes the server answers. Nothing
 else changes in the server, and nothing changes in storage.
 
-### 5.6 Names
+### 5.7 Names
 
 The **Logins** quick filter for pages becomes **Has login**, so that **Logins**
 means one thing. `is:login` keeps working.
@@ -150,7 +168,8 @@ means one thing. `is:login` keeps working.
 - The **Logins without a page** dialog and its module.
 - **Linked pages** in the login editor.
 
-The link picker, **Undo**, and **Confirm unlink** are kept and reused.
+The link picker, **Undo**, and **Confirm unlink** are kept and reused. The link
+picker's popup stays for **Link login** in a page's pane.
 
 ## 7. Checks
 

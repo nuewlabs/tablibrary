@@ -7,11 +7,12 @@
 
 import { syncWorkspaceSelection } from "./data.js";
 import { count, el, toast } from "./dom.js";
+import { openLoginPane } from "./login-pane.js";
 import { hideIconTip, iconSvg } from "./icons.js";
 import { LOGIN_FILTERS, loginList } from "./login-links.js";
-import { closeContextMenus, openContextMenu } from "./menus.js";
+import { closeContextMenus } from "./menus.js";
 import { resetPageOrderState } from "./ordering.js";
-import { openPageDetails, renderVaultLockButton } from "./page-pane.js";
+import { renderVaultLockButton } from "./page-pane.js";
 import { siteTile } from "./page-rows.js";
 import {
   closeSuggest,
@@ -23,7 +24,7 @@ import { render, select, updateSearchPlaceholder } from "./render.js";
 import { syncUrl } from "./routing.js";
 import { highlight, isCommandMode } from "./search.js";
 import { $, state } from "./state.js";
-import { linkLogin, openPagePicker, unlinkButton } from "./vault-link.js";
+import { linkLogin } from "./vault-link.js";
 import {
   credentialPill,
   entryActions,
@@ -174,24 +175,8 @@ export function renderScreen() {
   $("q").setAttribute("aria-controls", logins ? "logins-view" : "results");
 }
 
-function linkedPageItem(entry, page, opener) {
-  const row = el("div", "ctx-linked-page");
-  const open = el("button", "ctx-item");
-  open.type = "button";
-  open.setAttribute("role", "menuitem");
-  const glyph = el("span", "ctx-glyph");
-  glyph.append(iconSvg("page"));
-  open.append(glyph, el("span", "ctx-label", page.title || page.url));
-  open.addEventListener("click", () => {
-    closeContextMenus();
-    openPageDetails(page, { panel: "logins", opener });
-  });
-  row.append(open, unlinkButton(entry, page));
-  return { node: row };
-}
-
 /** Offers the saved pages on the site of a login without a page: one click
- * links a single match, and several open the picker. */
+ * links a single match, and several open the login's Pages tab. */
 function matchChip(entry, matches) {
   const [page] = matches;
   const single = matches.length === 1;
@@ -208,7 +193,7 @@ function matchChip(entry, matches) {
   );
   chip.addEventListener("click", async () => {
     if (!single) {
-      openPagePicker(entry);
+      openLoginPane(entry, { tab: "pages" });
       return;
     }
     chip.disabled = true;
@@ -227,22 +212,10 @@ function pagesChip(entry, pages, matches) {
   if (!pages.length) return el("span", "login-no-page", "No page");
   const chip = el("button", "row-ind login-pages");
   chip.type = "button";
-  chip.setAttribute("aria-haspopup", "menu");
-  chip.setAttribute("aria-expanded", "false");
   chip.dataset.tip = "Linked pages";
   chip.append(iconSvg("page"), el("span", "", count(pages.length, "page")));
-  chip.addEventListener("click", (event) => {
-    event.stopPropagation();
-    openContextMenu(chip, [
-      { heading: "Linked pages" },
-      ...pages.map((page) => linkedPageItem(entry, page, chip)),
-    ], { isList: true, align: "left" });
-  });
+  chip.addEventListener("click", () => openLoginPane(entry, { tab: "pages" }));
   return chip;
-}
-
-function editEntry(entry) {
-  openVaultEntryDialog({ kind: entry.kind, entryId: entry.id });
 }
 
 function loginRow({ entry, pages, matches }, index, terms) {
@@ -255,6 +228,7 @@ function loginRow({ entry, pages, matches }, index, terms) {
   row.id = `row-${index}`;
   row.setAttribute("role", "option");
   row.dataset.index = String(index);
+  row.dataset.entry = entry.id;
 
   const lead = el("span", "lead");
   lead.append(siteTile(site || name));
@@ -263,7 +237,7 @@ function loginRow({ entry, pages, matches }, index, terms) {
   title.type = "button";
   title.setAttribute("aria-label", `Edit ${name}`);
   title.append(highlight(name, terms));
-  title.addEventListener("click", () => editEntry(entry));
+  title.addEventListener("click", () => openLoginPane(entry));
   const titleLine = el("div", "title-line");
   titleLine.append(title);
   const pill = credentialPill(entry.kind);
@@ -287,7 +261,7 @@ function loginRow({ entry, pages, matches }, index, terms) {
   const body = el("div", "body");
   body.append(titleLine, meta);
   const actions = entryActions(entry, {
-    onLink: () => openPagePicker(entry),
+    onLink: () => openLoginPane(entry, { tab: "pages", focusSearch: true }),
   });
   actions.classList.add("row-actions");
   row.append(lead, body, actions);
@@ -295,7 +269,7 @@ function loginRow({ entry, pages, matches }, index, terms) {
   row.addEventListener("click", (event) => {
     if (event.target.closest("button")) return;
     select(index, false);
-    editEntry(entry);
+    openLoginPane(entry);
   });
   row.addEventListener("mousemove", () => {
     if (state.selected !== index) select(index, false);
@@ -420,7 +394,7 @@ export function renderLogins() {
 
 export function openSelectedLogin() {
   const entry = view.rows[state.selected];
-  if (entry) editEntry(entry);
+  if (entry) openLoginPane(entry);
 }
 
 /** Wires this feature's controls; called once at startup. */

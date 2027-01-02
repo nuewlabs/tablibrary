@@ -203,8 +203,8 @@ Use an explicit association, not a password field attached to a URL.
   reverses it.
 - Unlinking keeps the login in the vault, but asks to confirm as Delete does,
   then offers **Undo**.
-- The login editor shows no pages, because the page and the Logins view already
-  do. Saving a login leaves its links and preferred pages as they are.
+- A login's own pane lists its pages on a tab apart from its fields. Saving a
+  login leaves its links and preferred pages as they are.
 
 ### 4.4 Opening is not filling
 
