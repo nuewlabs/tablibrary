@@ -2,7 +2,7 @@
 
 - **ID:** `and.261127.release-distribution`
 - **Status:** Accepted
-- **Date:** 2026-11-27
+- **Date:** 2026-11-27, release pipeline updated 2027-01-02
 - **Deciders:** Product owner
 - **Scope:** repository root, `apps/tablibrary`, `apps/browser-extension`, `.github/workflows`
 
@@ -245,16 +245,40 @@ bare executables cannot carry stapled notarization tickets.
 
 ### 4.7 Release pipeline
 
-- `.github/workflows/release.yml` runs on a `v*` tag. Its Windows job is in
-  [Windows Distribution](./and.261230.windows-distribution.md); its macOS job
-  calls `ops/release/dist-macos.sh --sign --notarize`, verifies the artifacts,
-  adds build-provenance attestations, and creates a draft GitHub Release for
-  owner review. The tag must be the next release version or the next major
-  version.
-- The `macos-release` environment holds signing secrets and requires owner
-  approval. Pull requests and unsigned manual rehearsals do not use secrets.
-- A signed manual rehearsal does not create a GitHub Release. Repository
-  visibility and release publication remain separate owner actions.
+The owner starts `.github/workflows/release.yml` by hand on `main`. It builds
+each platform once, tests what it built, and leaves a draft. Publishing the
+draft creates the `v*` tag.
+
+1. **Start.** A major release needs its version typed into the workflow's form;
+   any other release leaves that field empty.
+2. **Check.** The workflow computes the version. It stops before building if
+   that version already has a tag or a draft.
+3. **Build and test,** in one job per platform:
+   - Run the Rust tests, then build and package once. The macOS job calls
+     `ops/release/dist-macos.sh --sign --notarize`; the Windows job is in
+     [Windows Distribution](./and.261230.windows-distribution.md).
+   - Run the browser tests against the packaged program: the one in the CLI
+     archive on macOS, and the one in the ZIP on Windows. The app in the DMG is
+     a signed copy of the same build, and `verify-macos.sh` checks it.
+   - The macOS job deletes the signing credentials before those tests start.
+   - Add build-provenance attestations only after the tests pass.
+4. **Draft.** When both platforms pass, create a draft GitHub Release that points
+   at the tested commit.
+5. **Publish.** The owner completes the manual checklist and publishes.
+
+- **A failed attempt uses up no version,** because no tag exists yet. To abandon
+  a finished build, delete its draft.
+- **Other merges can continue.** The draft names its commit, so `main` may move
+  on while a release is prepared.
+- **Provenance names the commit, not the tag,** because the tag does not exist
+  during the build. Verify with `--source-ref refs/heads/main` and
+  `--source-digest <commit>`.
+- **Rehearsals stay unsigned.** Packaging pull requests run them, and so does
+  starting the workflow on another branch. They never see secrets or create a
+  draft. A release run replaces the signed rehearsal.
+- The `macos-release` environment holds signing secrets, requires owner approval,
+  and accepts only `main`.
+- Repository visibility and release publication remain separate owner actions.
 - The workflow generates a Homebrew formula and cask proposal from verified
   artifact checksums. Publishing the tap requires a public release and owner
   review.
@@ -368,6 +392,8 @@ None.
 | A stale LaunchAgent remains after the app is trashed | Medium | `PathState` stops restarts; the guide covers Login Items; adopt `SMAppService` if this shows up in support. |
 | Changing the unpacked `key` changes existing developer extension IDs | High, once | The `?import=chrome&ext=<id>` handoff re-registers the new ID on next import. |
 | Old app with a newer store extension | Medium | Message handlers ignore unknown fields; `TAB_LIBRARY_PING` reports the version so the dashboard can prompt for an app update. |
+| A macOS-only problem in shared code first appears in the release run | Medium | No tag exists yet, so fix it and start again. A full CI run can be started on any branch that looks risky. |
+| The Intel half of the universal Mac program is not run by any test | Low | The hosted Macs are Apple Silicon. `verify-macos.sh` checks that both halves are present and signed. |
 
 ## 8. Related Records
 

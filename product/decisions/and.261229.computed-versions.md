@@ -2,7 +2,8 @@
 
 - **ID:** `and.261229.computed-versions`
 - **Status:** Implemented
-- **Date:** 2026-12-29, release rule updated 2026-12-30
+- **Date:** 2026-12-29, release rule updated 2026-12-30, release tags updated
+  2027-01-02
 - **Deciders:** Product owner
 - **Scope:** `apps/tablibrary`, `apps/browser-extension`, `ops/release`,
   `.github/workflows`
@@ -47,7 +48,9 @@ its pull request.
 | The release, when none did | The same as its build |
 
 Tagging a commit gives it the tag's version, so the release build of the commit
-that tested as 0.3.32 reports 0.4.0.
+that tested as 0.3.32 reports 0.4.0. The release workflow builds before the real
+tag exists, so it adds the tag to its own clone and never pushes it. Publishing
+the release creates the tag on GitHub, at the same commit.
 
 **Extension:** it has no release tags to count from, so each merge applies in
 order: a `feat` title raises the minor and resets the patch, and any other
@@ -55,10 +58,10 @@ title raises the patch.
 
 | Component | Base version | Major release |
 | :--- | :--- | :--- |
-| App | Highest `v*` tag reachable from the commit | `ops/release/tag-release.sh --major` tags the commit |
+| App | Highest `v*` tag reachable from the commit | The owner types the version when starting the release workflow |
 | Extension | `version` in `manifest.json`, from the commit that set it | `ops/release/extension-major.sh` edits `manifest.json` for a pull request |
 
-Both major-release scripts continue only after the person types the new
+Both kinds of major release continue only after the person types the new
 version. The extension's base is its manifest because app release tags do not
 carry its version, and the stores never accept a lower one. It counts every
 merge, including those that leave the extension unchanged.
@@ -79,8 +82,8 @@ merge, including those that leave the extension unchanged.
 
 - The `PR title` workflow fails a pull request to `main` whose title has no
   change type, and the `main` ruleset requires it.
-- The release workflow refuses a `v*` tag that is neither the computed version
-  of the next release nor the next major version.
+- The release workflow refuses a typed version that is neither the computed
+  version of the next release nor the next major version.
 - A shallow clone, or one without release tags, cannot be counted. Release
   scripts then fail. A source build, such as one from a downloaded archive,
   warns and reports `0.0.0`.
@@ -93,6 +96,7 @@ merge, including those that leave the extension unchanged.
 | Each pull request edits the version | Open pull requests conflict with each other, and the number is easy to forget. |
 | CI run number as the patch | Differs between reruns and cannot be reproduced locally. |
 | Labels mark features | Labels are not in git history, so a local build could not read them. |
+| Push the tag first, then build | A failed build uses up the version, because a pushed `v*` tag cannot be moved or deleted. |
 
 ## 4. Consequences
 
