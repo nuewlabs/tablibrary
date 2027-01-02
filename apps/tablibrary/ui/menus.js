@@ -275,6 +275,10 @@ export function openContextMenu(
       scroll.append(warn);
       continue;
     }
+    if (item.node) {
+      scroll.append(item.node);
+      continue;
+    }
     if (item.actions) {
       const row = el("div", "ctx-actions");
       for (const action of item.actions) {
@@ -652,6 +656,11 @@ export function initMenus() {
     }
     state.suggestIndex = -1;
     state.selected = 0;
+    if (state.screen === "logins") {
+      render();
+      openSuggest();
+      return;
+    }
     let catAdded = false;
     let libAdded = false;
     if (/\s$/.test(state.query) && !operatorContext()) {

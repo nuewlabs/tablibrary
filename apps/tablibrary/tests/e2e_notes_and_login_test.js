@@ -1823,13 +1823,14 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
     })()`);
   assert.deepEqual(await vaultCommands(""), [
     "Lock Local Vault",
-    "Logins without a page…",
+    "All logins",
     "Password health…",
     "Import logins from CSV…",
     "Vault & Logins settings…",
   ]);
   assert.deepEqual(await vaultCommands("export"), ["Export logins to CSV…"]);
   assert.deepEqual(await vaultCommands("backup"), ["Back up Local Vault now"]);
+  assert.deepEqual(await vaultCommands("without a page"), ["All logins"]);
   assert.deepEqual(await vaultCommands("deleted"), [
     "Recently deleted vault items…",
   ]);
@@ -1901,7 +1902,7 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
     'document.getElementById("vault-import-dialog").close()',
   );
   // KeePass logins without a website import, and stay findable and editable
-  // through the list of logins without a page.
+  // in the Logins view.
   await browser.evaluate(`(async () => {
       (await import("/ui/vault-import.js")).openVaultImportDialog();
     })()`);
@@ -1929,14 +1930,12 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
   await browser.evaluate(
     'document.querySelector("#toast .toast-action").click()',
   );
-  await browser.waitFor(
-    'document.getElementById("vault-unlinked-dialog").open',
-  );
+  await browser.waitFor('location.pathname === "/logins/without-page"');
   await browser.evaluate(`(() => {
-      const filter = document.getElementById("vn-filter");
-      filter.value = "synthetic bank";
-      filter.dispatchEvent(new Event("input"));
-      document.querySelector('#vn-list [aria-label="Edit login"]').click();
+      const search = document.getElementById("q");
+      search.value = "synthetic bank";
+      search.dispatchEvent(new Event("input"));
+      document.querySelector("#logins-view .title").click();
     })()`);
   await browser.waitFor('document.getElementById("vault-entry-dialog").open');
   assert.deepEqual(
@@ -1944,13 +1943,11 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
       note: document.getElementById("ve-note").value,
       noteHidden: document.getElementById("ve-note-wrap").hidden,
       urlHidden: document.getElementById("ve-adv-box").hidden,
-      pagesHidden: document.getElementById("ve-pages").hidden,
     })`),
     {
       note: "Ask for Ada",
       noteHidden: false,
       urlHidden: false,
-      pagesHidden: true,
     },
   );
   await browser.evaluate(`(() => {
@@ -1958,60 +1955,7 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
       document.getElementById("ve-form").requestSubmit();
     })()`);
   await browser.waitFor(
-    '!document.getElementById("vault-entry-dialog").open && document.getElementById("vn-list").textContent.includes("bank.example.test")',
-  );
-  await browser.evaluate(`(() => {
-      document.querySelector('#vn-list [aria-label="Link to page…"]').click();
-      document.querySelector("#vl-list .vl-option").click();
-    })()`);
-  await browser.waitFor(
-    '!document.getElementById("vault-link-dialog").open && document.getElementById("vn-list").children.length === 0',
-  );
-  // The editor of a linked login lists its pages. Unlinking there applies at
-  // once and leaves unsaved fields alone.
-  await browser.evaluate(`(async () => {
-      const ui = await import("/ui/vault-ui.js");
-      const entry = ui.vaultUiState.entries.find((e) => e.username === "kp.user");
-      await ui.openVaultEntryDialog({ entryId: entry.id });
-      document.getElementById("ve-user").value = "unsaved.user";
-    })()`);
-  assert.equal(
-    await browser.evaluate(
-      'document.getElementById("ve-pages").hidden ? 0 : document.querySelectorAll("#ve-pages-list li").length',
-    ),
-    1,
-  );
-  // Unlinking asks first, and moving away from the button cancels it. The
-  // kit's tab is in front, so focus has to be emulated here.
-  await browser.emulateFocus();
-  assert.deepEqual(
-    await browser.evaluate(`(() => {
-      const unlink = document.querySelector("#ve-pages-list .unlink-btn");
-      unlink.click();
-      const asked = unlink.textContent;
-      document.getElementById("ve-user").focus();
-      const cancelled = unlink.dataset.tip;
-      unlink.click();
-      unlink.click();
-      return { asked, cancelled };
-    })()`),
-    { asked: "Confirm unlink", cancelled: "Unlink from page" },
-  );
-  await browser.waitFor(
-    '!document.getElementById("ve-pages").hidden && document.querySelectorAll("#ve-pages-list li").length === 0 && document.querySelector("#ve-pages-status button") !== null',
-  );
-  await browser.evaluate(
-    'document.querySelector("#ve-pages-status button").click()',
-  );
-  await browser.waitFor(
-    'document.querySelectorAll("#ve-pages-list li").length === 1',
-  );
-  assert.equal(
-    await browser.evaluate('document.getElementById("ve-user").value'),
-    "unsaved.user",
-  );
-  await browser.evaluate(
-    'document.getElementById("vault-entry-dialog").close()',
+    '!document.getElementById("vault-entry-dialog").open && document.getElementById("logins-view").textContent.includes("bank.example.test")',
   );
   assert.equal(
     await browser.evaluate(`(async () => {
@@ -2022,12 +1966,10 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
       const gone = await vaultApi("/api/vault/entries/" + entry.id + "/delete", {});
       (await import("/ui/state.js")).state.credStatus = gone.status;
       await refreshVaultEntriesInApp();
-      (await import("/ui/render.js")).render();
-      document.getElementById("vault-unlinked-dialog").close();
-      return [res.entry.secureNote, entry.linkedPageIds.length,
-        entry.approvedOrigins[0]].join("|");
+      document.getElementById("screen-pages").click();
+      return [res.entry.secureNote, entry.approvedOrigins[0]].join("|");
     })()`),
-    "Ask for Ada|1|https://bank.example.test",
+    "Ask for Ada|https://bank.example.test",
   );
   // A saved login for the page's site is offered on the page, and can be
   // linked, unlinked, and undone from there.
@@ -2141,72 +2083,9 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
   await unlinkSpare();
   await browser.waitFor('document.querySelector(".login-suggestion") !== null');
   assert.equal(await linkedPages(), 0);
-  // From the login's side: logins with a saved page on their site lead, and
-  // every one is linked the same way.
   await browser.evaluate(`(async () => {
-      const { vaultApi } = await import("/ui/vault-ui.js");
-      await vaultApi("/api/vault/entries/upsert", {
-        entry: {
-          id: "loose-login", kind: "login", label: "A Wi-Fi", username: "guest",
-          password: "v9$Lq2!rX7@pZ4&kM1^w",
-        },
-      });
-      document.getElementById("vault-unlinked-open").click();
-    })()`);
-  await browser.waitFor(
-    'document.getElementById("vault-unlinked-dialog").open',
-  );
-  const unlinkedGroups = () =>
-    browser.evaluate(`({
-      count: document.getElementById("vn-count").textContent,
-      groups: [...document.querySelectorAll("#vn-list section")].map((group) => [
-        group.querySelector("h3")?.textContent ?? "",
-        ...[...group.querySelectorAll(".login-card-meta")].map((m) =>
-          [...m.children].map((line) => line.textContent).join(" | ")
-        ),
-      ]),
-    })`);
-  const mockHost = new URL(mockServers.httpsOrigin).hostname;
-  assert.deepEqual(await unlinkedGroups(), {
-    count: "2 logins",
-    groups: [
-      ["Matches a saved page", `spare.user | Spare · ${mockHost}`],
-      ["Other logins", "guest | A Wi-Fi · No website"],
-    ],
-  });
-  const linkFromList = async () => {
-    await browser.evaluate(`(() => {
-      document.querySelector('#vn-list [aria-label="Link to page…"]').click();
-    })()`);
-    await browser.waitFor('document.getElementById("vault-link-dialog").open');
-    assert.equal(
-      await browser.evaluate(`(() => {
-        const label = document.querySelector("#vl-list h3").textContent;
-        document.querySelector("#vl-list .vl-option").click();
-        return label;
-      })()`),
-      "On this login's site",
-    );
-    await browser.waitFor(
-      '!document.getElementById("vault-link-dialog").open && document.getElementById("vn-count").textContent === "1 login"',
-    );
-    assert.equal(await linkedPages(), 1);
-  };
-  await linkFromList();
-  // With nothing matching, the list needs no headings.
-  assert.deepEqual((await unlinkedGroups()).groups, [
-    ["", "guest | A Wi-Fi · No website"],
-  ]);
-  await browser.evaluate('document.querySelector("#vn-status button").click()');
-  await browser.waitFor(
-    'document.getElementById("vn-count").textContent === "2 logins" && document.getElementById("vn-status").textContent === "Link removed"',
-  );
-  await linkFromList();
-  await browser.evaluate(`(async () => {
-      document.getElementById("vault-unlinked-dialog").close();
       const { vaultApi, refreshVaultEntriesInApp, renderPageCredentialPanels } =
         await import("/ui/vault-ui.js");
-      await vaultApi("/api/vault/entries/loose-login/delete", {});
       const gone = await vaultApi("/api/vault/entries/spare-login/delete", {});
       (await import("/ui/state.js")).state.credStatus = gone.status;
       await refreshVaultEntriesInApp();
@@ -2837,6 +2716,268 @@ Deno.test("E2E (Chromium): dashboard Notes & Logins persistence", async () => {
     persistedPinState.data.workspaces.find((w) => w.id === "beta")
       .pinnedCategories,
     ["Ops"],
+  );
+});
+
+Deno.test("E2E (Chromium): Logins view finds, links, and hides logins", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { homeDir, profileDir, appServer, chromePath } = await fixture(
+    stack,
+    true,
+  );
+  const browser = await launchHeadlessChrome(chromePath, profileDir, {
+    homeDir,
+  });
+  stack.defer(() => browser.close());
+  const libraryUrl = `${appServer.baseUrl}/api/library`;
+  const { data, version, token } = await fetch(libraryUrl).then((res) =>
+    res.json()
+  );
+  const workspaceId = data.workspaces[0].id;
+  const page = (libraryId, title, url) => ({
+    libraryId,
+    workspaceId,
+    groupId: -1,
+    title,
+    url,
+    category: "Work",
+    tags: [],
+  });
+  data.tabs = [
+    page("board", "Acme board", "https://app.acme.example/board"),
+    page("wiki", "Team wiki", "https://wiki.example.test/"),
+  ];
+  const seeded = await fetch(libraryUrl, {
+    method: "PUT",
+    headers: { "X-Library-Token": token, "Content-Type": "application/json" },
+    body: JSON.stringify({ data, version }),
+  });
+  assert.equal(seeded.status, 200, await seeded.text());
+
+  await browser.goto(`${appServer.baseUrl}/`);
+  await browser.waitFor('document.querySelector("#results .row") !== null');
+  // Without a vault there is nothing to switch to.
+  assert.equal(
+    await browser.evaluate('document.getElementById("screen-switch").hidden'),
+    true,
+  );
+  await browser.evaluate(`(async () => {
+      const ui = await import("/ui/vault-ui.js");
+      const { state } = await import("/ui/state.js");
+      const made = await ui.vaultApi("/api/vault/init",
+        { passphrase: "e2e-logins-view-2027" }, { requireToken: false });
+      ui.vaultUiState.token = made.vaultToken;
+      ui.vaultUiState.unlocked = true;
+      const add = (id, kind, fields, bindPageId = null) =>
+        ui.vaultApi("/api/vault/entries/upsert",
+          { entry: { id, kind, label: id, ...fields }, bindPageId });
+      const site = (loginUrl) =>
+        ({ loginUrl, approvedOrigins: [new URL(loginUrl).origin], password: "v9$Lq2!rX7@pZ4" });
+      await add("Acme", "login", { username: "ada", ...site("https://app.acme.example/in") }, "board");
+      await ui.vaultApi("/api/vault/bindings/bind", { entryId: "Acme", pageId: "wiki" });
+      await add("Spare", "login", { username: "grace", ...site("https://app.acme.example/in") });
+      await add("Wi-Fi", "login", { username: "guest", password: "v9$Lq2!rX7@pZ4" });
+      await add("CI token", "api-token", { secret: "synthetic-token" });
+      await add("Codes", "sensitive-note", { secureNote: "synthetic codes" }, "removed-page");
+      await add("Board codes", "sensitive-note", { secureNote: "synthetic codes" }, "board");
+      await ui.refreshVaultEntriesInApp();
+      await (await import("/ui/page-pane.js")).loadCredentialStatus();
+    })()`);
+  const typeSearch = (text) =>
+    browser.evaluate(`(() => {
+      const search = document.getElementById("q");
+      search.value = ${JSON.stringify(text)};
+      search.dispatchEvent(new Event("input"));
+    })()`);
+  const shown = () =>
+    browser.evaluate(`({
+      path: location.pathname + location.search,
+      filters: [...document.querySelectorAll("#login-filters .chip-btn")]
+        .map((chip) => chip.textContent),
+      groups: [...document.querySelectorAll("#logins-view .card")].map((card) => [
+        card.querySelector("h2")?.textContent ?? "",
+        ...[...card.querySelectorAll(".row")].map((row) =>
+          [".title", ".page-url", ".row-chips"]
+            .map((part) => row.querySelector(part).textContent).join(" | ")
+        ),
+      ]),
+    })`);
+  const filterBy = (name) =>
+    browser.evaluate(
+      `document.querySelector('#login-filters [data-filter="${name}"]').click()`,
+    );
+
+  // A page search is in the address. Switching to logins drops it, and a
+  // login search stays out.
+  await typeSearch("board");
+  assert.equal(await browser.evaluate("location.search"), "?q=board");
+  await browser.evaluate('document.getElementById("screen-logins").click()');
+  const acme = "Acme | ada · app.acme.example | 2 pages";
+  const spare = "Spare | grace · app.acme.example | Acme board";
+  const wifi = "Wi-Fi | guest · No website | No page";
+  const ciToken = "CI token | No website | No page";
+  const filters = [
+    "All4",
+    "Without a page3",
+    "API tokens & keys1",
+    "Secure notes without a page1",
+  ];
+  assert.deepEqual(await shown(), {
+    path: "/logins",
+    filters,
+    groups: [["", acme, ciToken, spare, wifi]],
+  });
+  await typeSearch("grace acme");
+  assert.deepEqual(await shown(), {
+    path: "/logins",
+    filters,
+    groups: [["", spare]],
+  });
+  // The search survives a trip through Commands, and Enter opens the login.
+  await browser.evaluate(`(async () => {
+      const palette = await import("/ui/palette.js");
+      palette.openCommandPalette();
+      palette.closeSuggest();
+      document.getElementById("q").dispatchEvent(new KeyboardEvent("keydown",
+        { key: "Enter", bubbles: true, cancelable: true }));
+    })()`);
+  await browser.waitFor('document.getElementById("vault-entry-dialog").open');
+  assert.deepEqual(
+    await browser.evaluate(
+      '[document.getElementById("q").value, document.getElementById("ve-user").value, location.search]',
+    ),
+    ["grace acme", "grace", ""],
+  );
+  await browser.evaluate(
+    'document.getElementById("vault-entry-dialog").close()',
+  );
+
+  // Logins that match a saved page lead, and link to it in one click.
+  await typeSearch("");
+  await filterBy("without-page");
+  assert.deepEqual(await shown(), {
+    path: "/logins/without-page",
+    filters,
+    groups: [
+      ["Matches a saved page", spare],
+      ["Other logins", ciToken, wifi],
+    ],
+  });
+  await browser.evaluate('document.querySelector(".login-match").click()');
+  await browser.waitFor(
+    'document.querySelector(".login-match") === null && document.querySelector("#toast .toast-action") !== null',
+  );
+  // With nothing matching, the list needs no headings.
+  assert.deepEqual((await shown()).groups, [["", ciToken, wifi]]);
+  await browser.evaluate(
+    'document.querySelector("#toast .toast-action").click()',
+  );
+  await browser.waitFor(
+    'document.querySelectorAll("#logins-view .row").length === 3',
+  );
+
+  // The pages menu unlinks after asking, and moving away cancels.
+  await browser.evaluate("history.back()");
+  await browser.waitFor('location.pathname === "/logins"');
+  await browser.emulateFocus();
+  const openPagesMenu = () =>
+    browser.evaluate('document.querySelector(".login-pages").click()');
+  await openPagesMenu();
+  assert.deepEqual(
+    await browser.evaluate(`(() => {
+      const [first, second] = document.querySelectorAll("#ctx-menu .unlink-btn");
+      first.click();
+      const asked = first.textContent;
+      second.focus();
+      const cancelled = first.dataset.tip;
+      first.click();
+      first.click();
+      return { asked, cancelled };
+    })()`),
+    { asked: "Confirm unlink", cancelled: "Unlink from page" },
+  );
+  await browser.waitFor(
+    'document.querySelector(".login-pages").textContent === "1 page" && document.getElementById("ctx-menu").hidden',
+  );
+  await browser.evaluate(
+    'document.querySelector("#toast .toast-action").click()',
+  );
+  await browser.waitFor(
+    'document.querySelector(".login-pages").textContent === "2 pages"',
+  );
+  await openPagesMenu();
+  await browser.evaluate(
+    'document.querySelector("#ctx-menu .ctx-item").click()',
+  );
+  await browser.waitFor('!document.getElementById("notes-backdrop").hidden');
+  assert.deepEqual(
+    await browser.evaluate(
+      '[document.getElementById("notes-drawer-title").textContent, document.getElementById("page-tab-logins").getAttribute("aria-selected")]',
+    ),
+    ["Acme board", "true"],
+  );
+  await browser.evaluate('document.getElementById("notes-close-btn").click()');
+  await browser.waitFor('document.getElementById("notes-backdrop").hidden');
+
+  // A secure note left behind by a removed page can be put on another, but not
+  // on one that already has a note.
+  await filterBy("notes");
+  assert.deepEqual((await shown()).groups, [
+    ["", "Codes | Secure note | No page"],
+  ]);
+  await browser.evaluate(
+    `document.querySelector('#logins-view [aria-label="Link to page…"]').click()`,
+  );
+  await browser.waitFor('document.getElementById("vault-link-dialog").open');
+  assert.deepEqual(
+    await browser.evaluate(
+      '[...document.querySelectorAll("#vl-list .login-card-title-text")].map((name) => name.textContent)',
+    ),
+    ["Team wiki"],
+  );
+  await browser.evaluate(
+    'document.getElementById("vault-link-dialog").close()',
+  );
+
+  // A login can be added without a page.
+  await filterBy("all");
+  await browser.evaluate(`(() => {
+      document.getElementById("logins-new").click();
+      document.getElementById("ve-label").value = "New one";
+      document.getElementById("ve-user").value = "new.user";
+      document.getElementById("ve-pass").value = "v9$Lq2!rX7@pZ4";
+      document.getElementById("ve-form").requestSubmit();
+    })()`);
+  await browser.waitFor(
+    '!document.getElementById("vault-entry-dialog").open && document.querySelectorAll("#logins-view .row").length === 5',
+  );
+
+  // Locking leaves nothing about logins on the screen, here or after a reload.
+  await typeSearch("new.user");
+  const nothingShown = `(() => {
+      const text = document.getElementById("main").innerHTML +
+        document.getElementById("q").value + document.title + location.href;
+      return ["Acme |", "ada", "grace", "new.user", "Spare", "Wi-Fi", "Codes"]
+        .filter((name) => text.includes(name));
+    })()`;
+  await browser.evaluate('document.getElementById("vault-lock-btn").click()');
+  await browser.waitFor(
+    'document.querySelector("#logins-view .secure-cover") !== null',
+  );
+  assert.deepEqual(await browser.evaluate(nothingShown), []);
+  assert.deepEqual(await shown(), { path: "/logins", filters: [], groups: [] });
+  await browser.goto(`${appServer.baseUrl}/logins`);
+  await browser.waitFor(
+    'document.querySelector("#logins-view .secure-cover") !== null',
+  );
+  assert.deepEqual(await browser.evaluate(nothingShown), []);
+
+  await browser.evaluate('document.getElementById("screen-pages").click()');
+  assert.deepEqual(
+    await browser.evaluate(
+      '[location.pathname, document.querySelectorAll("#results .row").length, document.getElementById("logins-view").hidden]',
+    ),
+    ["/ws/all", 2, true],
   );
 });
 

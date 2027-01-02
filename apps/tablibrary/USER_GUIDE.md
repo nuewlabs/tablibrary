@@ -212,9 +212,23 @@ Developer secrets never reach the browser extension, autofill, agents, the passw
 
 Press **Ctrl+>** (**⌘>** on macOS), choose **Import logins from CSV…**, and pick a CSV export. The preview shows what will happen to each login before anything is saved. For KeePass 2.x, export with **File → Export… → KeePass CSV (1.x)**.
 
-**Logins without a website still import**, with their title, user name, password, and notes. They do not autofill, and the browser extension does not show them. Find them under **Logins without a page…** in the commands popup, where you can copy them, add a website, or link them to a page.
+**Logins without a website still import**, with their title, user name, password, and notes. They do not autofill, and the browser extension does not show them. Find them in the **Logins** view under **Without a page**, where you can copy them, add a website, or link them to a page.
 
 [Import logins](../../site/import-logins.md) has the full steps and a way to check the result.
+
+---
+
+## Find Any Login
+
+Click **Logins** above your pages to see every login in Local Vault. Unlock the vault first; while it is locked, the view shows nothing about your logins.
+
+- **Search** by name, username, or site in the main search box. What you type here stays out of your browser history.
+- **Filter** to logins **Without a page**, or to **API tokens & keys**.
+- **Edit a login** by clicking its row.
+- **Open a login's pages** from its **2 pages** button. You can unlink a page there too.
+- **Add login** saves one that does not belong to a page.
+
+Removing a page does not delete its secure note. Find it under **Secure notes without a page**, which appears when you have any, and link it to another page or delete it.
 
 ---
 
@@ -223,11 +237,11 @@ Press **Ctrl+>** (**⌘>** on macOS), choose **Import logins from CSV…**, and 
 A linked login shows in the page's **Logins** tab. One login can be linked to several pages, and a page can have several logins.
 
 - **From a page:** open its **Logins** tab. Saved logins for the same site appear under **Saved for this site**; click **Link**. For any other login, click **Link login** and search.
-- **From a login:** open **Logins without a page…** in the commands popup. Logins that match a saved page come first. Click the link icon (**Link to page…**) and choose the page.
+- **From a login:** open the **Logins** view and choose **Without a page**. Logins that match a saved page come first and name it; click the name to link it. For any other page, click the link icon (**Link to page…**).
 
 Click **Undo** to take back a link. To remove one later, click **Unlink from page** on the login's card, then **Confirm unlink**. Unlinking keeps the login in your vault.
 
-**Edit login** lists every page a login is linked to under **Linked pages**. Unlinking there applies at once, without **Save changes**. Linking does not change which sites a login fills on; the login's **Approved HTTPS login URL** does.
+Linking does not change which sites a login fills on; the login's **Approved HTTPS login URL** does.
 
 ---
 

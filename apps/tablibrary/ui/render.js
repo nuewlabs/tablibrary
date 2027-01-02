@@ -23,7 +23,7 @@ import {
 import { openEditCategoryDialog } from "./category-dialogs.js";
 import { sharedBadge, shareMenuAction } from "./shared-categories.js";
 import { switchWorkspace } from "./data.js";
-import { el, host, openableHost } from "./dom.js";
+import { count, el, host, openableHost } from "./dom.js";
 import {
   hideIconTip,
   iconSvg,
@@ -55,6 +55,12 @@ import {
   resetPageOrderState,
   usesPageSortControls,
 } from "./ordering.js";
+import {
+  loginTotal,
+  openSelectedLogin,
+  renderLogins,
+  renderScreen,
+} from "./logins-view.js";
 import { openEditor } from "./page-editor.js";
 import {
   loginPageIdsSet,
@@ -101,6 +107,7 @@ import {
   workspaceDot,
   workspaceHue,
 } from "./workspaces.js";
+import { vaultUiState } from "./vault-ui.js";
 
 function renderViewControls() {
   const controls = $("view-controls");
@@ -224,6 +231,11 @@ function masonryColumnCount(categoryCount) {
 }
 
 export function render() {
+  if (state.screen === "logins") {
+    renderLogins();
+    return;
+  }
+  renderScreen();
   if (
     isPageOrdering() &&
     (
@@ -726,6 +738,10 @@ export function render() {
 export function updateSearchPlaceholder() {
   $("q").placeholder = isCommandMode()
     ? "Type a command…"
+    : state.screen === "logins"
+    ? vaultUiState.unlocked
+      ? `Search ${count(loginTotal(), "login")}…`
+      : "Search logins…"
     : hasSearchUiFilters()
     ? "Add filter or search…"
     : state.selectedLibraries.length === 1 || activeWorkspaces().length <= 1
@@ -839,7 +855,8 @@ function renderCrossWorkspace(words, query) {
 }
 
 export function select(index, scroll = true) {
-  const rows = $("results").querySelectorAll(".row");
+  const list = $(state.screen === "logins" ? "logins-view" : "results");
+  const rows = list.querySelectorAll(".row");
   if (!rows.length) {
     $("q").removeAttribute("aria-activedescendant");
     return;
@@ -857,6 +874,10 @@ export function select(index, scroll = true) {
 }
 
 export function openSelected() {
+  if (state.screen === "logins") {
+    openSelectedLogin();
+    return;
+  }
   const tab = state.rows[state.selected];
   if (!tab) return;
   if (host(tab.url).openable) {

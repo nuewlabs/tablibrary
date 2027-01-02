@@ -4726,57 +4726,115 @@ h3.logins-sec-label {
 #al-list .login-card-sub {
   white-space: normal;
 }
-.vn-filter {
-  flex: 1;
-  min-width: 180px;
+/* Logins view: the main screen with logins in place of pages */
+main[data-screen="logins"] {
+  --page-max: 960px;
 }
-.vn-list {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  max-height: 50vh;
-  overflow-y: auto;
-}
-.vn-list[hidden] {
+main[data-screen="logins"] :is(
+    #lib-chips,
+    #lib-default-badge,
+    #view-controls,
+    #page-order-actions,
+    #status-actions,
+    #status-menu-btn,
+    #cross-workspace
+  ) {
   display: none;
 }
-.vn-list h3 {
-  margin: 0 0 6px;
-}
-.vn-cards {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.ve-pages {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
-}
-.ve-pages[hidden],
-.ve-pages-list:empty {
+#results[hidden],
+.logins-view[hidden],
+.logins-new[hidden],
+.login-filters:empty {
   display: none;
 }
-.ve-pages-list {
+.logins-view {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  max-height: 176px;
-  margin: 0;
-  padding: 0;
-  overflow-y: auto;
-  list-style: none;
+  gap: 18px;
+  max-width: var(--page-max);
+  margin: 0 auto;
 }
-.ve-pages-list li {
+.login-filters {
   display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.login-filters .chip-btn {
+  height: 30px;
+  padding: 0 11px;
+  font-size: 13px;
+}
+.logins-new {
+  margin-left: auto;
+}
+.login-row {
+  cursor: pointer;
+}
+.login-row .title-line .notes-meta-pill {
   flex: none;
+}
+.row-ind.login-pages {
+  border-color: var(--line);
+  background: var(--hover);
+}
+.row-ind.login-match {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 260px;
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
+  color: var(--accent);
+}
+.row-ind.login-match .act-svg {
+  flex: none;
+}
+.row-ind.login-match span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.login-no-page {
+  flex: none;
+  color: var(--faint);
+}
+.ctx-linked-page {
+  display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 6px 6px 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  gap: 4px;
+}
+.ctx-linked-page .ctx-item {
+  flex: 1;
+  min-width: 0;
+}
+.ctx-menu .ctx-linked-page .unlink-btn {
+  flex: none;
+  justify-content: center;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 7px;
+}
+.ctx-menu .ctx-linked-page .unlink-btn.app-pw-icon {
+  display: grid;
+  width: 28px;
+  padding: 0;
+}
+.ctx-linked-page .ctx-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 560px) {
+  .login-filters {
+    order: 1;
+  }
+  .login-row {
+    gap: 8px;
+  }
+  .login-row .lead {
+    display: none;
+  }
+  .login-row + .login-row::before {
+    left: 12px;
+  }
 }
 .unlink-btn.button {
   flex: none;
@@ -4785,17 +4843,6 @@ h3.logins-sec-label {
 .unlink-btn.app-pw-icon:focus-visible {
   color: #c23636;
   background: color-mix(in srgb, #c23636 12%, transparent);
-}
-.link-status {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  margin: 0;
-  color: var(--muted);
-  font-size: 12.5px;
-}
-.link-status:empty {
-  display: none;
 }
 .vl-sub {
   overflow: hidden;

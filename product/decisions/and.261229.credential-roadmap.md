@@ -86,8 +86,9 @@ the same release.
    an existing login or an earlier row (same origin and username) is skipped, not
    overwritten. Without a website the label stands in for the origin, and the
    password must match too, so two accounts with one name are both kept. An
-   address without a scheme, common in KeePass, is read as HTTPS. **Logins
-   without a page** lists every login no saved page shows, because those from a
+   address without a scheme, common in KeePass, is read as HTTPS. The
+   **Without a page** filter in the [Logins view](./and.270101.logins-view.md)
+   lists every login no saved page shows, because those from a
    manager that does not ask for a website could not be found otherwise. Each
    can be linked to a page from there
    ([Linking accounts and pages](./and.261206.page-notes-and-credentials.md#43-linking-accounts-and-pages)).

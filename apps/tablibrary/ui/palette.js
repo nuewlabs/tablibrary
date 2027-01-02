@@ -13,6 +13,7 @@ import { el, host, report } from "./dom.js";
 import { exportDisplayedJson } from "./downloads.js";
 import { openHistoryDialog } from "./history.js";
 import { hideIconTip, iconSvg, makeProfileBadge } from "./icons.js";
+import { loginSuggestNodes, showLogins } from "./logins-view.js";
 import { closeContextMenus } from "./menus.js";
 import {
   importJsonFile,
@@ -51,7 +52,6 @@ import { openSimilarNamesDialog } from "./similar-names.js";
 import { $, ALL_WORKSPACES, IS_MAC, MOD_KEY, state } from "./state.js";
 import { backUpVaultNow } from "./vault-backup.js";
 import { openVaultDeletedDialog } from "./vault-deleted.js";
-import { openVaultUnlinkedDialog } from "./vault-unlinked.js";
 import { openVaultHealthDialog } from "./vault-health.js";
 import { openVaultImportDialog } from "./vault-import.js";
 import { openVaultExportDialog } from "./vault-export.js";
@@ -69,6 +69,11 @@ import {
 } from "./workspaces.js";
 
 export let preCommandQuery = "";
+
+/** Drops the search text that closing Commands would bring back. */
+export function forgetCommandQuery() {
+  preCommandQuery = "";
+}
 
 function renderSuggestTabs(activeMode) {
   const bar = el("div", "suggest-tabs");
@@ -227,7 +232,7 @@ function renderSuggest(dupes, { preserveIndex = false } = {}) {
   };
   const quick = [];
   if (count("open")) quick.push(chip("open", "Open", count("open")));
-  if (count("login")) quick.push(chip("login", "Logins", count("login")));
+  if (count("login")) quick.push(chip("login", "Has login", count("login")));
   if (count("note")) quick.push(chip("note", "Notes", count("note")));
   if (count("secure")) {
     quick.push(chip("secure", "Secure notes", count("secure")));
@@ -553,10 +558,10 @@ function vaultCommands() {
       icon: () => iconSvg(vaultUiState.unlocked ? "lockOpen" : "lock"),
       action: () => toggleVaultLockInApp(),
     }, {
-      title: "Logins without a page…",
-      meta: "Find, copy, and link them",
+      title: "All logins",
+      meta: "Search, or filter to those without a page",
       icon: () => iconSvg("key"),
-      action: () => openVaultUnlinkedDialog(),
+      action: () => showLogins(),
     }, {
       title: "Password health…",
       meta: "Weak, reused, one-time codes",
@@ -608,7 +613,11 @@ function vaultCommands() {
 function getCommandMatches(raw = state.query) {
   const needle = raw.trim().toLowerCase();
   const editWs = singleEffectiveWorkspace();
-  const shownTabs = state.visibleTabs.length ? state.visibleTabs : state.tabs;
+  const shownTabs = state.screen === "logins"
+    ? []
+    : state.visibleTabs.length
+    ? state.visibleTabs
+    : state.tabs;
   const cmds = [
     {
       group: "Pages",
@@ -961,6 +970,16 @@ export function openSuggest({ forceMenu = false, mode = "filters" } = {}) {
     return;
   }
   state.suggestMode = "filters";
+  if (state.screen === "logins") {
+    if (state.query.trim() && !forceMenu) return closeSuggest();
+    $("suggest").hidden = false;
+    $("suggest").replaceChildren(
+      renderSuggestTabs("filters"),
+      ...loginSuggestNodes(),
+    );
+    setSuggestSelection(-1, { scroll: false });
+    return;
+  }
   const context = forceMenu ? null : operatorContext();
   const options = context ? operatorSuggestions(context) : [];
   if (state.query.trim() && !options.length && !forceMenu) {

@@ -64,6 +64,8 @@ export const state = {
   dupesOnly: false,
   filterTokens: [],
   query: "",
+  // What the main screen lists: "pages" or "logins".
+  screen: "pages",
   suggestMode: "filters",
   suggestIndex: -1,
   selected: 0,

@@ -8,6 +8,7 @@ import { sharedCategories } from "../shared-categories.js";
 import { el, openableHost, toast } from "./dom.js";
 import { restoreSnapshot } from "./history.js";
 import { updateSelection } from "./import.js";
+import { usePagesScreen } from "./logins-view.js";
 import {
   loadBrowsers,
   savedExtensionId,
@@ -74,7 +75,9 @@ export function syncWorkspaceSelection({ pushHistory = false } = {}) {
   const ws = currentWorkspace();
   syncUrl({ pushHistory });
 
-  document.title = ws
+  document.title = state.screen === "logins"
+    ? "Logins · TabLibrary"
+    : ws
     ? `${ws.name} · TabLibrary`
     : state.selectedLibraries.length > 1
     ? `${state.selectedLibraries.length} libraries · TabLibrary`
@@ -99,7 +102,8 @@ export function syncWorkspaceSelection({ pushHistory = false } = {}) {
 export function syncQueryParam() {
   const url = new URL(location.href);
   const full = effectiveQuery().trim();
-  if (full) url.searchParams.set("q", full);
+  // Browser history keeps addresses, and a login search may be a username.
+  if (full && state.screen !== "logins") url.searchParams.set("q", full);
   else url.searchParams.delete("q");
   history.replaceState(null, "", url.pathname + url.search + url.hash);
 }
@@ -108,6 +112,7 @@ export function switchWorkspace(
   id,
   { keepQuery = false, pushHistory = true } = {},
 ) {
+  usePagesScreen();
   state.selectedLibraries = id === ALL_WORKSPACES ? [] : [id];
   state.categories = [];
   state.pinnedOnly = false;

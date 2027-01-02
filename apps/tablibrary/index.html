@@ -53,6 +53,11 @@
       <div id="organize-banner" class="info-banner" role="status"
         hidden><span id="organize-banner-message"></span><button id="organize-banner-review" type="button" class="link-btn">Review</button><button id="organize-banner-close" type="button" class="link-btn">Not now</button></div>
       <div class="status-bar">
+        <div id="screen-switch" class="notes-seg" role="group" aria-label="Show" hidden>
+          <button id="screen-pages" type="button" aria-pressed="true">Pages</button>
+          <button id="screen-logins" type="button" aria-pressed="false">Logins</button>
+        </div>
+        <div id="login-filters" class="login-filters" role="group" aria-label="Filter logins"></div>
         <div id="lib-chips" class="lib-chips"></div>
         <span id="lib-default-badge" class="lib-default-slot" hidden></span>
         <p id="status" class="status" role="status">Loading…</p>
@@ -65,6 +70,7 @@
           <button id="page-order-cancel" type="button" class="button small">Cancel</button>
           <button id="page-order-save" type="button" class="button small primary" data-mutation>Save order</button>
         </div>
+        <button id="logins-new" type="button" class="button small logins-new" hidden>Add login</button>
         <span id="status-actions" class="status-actions" hidden></span>
         <button id="status-menu-btn" class="ctx-btn status-menu-btn" type="button"
           aria-haspopup="menu" aria-expanded="false"
@@ -73,6 +79,7 @@
       </div>
       <div id="cross-workspace" class="cross-workspace" hidden></div>
       <ul id="results" role="listbox" aria-label="Pages"></ul>
+      <div id="logins-view" class="logins-view" hidden></div>
     </main>
 
     <input id="json-file" type="file" accept=".json,application/json" hidden>
@@ -786,10 +793,6 @@
                   <button id="vault-import-open" type="button" class="button small">Import…</button>
                 </div>
                 <div class="cred-kv-row">
-                  <span class="cred-kv-label">Logins without a page<small class="vault-form-hint">Find, copy, and link logins that no saved page shows</small></span>
-                  <button id="vault-unlinked-open" type="button" class="button small">View…</button>
-                </div>
-                <div class="cred-kv-row">
                   <span class="cred-kv-label">Export logins<small class="vault-form-hint">Unencrypted CSV for another password manager</small></span>
                   <button id="vault-export-open" type="button" class="button small">Export…</button>
                 </div>
@@ -918,30 +921,6 @@
         <div class="logins-drawer-foot vault-dlg-foot">
           <span>Kept in a file on this computer, which other programs you run can change.</span>
           <button type="button" class="button small primary" data-close="agent-log-dialog">Done</button>
-        </div>
-      </div>
-    </dialog>
-
-    <dialog id="vault-unlinked-dialog" class="wide">
-      <div class="dialog-panel">
-        <div class="dialog-heading">
-          <h2>Logins without a page</h2>
-          <button type="button" class="dialog-close" data-tip="Close" data-close="vault-unlinked-dialog" aria-label="Close">×</button>
-        </div>
-        <p class="dialog-sub">Link each login to a saved page, or edit it to add its website so it can fill.</p>
-        <div class="vault-form-stack">
-          <div class="vh-toolbar">
-            <input id="vn-filter" class="vn-filter" type="search" autocomplete="off" spellcheck="false" placeholder="Search by name, username, or site…" aria-label="Search logins without a page">
-            <span id="vn-count" class="vault-form-hint" role="status"></span>
-          </div>
-          <div id="vn-list" class="vn-list"></div>
-          <p id="vn-empty" class="vh-empty" hidden></p>
-          <p id="vn-status" class="link-status" role="status"></p>
-        </div>
-        <div class="logins-drawer-foot vault-dlg-foot">
-          <div class="logins-actions-row">
-            <button type="button" class="button small primary" data-close="vault-unlinked-dialog">Done</button>
-          </div>
         </div>
       </div>
     </dialog>
@@ -1237,12 +1216,6 @@
               <input id="ve-path" type="text" maxlength="256" placeholder="Leave blank for whole host, e.g. /portal/hr">
             </label>
           </div>
-
-          <section id="ve-pages" class="ve-pages" aria-labelledby="ve-pages-title" hidden>
-            <h3 id="ve-pages-title" class="logins-sec-label">Linked pages</h3>
-            <ul id="ve-pages-list" class="ve-pages-list" aria-labelledby="ve-pages-title"></ul>
-            <p id="ve-pages-status" class="link-status" role="status"></p>
-          </section>
 
           <p id="ve-error" class="form-error" role="alert"></p>
 
